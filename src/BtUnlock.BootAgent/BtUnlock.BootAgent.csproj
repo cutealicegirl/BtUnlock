@@ -14,6 +14,7 @@
   <ItemGroup>
     <Compile Include="..\BtUnlock.App\Models\Config.cs" Link="Shared\Models\Config.cs" />
     <Compile Include="..\BtUnlock.App\Services\BluetoothMonitor.cs" Link="Shared\Services\BluetoothMonitor.cs" />
+    <Compile Include="..\BtUnlock.App\Services\SessionLocker.cs" Link="Shared\Services\SessionLocker.cs" />
     <Compile Include="..\BtUnlock.App\Services\PresenceStore.cs" Link="Shared\Services\PresenceStore.cs" />
     <Compile Include="..\BtUnlock.App\Services\Win32Bluetooth.cs" Link="Shared\Services\Win32Bluetooth.cs" />
     <Compile Include="..\BtUnlock.App\Services\Dpapi.cs" Link="Shared\Services\Dpapi.cs" />
