@@ -361,9 +361,23 @@ HBITMAP CreateBluetoothBadge(int size)
     StrokeRuneC(dcR, px2, 2, rw, white);
     GdiFlush();
 
-    HDC dcOut = CreateCompatibleDC(screen);
+    // Final bitmap: top-down 32bpp DIB section declared with BITMAPV4HEADER +
+    // BI_BITFIELDS and an explicit alpha mask, so WIC / LogonUI recognise the alpha
+    // channel (a plain BI_RGB DIB is often treated as opaque BGRX -> black square).
+    BITMAPV4HEADER v4{};
+    v4.bV4Size = sizeof(BITMAPV4HEADER);
+    v4.bV4Width = size;
+    v4.bV4Height = -size;
+    v4.bV4Planes = 1;
+    v4.bV4BitCount = 32;
+    v4.bV4V4Compression = BI_BITFIELDS;
+    v4.bV4RedMask = 0x00FF0000;
+    v4.bV4GreenMask = 0x0000FF00;
+    v4.bV4BlueMask = 0x000000FF;
+    v4.bV4AlphaMask = 0xFF000000;
+    v4.bV4CSType = LCS_sRGB;
     void* obits = nullptr;
-    HBITMAP out = dcOut ? CreateDibSection32(dcOut, size, size, &obits) : nullptr;
+    HBITMAP out = CreateDIBSection(nullptr, reinterpret_cast<BITMAPINFO*>(&v4), DIB_RGB_COLORS, &obits, nullptr, 0);
     if (out)
     {
         const BYTE* pm = (const BYTE*)mbits;
@@ -373,6 +387,13 @@ HBITMAP CreateBluetoothBadge(int size)
         const double invWhite = 1.0 / (sub * 255.0);
         for (int y = 0; y < size; ++y)
         {
+            // Hidden background colour for alpha=0 pixels: dark emerald gradient instead
+            // of black. Invisible when alpha is honoured; if some renderer ignores alpha
+            // the icon still shows a deliberate brand-coloured tile, never a black square.
+            double t = size > 1 ? (double)y / (double)(size - 1) : 0.0;
+            BYTE bgB = (BYTE)(58.0 + (33.0 - 58.0) * t + 0.5);
+            BYTE bgG = (BYTE)(84.0 + (46.0 - 84.0) * t + 0.5);
+            BYTE bgR = (BYTE)(12.0 + (6.0 - 12.0) * t + 0.5);
             for (int x = 0; x < size; ++x)
             {
                 int sumM = 0, sumR = 0;
@@ -389,21 +410,27 @@ HBITMAP CreateBluetoothBadge(int size)
                 double mCov = sumM * invGreen; if (mCov > 1.0) mCov = 1.0;
                 double rCov = sumR * invWhite; if (rCov > 1.0) rCov = 1.0;
                 if (rCov > mCov) rCov = mCov;   // rune sits inside lock body
-                double gCov = mCov - rCov;
-                int B = (int)(gCov * 112.0 + rCov * 255.0 + 0.5);
-                int G = (int)(gCov * 205.0 + rCov * 255.0 + 0.5);
-                int R = (int)(gCov * 10.0 + rCov * 255.0 + 0.5);
                 int A = (int)(mCov * 255.0 + 0.5);
                 if (A > 255) A = 255;
-                // premultiplied alpha requires each colour channel <= alpha
-                if (B > A) B = A;
-                if (G > A) G = A;
-                if (R > A) R = A;
-                po[0] = (BYTE)B; po[1] = (BYTE)G; po[2] = (BYTE)R; po[3] = (BYTE)A;
+                if (A <= 0)
+                {
+                    po[0] = bgB; po[1] = bgG; po[2] = bgR; po[3] = 0;
+                }
+                else
+                {
+                    double gCov = mCov - rCov;
+                    // premultiplied alpha: each colour channel <= alpha
+                    int B = (int)(gCov * 112.0 + rCov * 255.0 + 0.5);
+                    int G = (int)(gCov * 205.0 + rCov * 255.0 + 0.5);
+                    int R = (int)(gCov * 10.0 + rCov * 255.0 + 0.5);
+                    if (B > A) B = A;
+                    if (G > A) G = A;
+                    if (R > A) R = A;
+                    po[0] = (BYTE)B; po[1] = (BYTE)G; po[2] = (BYTE)R; po[3] = (BYTE)A;
+                }
                 po += 4;
             }
         }
-        DeleteDC(dcOut);
     }
 
     SelectObject(dcM, oldM);
@@ -560,16 +587,28 @@ public:
     STDMETHODIMP GetFieldState(DWORD dwFieldID, CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
                                CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis) override
     {
-        if (!pcpfs || !pcpfis || dwFieldID >= 3) return E_INVALIDARG;
+        if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
         *pcpfs = CPFS_DISPLAY_IN_BOTH;
         *pcpfis = CPFIS_NONE;
         return S_OK;
     }
     STDMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) override;
-    // 常驻磁贴：0=标题，1=状态文字，2=「立即解锁」命令链接。不再使用 CPFT_TILE_IMAGE：
-    // Windows 11 登录磁贴渲染返回的 HBITMAP 时会忽略 alpha（预乘 Alpha 也无效），
-    // 导致出现黑色方块背景，因此直接把图标字段去掉。
-    STDMETHODIMP GetBitmapValue(DWORD, HBITMAP*) override { return E_NOTIMPL; }
+    // 0 = 磁贴图标（绿色挂锁 + 白色蓝牙符文）
+    STDMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
+    {
+        if (!phbmp) return E_POINTER;
+        if (dwFieldID != 0) return E_INVALIDARG;
+        int sz = 192;
+        HDC sdc = GetDC(nullptr);
+        if (sdc)
+        {
+            int dpi = GetDeviceCaps(sdc, LOGPIXELSX);
+            ReleaseDC(nullptr, sdc);
+            if (dpi >= 96 && dpi <= 480) sz = MulDiv(192, dpi, 96);
+        }
+        *phbmp = CreateBluetoothBadge(sz);
+        return *phbmp ? S_OK : E_FAIL;
+    }
     STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
     STDMETHODIMP GetSubmitButtonValue(DWORD, DWORD*) override { return E_NOTIMPL; }
     STDMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
@@ -742,16 +781,17 @@ public:
     STDMETHODIMP GetFieldDescriptorCount(DWORD* pdwCount) override
     {
         if (!pdwCount) return E_POINTER;
-        *pdwCount = 3;
+        *pdwCount = 4;
         return S_OK;
     }
     STDMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd) override
     {
-        if (!ppcpfd || dwIndex >= 3) return E_INVALIDARG;
+        if (!ppcpfd || dwIndex >= 4) return E_INVALIDARG;
         struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; const wchar_t* label; };
-        // 0: 标题（带锁形字符，代替会被渲染成黑底的位图图标），1: 状态行，2: 「立即解锁」命令链接
-        static const FieldDef fields[3] = {
-            { CPFT_LARGE_TEXT, L"\U0001F512 BtUnlock 蓝牙解锁" },
+        // 0: 磁贴图标（原绿色挂锁 + 蓝牙符文），1: 标题，2: 状态行，3: 「立即解锁」命令链接
+        static const FieldDef fields[4] = {
+            { CPFT_TILE_IMAGE, L"BtUnlock 蓝牙解锁" },
+            { CPFT_LARGE_TEXT, L"BtUnlock 蓝牙解锁" },
             { CPFT_SMALL_TEXT, L"等待已授权手机靠近…" },
             { CPFT_COMMAND_LINK, L"立即解锁" }
         };
@@ -862,16 +902,17 @@ STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
 STDMETHODIMP CBtUnlockCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     CpLog("CommandLinkClicked field=%lu", (unsigned long)dwFieldID);
-    if (dwFieldID == 2) m_pProvider->OnUnlockLinkClicked();
+    if (dwFieldID == 3) m_pProvider->OnUnlockLinkClicked();
     return S_OK;
 }
 
 STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
 {
-    if (!ppwsz || dwFieldID >= 3) return E_INVALIDARG;
+    if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
     std::wstring text;
-    if (dwFieldID == 0) text = L"\U0001F512 BtUnlock 蓝牙解锁";
-    else if (dwFieldID == 1) text = m_pProvider->ComputeStatusText();
+    if (dwFieldID == 0) text = L"BtUnlock 蓝牙解锁";
+    else if (dwFieldID == 1) text = L"BtUnlock 蓝牙解锁";
+    else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
     else text = L"立即解锁";
     return SHStrDupW(text.c_str(), ppwsz);
 }
