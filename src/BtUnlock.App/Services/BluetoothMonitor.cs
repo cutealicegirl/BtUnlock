@@ -42,7 +42,7 @@ public sealed class BluetoothMonitor : IDisposable
     public string ActiveMac => _activeMac;
     public int ActiveRssi => _activeRssi;
     public IReadOnlyCollection<DiscoveredDevice> Devices => _devices.Values.ToList();
-    public bool IsWorkstationLocked => !SystemInformation.UserInteractive;
+    public bool IsWorkstationLocked => SessionLocker.IsSessionLockedOrUnavailable();
 
     public BluetoothMonitor(AppConfig cfg, Logger log)
     {
@@ -313,8 +313,10 @@ public sealed class BluetoothMonitor : IDisposable
                 !IsWorkstationLocked)
             {
                 _lastAutoLock = DateTime.Now;
-                _log.Info("触发自动锁屏 LockWorkStation()");
-                LockWorkStation();
+                _log.Info(SessionLocker.IsInteractiveUserSession()
+                    ? "触发自动锁屏 LockWorkStation()"
+                    : "触发自动锁屏（后台代理跨会话投递）");
+                SessionLocker.LockWorkstation(_log);
             }
         }
 
