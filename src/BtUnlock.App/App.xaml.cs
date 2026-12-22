@@ -1,0 +1,107 @@
+using System.Threading;
+using System.Windows;
+using BtUnlock.Models;
+using BtUnlock.Services;
+
+namespace BtUnlock;
+
+public partial class App : System.Windows.Application
+{
+    public static AppConfig Config { get; } = AppConfig.Load();
+    public static Logger Log { get; } = new();
+    public static BluetoothMonitor Monitor { get; } = new(Config, Log);
+    public static TrayIconService? Tray { get; private set; }
+
+    private static Mutex? _mutex;
+    private static EventWaitHandle? _showEvent;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
+        {
+            Entries_Insert(entry);
+        });
+        _mutex = new Mutex(true, "Global\\BtUnlockSingleInstance", out bool createdNew);
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Global\\BtUnlockShowWindow");
+
+        var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
+        bool silent = args.Contains("--silent");
+        if (args.Contains("--install") || args.Contains("--elevate-install"))
+        {
+            var r = InstallationService.FullInstall();
+            if (!silent)
+                MessageBox.Show(r.Message, "BtUnlock 安装", MessageBoxButton.OK,
+                    r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+        if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall"))
+        {
+            var r = InstallationService.FullUninstall();
+            if (!silent)
+                MessageBox.Show(r.Message, "BtUnlock 卸载", MessageBoxButton.OK,
+                    r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
+
+        if (!createdNew)
+        {
+            _showEvent.Set();
+            Shutdown();
+            return;
+        }
+
+        Directory.CreateDirectory(AppConfig.DataDir);
+        SecureAcl.ProtectDirectory(AppConfig.DataDir);
+        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir);
+        _ = Task.Run(() =>
+        {
+            while (_showEvent.WaitOne())
+                Dispatcher.BeginInvoke(() =>
+                {
+                    var win = Current.Windows.OfType<MainWindow>().FirstOrDefault();
+                    if (win == null) new MainWindow().Show();
+                    else { win.WindowState = WindowState.Normal; win.Activate(); }
+                });
+        });
+
+        Monitor.Start();
+        Tray = new TrayIconService(Monitor, () =>
+        {
+            var win = Current.Windows.OfType<MainWindow>().FirstOrDefault();
+            if (win == null) new MainWindow().Show();
+            else { win.WindowState = WindowState.Normal; win.Activate(); }
+        }, () =>
+        {
+            Monitor.Dispose();
+            Tray?.Dispose();
+            Current.Shutdown();
+        }, Log);
+
+        bool autoStartMode = args.Contains("--monitor");
+        if (!autoStartMode || Config.Enabled)
+        {
+            var window = new MainWindow();
+            if (autoStartMode) window.WindowState = WindowState.Minimized;
+            else window.Show();
+        }
+    }
+
+    private static void Entries_Insert(LogEntry entry)
+    {
+        var list = App.Log.Entries;
+        list.Insert(0, entry);
+        while (list.Count > 400) list.RemoveAt(list.Count - 1);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        Monitor.Dispose();
+        Tray?.Dispose();
+        _mutex?.ReleaseMutex();
+        _mutex?.Dispose();
+        base.OnExit(e);
+    }
+}

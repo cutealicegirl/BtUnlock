@@ -1,0 +1,433 @@
+<Window x:Class="BtUnlock.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BtUnlock · 手机蓝牙解锁电脑" Height="760" Width="1020" MinHeight="640" MinWidth="900"
+        Icon="pack://application:,,,/Assets/app.ico"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Bg}"
+        FontFamily="Microsoft YaHei UI, Segoe UI">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="196"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 左侧导航 -->
+        <Border Grid.Column="0" Background="#0F172A" Padding="14,20">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="4,0,0,26">
+                    <Image Width="36" Height="36" VerticalAlignment="Center"
+                           Source="pack://application:,,,/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel Margin="10,0,0,0">
+                        <TextBlock Text="BtUnlock" FontSize="16" FontWeight="Bold" Foreground="White"/>
+                        <TextBlock Text="蓝牙近场解锁" FontSize="10" Foreground="#94A3B8"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <Button x:Name="NavOverview" Content="概览与状态" Tag="0" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavDevices" Content="授权设备" Tag="1" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavSecurity" Content="解锁与安全" Tag="2" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavHint" Content="锁屏提示" Tag="3" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavInstall" Content="安装与管理" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavHelp" Content="使用说明" Tag="5" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+
+                <Border Margin="6,30,6,0" Padding="10" Background="#1E293B" CornerRadius="8">
+                    <StackPanel>
+                        <TextBlock Text="手机端零 App" FontSize="11" FontWeight="SemiBold" Foreground="#60A5FA"/>
+                        <TextBlock Text="靠近自动解锁 · 离开自动锁屏" FontSize="10" Foreground="#CBD5E1" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 右侧内容 -->
+        <TabControl x:Name="Tabs" Grid.Column="1" BorderThickness="0" Background="Transparent"
+                    SelectedIndex="0" Margin="0">
+            <TabControl.Template>
+                <ControlTemplate TargetType="TabControl">
+                    <ContentPresenter ContentSource="SelectedContent"/>
+                </ControlTemplate>
+            </TabControl.Template>
+
+            <!-- 0 概览 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="概览与状态" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="实时监控授权手机的蓝牙在场状态" Style="{StaticResource Label}" Margin="0,0,0,18"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Ellipse x:Name="StatusDot" Width="18" Height="18" Fill="#94A3B8" VerticalAlignment="Top" Margin="0,4,18,0"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock x:Name="StatusTitle" Text="正在检测…" FontSize="17" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="StatusDetail" Text="初始化中" Style="{StaticResource Label}" Margin="0,4,0,0"/>
+                                    <WrapPanel Margin="0,12,0,0">
+                                        <Border Background="#F1F5F9" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
+                                            <TextBlock x:Name="StatusMac" Text="授权设备：0" FontSize="11" Foreground="#334155"/>
+                                        </Border>
+                                        <Border Background="#F1F5F9" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
+                                            <TextBlock x:Name="StatusAdmin" Text="权限：-" FontSize="11" Foreground="#334155"/>
+                                        </Border>
+                                        <Border Background="#F1F5F9" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
+                                            <TextBlock x:Name="StatusCp" Text="解锁组件：未安装" FontSize="11" Foreground="#334155"/>
+                                        </Border>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="快速开关" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                                <UniformGrid Columns="2">
+                                    <CheckBox x:Name="ChkEnabled" Content="启用蓝牙监控" Margin="0,0,0,10" Click="QuickToggle_Click"/>
+                                    <CheckBox x:Name="ChkAutoLock" Content="手机离开时自动锁屏" Margin="0,0,0,10" Click="QuickToggle_Click"/>
+                                    <CheckBox x:Name="ChkAutoUnlock" Content="手机靠近时自动解锁" Margin="0,0,0,10" Click="QuickToggle_Click"/>
+                                    <CheckBox x:Name="ChkWatchdog" Content="PAN 链路自动重连看门狗" Margin="0,0,0,10" Click="QuickToggle_Click"/>
+                                    <CheckBox x:Name="ChkStrictPaired" Content="严格模式：仅已配对/已连接可解锁" Margin="0,0,0,10" Click="QuickToggle_Click"/>
+                                </UniformGrid>
+                                <TextBlock Text="严格模式只认已配对/已连接的蓝牙链路，或该授权地址本人发出的新鲜广播信号（忽略其他来源）；关闭后回退到宽松的 RSSI 阈值模式。"
+                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,-2,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+                            <Button x:Name="BtnPause" Content="暂停监控" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnPause_Click"/>
+                            <Button Content="立即锁屏" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>
+                            <Button Content="刷新蓝牙设备" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnRefresh_Click"/>
+                            <Button Content="跳转到授权设备" Style="{StaticResource PrimaryBtn}" Click="BtnGoDevices_Click"/>
+                        </StackPanel>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock Text="运行日志" Style="{StaticResource SectionTitle}"/>
+                                    <Button Content="清空" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
+                                            Padding="10,4" FontSize="11" Click="BtnClearLog_Click"/>
+                                </Grid>
+                                <ListBox x:Name="LogList" Height="200" Margin="0,10,0,0" BorderThickness="0"
+                                         DisplayMemberPath="Display"
+                                         Background="#F8FAFC" FontFamily="Consolas, Microsoft YaHei UI" FontSize="11"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 1 授权设备 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="授权设备" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="只有列入白名单的手机才具备解锁权限；请先在 Windows 设置 → 蓝牙和设备中完成配对。"
+                                   Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,18"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="已授权设备（可解锁）" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <ItemsControl x:Name="AuthorizedList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#F8FAFC" BorderBrush="{StaticResource Border}"
+                                                    BorderThickness="1" CornerRadius="7" Padding="11,9" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"/>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="11" Foreground="{StaticResource TextSub}" FontFamily="Consolas"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0" FontSize="11" Foreground="{StaticResource TextSub}">
+                                                        <TextBlock.Text>
+                                                            <MultiBinding StringFormat="{}信号 {0} dBm · 已配对:{1}">
+                                                                <Binding Path="LastRssi"/>
+                                                                <Binding Path="IsPaired"/>
+                                                            </MultiBinding>
+                                                        </TextBlock.Text>
+                                                    </TextBlock>
+                                                    <Button Grid.Column="2" Content="撤销授权" Tag="{Binding Mac}"
+                                                            Style="{StaticResource DangerBtn}" Padding="10,5" FontSize="11"
+                                                            Click="BtnRevoke_Click"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="EmptyAuthHint" Text="暂无授权设备。请从下方设备列表中点击「授权」，或手动输入蓝牙 MAC 地址。"
+                                           Style="{StaticResource Label}" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="发现的设备（已配对 / 附近）" Style="{StaticResource SectionTitle}"/>
+                                    <Button Content="重新扫描" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
+                                            Padding="10,4" FontSize="11" Click="BtnRefresh_Click"/>
+                                </Grid>
+                                <ItemsControl x:Name="DiscoveredList" MaxHeight="260">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="#F8FAFC" BorderBrush="{StaticResource Border}"
+                                                    BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,0,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12"/>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="10" Foreground="{StaticResource TextSub}" FontFamily="Consolas"/>
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                        <TextBlock FontSize="10" Foreground="{StaticResource TextSub}">
+                                                            <TextBlock.Text>
+                                                                <MultiBinding StringFormat="{}{0} · {1} dBm · {2}">
+                                                                    <Binding Path="Source"/>
+                                                                    <Binding Path="Rssi"/>
+                                                                    <Binding Path="Connected" StringFormat="已连接={0}"/>
+                                                                </MultiBinding>
+                                                            </TextBlock.Text>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Content="授权" Tag="{Binding Mac}"
+                                                            Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="11"
+                                                            Click="BtnGrant_Click"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="手动添加授权（已知 MAC 地址）" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtManualMac" Style="{StaticResource Input}" Margin="0,0,8,0" ToolTip="例如 AA:BB:CC:DD:EE:FF"/>
+                                    <TextBox x:Name="TxtManualName" Style="{StaticResource Input}" Grid.Column="1" Margin="0,0,8,0" ToolTip="设备备注名"/>
+                                    <Button Content="添加授权" Grid.Column="2" Style="{StaticResource PrimaryBtn}" Click="BtnManualAdd_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 2 解锁与安全 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="解锁与安全" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="配置自动解锁凭据与凭据提供程序" Style="{StaticResource Label}" Margin="0,0,0,16"/>
+
+                        <Border Background="#FFF7ED" BorderBrush="#FED7AA" BorderThickness="1" CornerRadius="9"
+                                Padding="14" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="⚠ 安全须知（务必阅读）" FontWeight="SemiBold" Foreground="#9A3412" FontSize="13"/>
+                                <TextBlock Text="Windows 不允许普通程序直接解开锁屏。全自动解锁依赖自定义凭据提供程序，并以 DPAPI 机器范围加密保存 Windows 登录密码——效果相当于「把钥匙插在锁里」。仅建议在个人独占电脑上使用；本地管理员可解密该凭据，且无法区分「手机在身边」与「手机留在桌上」。"
+                                           FontSize="11.5" Foreground="#7C2D12" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="Windows 登录凭据" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                                <TextBlock Text="请填写 Windows 账户密码（不是 Windows Hello PIN）。凭据仅保存在本机 C:\ProgramData\BtUnlock\cred.bin，使用 DPAPI 加密并限制为 SYSTEM / Administrators 访问。"
+                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="CurrentAccountHint" Style="{StaticResource Label}" Foreground="#2563EB"
+                                           TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+                                    <TextBlock Grid.Row="0" Grid.Column="0" Text="账户名（本地用户名 / 邮箱 / DOMAIN\user）"
+                                               Style="{StaticResource Label}" Margin="0,0,8,4"/>
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="域（可选，域账户填写）"
+                                               Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                    <TextBox Grid.Row="1" Grid.Column="0" x:Name="TxtUser" Style="{StaticResource Input}" Margin="0,0,8,0"/>
+                                    <TextBox Grid.Row="1" Grid.Column="1" x:Name="TxtDomain" Style="{StaticResource Input}"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Text="Windows 登录密码（不是 Hello PIN）" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    <CheckBox x:Name="ChkShowPassword" Content="显示密码" FontSize="11.5" Foreground="#64748B"
+                                              Margin="14,0,0,0" VerticalAlignment="Center"
+                                              Checked="ChkShowPassword_Changed" Unchecked="ChkShowPassword_Changed"/>
+                                </StackPanel>
+                                <PasswordBox x:Name="TxtPassword" Padding="9,7" FontSize="13" Margin="0,0,0,12"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="验证并加密保存" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnSaveCred_Click"/>
+                                    <Button Content="测试当前凭据" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnTestCred_Click"/>
+                                    <Button Content="清除凭据" Style="{StaticResource DangerBtn}" Click="BtnDeleteCred_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="CredStatus" Style="{StaticResource Label}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="凭据提供程序（负责锁屏自动提交）" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="CpStatusText" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                                <CheckBox x:Name="ChkAutoSubmit" Content="全自动提交（关闭则锁屏显示专属磁贴，按回车解锁）" Margin="0,0,0,12"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="安装 / 注册凭据提供程序" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallCp_Click"/>
+                                    <Button Content="卸载凭据提供程序" Style="{StaticResource DangerBtn}" Click="BtnUninstallCp_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 3 锁屏提示 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="锁屏界面提示" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="在 Windows 锁屏背景与凭据磁贴上显示应用图标与功能说明" Style="{StaticResource Label}" Margin="0,0,0,18"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <CheckBox x:Name="ChkHintEnabled" Content="启用锁屏功能提示背景" Margin="0,0,0,14"/>
+                                <TextBlock Text="主提示文字" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="TxtHintTitle" Style="{StaticResource Input}" Margin="0,0,0,10"/>
+                                <TextBlock Text="副标题 / 功能指示" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="TxtHintSub" Style="{StaticResource Input}" Margin="0,0,0,14"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="应用锁屏提示" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnApplyHint_Click"/>
+                                    <Button Content="恢复原锁屏壁纸" Style="{StaticResource SecondaryBtn}" Click="BtnRestoreHint_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="HintStatus" Style="{StaticResource Label}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="效果预览" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6">
+                                    <Image x:Name="HintPreview" Stretch="Uniform" MaxHeight="280"/>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 4 安装与管理 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="安装与管理" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="一键安装 / 卸载、默认自启动、蓝牙重连修复与高级参数" Style="{StaticResource Label}" Margin="0,0,0,18"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="组件状态" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="InstallStatus" FontSize="12" LineHeight="22" Foreground="#334155"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                    <Button x:Name="BtnInstallAll" Content="一键安装（管理员）" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallAll_Click"/>
+                                    <Button x:Name="BtnUninstallAll" Content="一键卸载（管理员）" Style="{StaticResource DangerBtn}" Margin="0,0,8,0" Click="BtnUninstallAll_Click"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                    <Button x:Name="BtnToggleAutoStart" Content="启用/禁用开机自启" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnToggleAutoStart_Click"/>
+                                    <Button Content="重置蓝牙 PAN 适配器" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnResetPan_Click"/>
+                                    <Button Content="打开程序目录" Style="{StaticResource SecondaryBtn}" Click="BtnOpenFolder_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="高级参数" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                                <UniformGrid Columns="2">
+                                    <StackPanel Margin="0,0,14,10">
+                                        <TextBlock Text="轮询间隔 (ms)" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="TxtPollMs" Style="{StaticResource Input}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="重连看门狗间隔 (秒)" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="TxtReconnectSec" Style="{StaticResource Input}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,14,10">
+                                        <TextBlock Text="靠近判定 RSSI 阈值 (dBm，越大越近)" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="TxtUnlockRssi" Style="{StaticResource Input}"/>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,0,10">
+                                        <TextBlock Text="锁屏宽限时间 (秒，防止误锁)" Style="{StaticResource Label}"/>
+                                        <TextBox x:Name="TxtGraceSec" Style="{StaticResource Input}"/>
+                                    </StackPanel>
+                                </UniformGrid>
+                                <Button Content="保存高级参数" Style="{StaticResource PrimaryBtn}" HorizontalAlignment="Left" Click="BtnSaveAdvanced_Click"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="凭据提供程序 DLL 编译" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="若 BtUnlockCp.dll 尚未编译：安装 Visual Studio 2022 Build Tools（勾选「使用 C++ 的桌面开发」与 Windows 11 SDK），然后以管理员身份运行项目中的 scripts\build-cp.cmd，编译完成后回到本界面点击「安装 / 注册凭据提供程序」。"
+                                           Style="{StaticResource Label}" TextWrapping="Wrap"/>
+                                <TextBlock x:Name="CpPathText" Style="{StaticResource Label}" Margin="0,8,0,0" FontFamily="Consolas"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 5 使用说明 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Text="使用说明与常见问题" FontSize="22" FontWeight="Bold" Margin="0,0,0,16"/>
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="① 首次配置（约 3 分钟）" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="1. Windows 设置 → 蓝牙和设备 → 添加设备，配对你的手机。\n2. 手机开启「蓝牙网络共享 / 蓝牙热点」（Android：设置 → 连接 → 网络共享 → 蓝牙网络共享；iPhone 不支持蓝牙网络共享，可用 RSSI 兜底模式）。\n3. Windows 中打开手机设备详情 → 个人局域网 (PAN) → 加入 → 选择「接入点」→ 连接一次。\n4. 回到 BtUnlock「授权设备」页授权该手机；在「解锁与安全」页填写 Windows 密码并保存；安装凭据提供程序；点击「一键安装」。"
+                                           FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="② 为什么 Windows 默认不会一直和手机保持蓝牙连接？能解决吗？" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="这是蓝牙协议与 Windows 电源策略的设计：「配对」只保存了链路密钥，并不等于建立持续的数据链路。没有音频、网络、HID 等活跃配置文件时，Windows 不会主动维持 ACL 连接，因此也不会产生连接/断开事件。\n\n本软件用「双模」解决：\n• 主链路：让手机提供 PAN（蓝牙网络共享），建立一条真正持续的点对点数据连接；断开时链路立即消失，可实时触发锁屏。看门狗会周期性调用 BluetoothAuthenticateDeviceEx / 重置 PAN 网卡主动拉起重连。\n• 兜底：BLE 被动广播扫描 + 经典蓝牙查询 + 已配对设备 RSSI，即使没有建立数据链路也能感知手机靠近/离开。\n\n注意：Windows 没有公开「一键强制连接任意手机 PAN」的 API，首次需在系统设置中点一次「加入个人局域网 → 接入点 → 连接」；之后由看门狗维持自动重连。"
+                                           FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="③ 已知限制" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="• 重启后首次登录、注销、切换用户、BitLocker 预启动阶段：LogonUI 可能尚未加载蓝牙栈，需要手动输入一次密码。\n• 仅支持本地账户与 Microsoft 账户；Entra ID / 域智能卡等场景未覆盖。\n• 输出到 Windows 锁屏的提示背景依赖 WinRT LockScreen API，若企业组策略强制指定锁屏壁纸将被覆盖。\n• 手机端需保持蓝牙开启并允许后台连接；开启蓝牙网络共享会增加手机耗电。\n• 离开锁屏有宽限时间（默认 4 秒 + 3 次确认），用于避免因信号抖动误锁。"
+                                           FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Text="④ 安全提示" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="自动解锁以「设备在场」代替「用户身份验证」，请勿在共享电脑或存放敏感数据的办公电脑上启用全自动提交；离开时建议手动 Win+L 锁定并带走手机。"
+                                           FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </Grid>
+</Window>

@@ -1,0 +1,21 @@
+# build outputs
+bin/
+obj/
+publish/
+dist/
+publish-new/
+
+# local tooling
+tools/
+scripts/screen-*.png
+scripts/*.log
+scripts/*.txt
+scripts/dpapitest/bin/
+scripts/dpapitest/obj/
+scripts/dpapitest/*.bin
+
+# user/IDE
+.vs/
+*.user
+*.suo
+.workbuddy/

@@ -1,0 +1,1022 @@
+#include "BtUnlockCp.h"
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <cwctype>
+#include <fstream>
+#include <shlwapi.h>
+#include <sstream>
+#include <vector>
+
+// 诊断日志（仅记录状态与返回码，不记录密码明文），位于所有用户可读的公共目录便于排查
+static const wchar_t* kCpLogFile = L"C:\\Users\\Public\\btunlock-cp.log";
+
+static void CpLog(const char* fmt, ...)
+{
+    char body[1024];
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    int n = snprintf(body, sizeof(body), "%02d-%02d %02d:%02d:%02d.%03d [pid %lu] ",
+                     st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+                     (unsigned long)GetCurrentProcessId());
+    if (n < 0) n = 0;
+    va_list ap;
+    va_start(ap, fmt);
+    int m = vsnprintf(body + n, sizeof(body) - (size_t)n - 2, fmt, ap);
+    va_end(ap);
+    if (m < 0) m = 0;
+    n += m;
+    if (n > (int)sizeof(body) - 2) n = (int)sizeof(body) - 2;
+    body[n++] = '\r';
+    body[n++] = '\n';
+    HANDLE h = CreateFileW(kCpLogFile, FILE_APPEND_DATA,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(h, body, (DWORD)n, &written, nullptr);
+    CloseHandle(h);
+}
+
+static std::string ToUtf8(const std::wstring& w)
+{
+    if (w.empty()) return {};
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+EXTERN_C const CLSID CLSID_BtUnlockProvider =
+    { 0x7E6F3A41, 0x9C2B, 0x4D8E, { 0xB1, 0xA5, 0x2F, 0x0C, 0x8D, 0x4E, 0x7A, 0x19 } };
+static const IID IID_IClassFactoryLocal =
+    { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+
+static long g_cRefDll = 0;
+
+// ============================ 工具函数 ============================
+
+static std::wstring ToWide(const std::string& utf8)
+{
+    if (utf8.empty()) return L"";
+    int n = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), nullptr, 0);
+    std::wstring w(n, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), (int)utf8.size(), &w[0], n);
+    return w;
+}
+
+static std::string ReadAllBytes(const std::wstring& path)
+{
+    std::ifstream f(path.c_str(), std::ios::binary);
+    if (!f) return {};
+    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+
+bool DpapiDecryptUtf8(const std::wstring& path, std::string& outUtf8)
+{
+    std::string cipher = ReadAllBytes(path);
+    if (cipher.empty())
+    {
+        CpLog("DPAPI: 文件不存在或为空: %s (err=%lu)", ToUtf8(path).c_str(), GetLastError());
+        return false;
+    }
+    DATA_BLOB in{ (DWORD)cipher.size(), (BYTE*)cipher.data() };
+    DATA_BLOB out{ 0, nullptr };
+    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                            CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &out))
+    {
+        DWORD err = GetLastError();
+        CpLog("DPAPI: decrypt failed for %s err=%lu size=%u", ToUtf8(path).c_str(), err, (unsigned)cipher.size());
+        return false;
+    }
+    outUtf8.assign((const char*)out.pbData, out.cbData);
+    SecureZeroMemory(out.pbData, out.cbData);
+    LocalFree(out.pbData);
+    return true;
+}
+
+static const char* FindKey(const std::string& json, const char* key)
+{
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = json.find(needle);
+    if (pos == std::string::npos) return nullptr;
+    const char* p = json.c_str() + pos + needle.size();
+    // 跳过冒号前的空白
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    if (*p != ':') return nullptr;
+    ++p;
+    // 关键：客户端写出的 config.json 带缩进（"Key": "value"），冒号后还有空格，也必须跳过
+    while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') ++p;
+    return p;
+}
+
+bool JsonGetString(const std::string& json, const char* key, std::wstring& out)
+{
+    const char* p = FindKey(json, key);
+    if (!p || *p != '"') return false;
+    ++p;
+    out.clear();
+    while (*p && *p != '"')
+    {
+        if (*p == '\\')
+        {
+            ++p;
+            switch (*p)
+            {
+            case 'n': out += L'\n'; ++p; break;
+            case 'r': out += L'\r'; ++p; break;
+            case 't': out += L'\t'; ++p; break;
+            case '"': out += L'"';  ++p; break;
+            case '\\': out += L'\\'; ++p; break;
+            case '/': out += L'/';  ++p; break;
+            case 'u':
+            {
+                unsigned code = 0;
+                for (int i = 1; i <= 4 && p[i]; ++i)
+                {
+                    char c = p[i];
+                    code <<= 4;
+                    if (c >= '0' && c <= '9') code |= (c - '0');
+                    else if (c >= 'a' && c <= 'f') code |= (c - 'a' + 10);
+                    else if (c >= 'A' && c <= 'F') code |= (c - 'A' + 10);
+                }
+                out += (wchar_t)code;
+                p += 5;
+                break;
+            }
+            default: out += (wchar_t)(unsigned char)*p; ++p; break;
+            }
+        }
+        else
+        {
+            // UTF-8 多字节序列按字节解码
+            unsigned char c = (unsigned char)*p;
+            if (c < 0x80) { out += (wchar_t)c; ++p; }
+            else
+            {
+                int len = (c & 0xE0) == 0xC0 ? 2 : ((c & 0xF0) == 0xE0 ? 3 : 4);
+                std::string seq;
+                for (int i = 0; i < len && p[i]; ++i) seq += p[i];
+                out += ToWide(seq);
+                p += len;
+            }
+        }
+    }
+    return *p == '"';
+}
+
+bool JsonGetBool(const std::string& json, const char* key, bool& out)
+{
+    const char* p = FindKey(json, key);
+    if (!p) return false;
+    if (std::strncmp(p, "true", 4) == 0) { out = true; return true; }
+    if (std::strncmp(p, "false", 5) == 0) { out = false; return true; }
+    return false;
+}
+
+bool JsonGetLongLong(const std::string& json, const char* key, long long& out)
+{
+    const char* p = FindKey(json, key);
+    if (!p) return false;
+    out = std::strtoll(p, nullptr, 10);
+    return true;
+}
+
+static std::wstring NormalizeMac(const std::wstring& s)
+{
+    std::wstring r;
+    for (wchar_t c : s)
+        if ((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F'))
+        {
+            if (c >= L'a') c = c - L'a' + L'A';
+            r += c;
+        }
+    return r;
+}
+
+bool LoadPresence(PresenceInfo& info, int maxAgeSec)
+{
+    std::string json;
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) { CpLog("LoadPresence: decrypt failed"); return false; }
+    JsonGetString(json, "Mac", info.mac);
+    JsonGetString(json, "Name", info.name);
+    JsonGetString(json, "State", info.state);
+    JsonGetBool(json, "AutoSubmit", info.autoSubmit);
+    JsonGetBool(json, "Enabled", info.enabled);
+    JsonGetLongLong(json, "Timestamp", info.timestamp);
+    long long now = (long long)time(nullptr);
+    long long age = now - info.timestamp;
+    if (!info.enabled || !info.autoSubmit)
+    {
+        CpLog("LoadPresence: reject enabled=%d autoSubmit=%d state=%s", (int)info.enabled, (int)info.autoSubmit, ToUtf8(info.state).c_str());
+        return false;
+    }
+    if (info.state != L"Present" || info.mac.empty())
+    {
+        CpLog("LoadPresence: reject state=%s mac='%s'", ToUtf8(info.state).c_str(), ToUtf8(info.mac).c_str());
+        return false;
+    }
+    if (info.timestamp <= 0 || age > maxAgeSec || age < -30)
+    {
+        CpLog("LoadPresence: reject timestamp age=%lld maxAge=%d now=%lld ts=%lld", age, maxAgeSec, now, info.timestamp);
+        return false;
+    }
+    return true;
+}
+
+bool LoadCred(CredInfo& info)
+{
+    std::string json;
+    if (!DpapiDecryptUtf8(kCredFile, json)) return false;
+    JsonGetString(json, "Domain", info.domain);
+    return JsonGetString(json, "User", info.user) &&
+           JsonGetString(json, "Password", info.password);
+}
+
+bool IsMacAuthorized(const std::wstring& mac)
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    if (json.empty()) return false;
+    std::wstring want = NormalizeMac(mac);
+    if (want.size() != 12) return false;
+
+    size_t pos = 0;
+    while ((pos = json.find("\"Mac\"", pos)) != std::string::npos)
+    {
+        std::wstring m;
+        if (JsonGetString(json.substr(pos), "Mac", m) && NormalizeMac(m) == want)
+            return true;
+        pos += 5;
+    }
+    return false;
+}
+
+bool GetHintText(std::wstring& hint)
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    return JsonGetString(json, "LockScreenHintText", hint);
+}
+
+static HBITMAP CreateDibSection32(HDC ref, int w, int h, void** bits)
+{
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+    return CreateDIBSection(ref, &bi, DIB_RGB_COLORS, bits, nullptr, 0);
+}
+
+static void FillRoundRectC(HDC dc, int x0, int y0, int x1, int y1, int r, COLORREF c)
+{
+    HBRUSH br = CreateSolidBrush(c);
+    HPEN pn = CreatePen(PS_SOLID, 1, c);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pn);
+    RoundRect(dc, x0, y0, x1, y1, r * 2, r * 2);
+    SelectObject(dc, ob); SelectObject(dc, op);
+    DeleteObject(br); DeleteObject(pn);
+}
+
+static void FillEllipseC(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
+{
+    HBRUSH br = CreateSolidBrush(c);
+    HPEN pn = CreatePen(PS_SOLID, 1, c);
+    HGDIOBJ ob = SelectObject(dc, br), op = SelectObject(dc, pn);
+    Ellipse(dc, x0, y0, x1, y1);
+    SelectObject(dc, ob); SelectObject(dc, op);
+    DeleteObject(br); DeleteObject(pn);
+}
+
+static void FillBoxC(HDC dc, int x0, int y0, int x1, int y1, COLORREF c)
+{
+    RECT r{ x0, y0, x1, y1 };
+    HBRUSH br = CreateSolidBrush(c);
+    FillRect(dc, &r, br);
+    DeleteObject(br);
+}
+
+static void StrokeRuneC(HDC dc, const POINT* pts, int n, int width, COLORREF c)
+{
+    HPEN pn = CreatePen(PS_SOLID, width, c);
+    HGDIOBJ op = SelectObject(dc, pn);
+    MoveToEx(dc, pts[0].x, pts[0].y, nullptr);
+    for (int i = 1; i < n; ++i) LineTo(dc, pts[i].x, pts[i].y);
+    SelectObject(dc, op);
+    DeleteObject(pn);
+    int r = width / 2;
+    for (int i = 0; i < n; ++i)
+        FillEllipseC(dc, pts[i].x - r, pts[i].y - r, pts[i].x + r + 1, pts[i].y + r + 1, c);
+}
+
+// Logon tile badge: frameless bright-green padlock with white bluetooth rune (4x supersampled)
+HBITMAP CreateBluetoothBadge(int size)
+{
+    if (size < 8) size = 8;
+    const int S = size * 4;
+    const float s = S / 1024.0f;
+
+    HDC screen = GetDC(nullptr);
+    HDC hi = CreateCompatibleDC(screen);
+    void* hbits = nullptr;
+    HBITMAP hbmp = CreateDibSection32(hi, S, S, &hbits);
+    if (!hbmp) { DeleteDC(hi); ReleaseDC(nullptr, screen); return nullptr; }
+    HGDIOBJ oldHi = SelectObject(hi, hbmp);
+    memset(hbits, 0, (size_t)S * (size_t)S * 4);
+
+    const COLORREF green = RGB(10, 205, 112);
+    const COLORREF white = RGB(255, 255, 255);
+
+    int cx = (int)(512 * s), cyTop = (int)(392 * s);
+    int ro = (int)(300 * s), ri = (int)(172 * s);
+    FillEllipseC(hi, cx - ro, cyTop - ro, cx + ro, cyTop + ro, green);
+    FillEllipseC(hi, cx - ri, cyTop - ri, cx + ri, cyTop + ri, 0);
+    FillBoxC(hi, cx - ro, cyTop, cx - ri, (int)(572 * s), green);
+    FillBoxC(hi, cx + ri, cyTop, cx + ro, (int)(572 * s), green);
+
+    FillRoundRectC(hi, (int)(96 * s), (int)(452 * s), (int)(928 * s), (int)(960 * s), (int)(150 * s), green);
+
+    int rcx = (int)(512 * s), rcy = (int)(706 * s), rs = (int)(172 * s);
+    int rw = (int)std::max(1.0f, 54.0f * s);
+    POINT pv[2] = { { rcx, rcy - rs }, { rcx, rcy + rs } };
+    POINT pl[5] = {
+        { rcx, rcy - rs },
+        { (int)(rcx + 0.66f * rs), (int)(rcy - 0.34f * rs) },
+        { rcx, rcy },
+        { (int)(rcx + 0.66f * rs), (int)(rcy + 0.34f * rs) },
+        { rcx, rcy + rs }
+    };
+    POINT px1[2] = { { (int)(rcx - 0.66f * rs), (int)(rcy - 0.44f * rs) }, { (int)(rcx + 0.66f * rs), (int)(rcy + 0.44f * rs) } };
+    POINT px2[2] = { { (int)(rcx - 0.66f * rs), (int)(rcy + 0.44f * rs) }, { (int)(rcx + 0.66f * rs), (int)(rcy - 0.44f * rs) } };
+    StrokeRuneC(hi, pv, 2, rw, white);
+    StrokeRuneC(hi, pl, 5, rw, white);
+    StrokeRuneC(hi, px1, 2, rw, white);
+    StrokeRuneC(hi, px2, 2, rw, white);
+
+    HDC lo = CreateCompatibleDC(screen);
+    void* lbits = nullptr;
+    HBITMAP out = CreateDibSection32(lo, size, size, &lbits);
+    if (out)
+    {
+        HGDIOBJ oldLo = SelectObject(lo, out);
+        SetStretchBltMode(lo, HALFTONE);
+        SetBrushOrgEx(lo, 0, 0, nullptr);
+        StretchBlt(lo, 0, 0, size, size, hi, 0, 0, S, S, SRCCOPY);
+        BYTE* p = (BYTE*)lbits;
+        for (int i = 0; i < size * size; ++i, p += 4)
+        {
+            int sum = p[0] + p[1] + p[2];
+            if (sum < 40) { p[0] = p[1] = p[2] = p[3] = 0; }
+            else p[3] = 255;
+        }
+        SelectObject(lo, oldLo);
+    }
+    DeleteDC(lo);
+    SelectObject(hi, oldHi);
+    DeleteDC(hi);
+    ReleaseDC(nullptr, screen);
+    return out;
+}
+
+static void AppendPaddedWide(std::vector<BYTE>& buf, const std::wstring& s)
+{
+    size_t bytes = (s.size() + 1) * sizeof(wchar_t);
+    size_t old = buf.size();
+    buf.resize(old + bytes, 0);
+    memcpy(buf.data() + old, s.c_str(), bytes);
+}
+
+HRESULT PackInteractiveLogon(const std::wstring& domain,
+                             const std::wstring& user,
+                             const std::wstring& password,
+                             CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus,
+                             BYTE** prgbSerialization,
+                             DWORD* pcbSerialization)
+{
+    if (!prgbSerialization || !pcbSerialization) return E_POINTER;
+    *prgbSerialization = nullptr;
+    *pcbSerialization = 0;
+
+    std::wstring d = domain, u = user, p = password;
+    if (d == L".") d.clear();
+    // 兼容 DOMAIN\user 形式与本地账户空域（本地账户域填计算机名，与微软示例一致）
+    size_t slash = u.find(L'\\');
+    if (slash != std::wstring::npos)
+    {
+        if (d.empty()) d = u.substr(0, slash);
+        u = u.substr(slash + 1);
+    }
+    if (d.empty() && u.find(L'@') == std::wstring::npos)
+    {
+        wchar_t comp[MAX_COMPUTERNAME_LENGTH + 1];
+        DWORD cch = MAX_COMPUTERNAME_LENGTH + 1;
+        if (GetComputerNameW(comp, &cch)) d = comp;
+    }
+
+    std::vector<BYTE> blob(sizeof(KERB_INTERACTIVE_UNLOCK_LOGON), 0);
+    size_t offDomain = blob.size();  AppendPaddedWide(blob, d);
+    size_t offUser   = blob.size();  AppendPaddedWide(blob, u);
+    size_t offPass   = blob.size();  AppendPaddedWide(blob, p);
+
+    auto* kiul = reinterpret_cast<KERB_INTERACTIVE_UNLOCK_LOGON*>(blob.data());
+    kiul->Logon.MessageType = (cpus == CPUS_UNLOCK_WORKSTATION)
+        ? KerbWorkstationUnlockLogon : KerbInteractiveLogon;
+    kiul->Logon.LogonDomainName.Length = (USHORT)(d.size() * sizeof(wchar_t));
+    kiul->Logon.LogonDomainName.MaximumLength = (USHORT)((d.size() + 1) * sizeof(wchar_t));
+    // LSA 要求 UNICODE_STRING.Buffer 为相对整个 KERB_INTERACTIVE_UNLOCK_LOGON
+    // 起始地址的字节偏移，而不是绝对内存地址
+    kiul->Logon.LogonDomainName.Buffer = (PWSTR)offDomain;
+    kiul->Logon.UserName.Length = (USHORT)(u.size() * sizeof(wchar_t));
+    kiul->Logon.UserName.MaximumLength = (USHORT)((u.size() + 1) * sizeof(wchar_t));
+    kiul->Logon.UserName.Buffer = (PWSTR)offUser;
+    kiul->Logon.Password.Length = (USHORT)(p.size() * sizeof(wchar_t));
+    kiul->Logon.Password.MaximumLength = (USHORT)((p.size() + 1) * sizeof(wchar_t));
+    kiul->Logon.Password.Buffer = (PWSTR)offPass;
+    kiul->LogonId.LowPart = 0;
+    kiul->LogonId.HighPart = 0;
+
+    BYTE* out = (BYTE*)CoTaskMemAlloc(blob.size());
+    if (!out) return E_OUTOFMEMORY;
+    memcpy(out, blob.data(), blob.size());
+    SecureZeroMemory(blob.data(), blob.size());
+    *prgbSerialization = out;
+    *pcbSerialization = (DWORD)blob.size();
+    return S_OK;
+}
+
+using PFN_LsaLookupAuthenticationPackage = NTSTATUS(NTAPI*)(LSA_HANDLE, PLSA_STRING, PULONG);
+using PFN_LsaConnectUntrusted = NTSTATUS(NTAPI*)(void**);
+
+bool RetrieveNegotiateAuthPackage(ULONG& ulAuthPackage)
+{
+    ulAuthPackage = 0;
+    HMODULE hMod = GetModuleHandleW(L"sspicli.dll");
+    if (!hMod) hMod = LoadLibraryW(L"sspicli.dll");
+    auto pfnConnect = hMod ? (PFN_LsaConnectUntrusted)GetProcAddress(hMod, "LsaConnectUntrusted") : nullptr;
+    auto pfnLookup = hMod ? (PFN_LsaLookupAuthenticationPackage)GetProcAddress(hMod, "LsaLookupAuthenticationPackage") : nullptr;
+    if (!pfnConnect || !pfnLookup)
+    {
+        CpLog("NegotiatePkg: sspicli exports missing h=%p connect=%p lookup=%p",
+              (void*)hMod, (void*)pfnConnect, (void*)pfnLookup);
+        return false;
+    }
+
+    LSA_HANDLE hLsa = nullptr;
+    NTSTATUS st = pfnConnect((void**)&hLsa);
+    CpLog("LsaConnectUntrusted status=0x%08lX h=%p", (unsigned long)st, (void*)hLsa);
+    if (!NT_SUCCESS(st) || !hLsa) return false;
+
+    const char* name = "Negotiate";
+    LSA_STRING pkg{ (USHORT)strlen(name), (USHORT)(strlen(name) + 1), const_cast<PCHAR>(name) };
+    NTSTATUS st2 = pfnLookup(hLsa, &pkg, &ulAuthPackage);
+    LsaClose(hLsa);
+    CpLog("LsaLookupAuthenticationPackage status=0x%08lX pkg=%lu", (unsigned long)st2, (unsigned long)ulAuthPackage);
+    if (!NT_SUCCESS(st2)) { ulAuthPackage = 0; return false; }
+    return true;
+}
+
+// ============================ 前置声明 ============================
+
+class CBtUnlockProvider;
+
+// ============================ Credential ============================
+
+class CBtUnlockCredential : public ICredentialProviderCredential
+{
+public:
+    explicit CBtUnlockCredential(CBtUnlockProvider* pProvider) : m_pProvider(pProvider) {}
+    virtual ~CBtUnlockCredential() = default;
+
+    // IUnknown
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICredentialProviderCredential))
+            *ppv = static_cast<ICredentialProviderCredential*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_cRef); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG r = InterlockedDecrement(&m_cRef);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    // ICredentialProviderCredential
+    STDMETHODIMP Advise(ICredentialProviderCredentialEvents* pcpce) override
+    {
+        m_pEvents = pcpce; if (pcpce) pcpce->AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP UnAdvise() override
+    {
+        if (m_pEvents) { m_pEvents->Release(); m_pEvents = nullptr; }
+        return S_OK;
+    }
+    STDMETHODIMP SetSelected(BOOL* pbAutoLogon) override;
+    STDMETHODIMP SetDeselected() override { return S_OK; }
+    STDMETHODIMP GetFieldState(DWORD dwFieldID, CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
+                               CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis) override
+    {
+        if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
+        *pcpfs = CPFS_DISPLAY_IN_BOTH;
+        *pcpfis = CPFIS_NONE;
+        return S_OK;
+    }
+    STDMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) override;
+    STDMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
+    {
+        if (!phbmp) return E_POINTER;
+        if (dwFieldID == 0) { *phbmp = CreateBluetoothBadge(96); return S_OK; }
+        return E_INVALIDARG;
+    }
+    STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAdjacentTo) override
+    {
+        if (dwFieldID != 3 || !pdwAdjacentTo) return E_INVALIDARG;
+        *pdwAdjacentTo = 2;
+        return S_OK;
+    }
+    STDMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetComboBoxValueAt(DWORD, DWORD, PWSTR*) override { return E_NOTIMPL; }
+    STDMETHODIMP SetStringValue(DWORD, PCWSTR) override { return E_NOTIMPL; }
+    STDMETHODIMP SetCheckboxValue(DWORD, BOOL) override { return E_NOTIMPL; }
+    STDMETHODIMP SetComboBoxSelectedValue(DWORD, DWORD) override { return E_NOTIMPL; }
+    STDMETHODIMP CommandLinkClicked(DWORD) override { return E_NOTIMPL; }
+    STDMETHODIMP GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+                                  CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
+                                  PWSTR* ppszOptionalStatusText,
+                                  CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon) override;
+    STDMETHODIMP ReportResult(NTSTATUS ntsStatus, NTSTATUS ntsSubstatus,
+                              PWSTR* ppszOptionalStatusText,
+                              CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon) override;
+
+private:
+    LONG m_cRef = 1;
+    CBtUnlockProvider* m_pProvider;
+    ICredentialProviderCredentialEvents* m_pEvents = nullptr;
+};
+
+// ============================ Provider ============================
+
+class CBtUnlockProvider : public ICredentialProvider
+{
+public:
+    CBtUnlockProvider()
+    {
+        InterlockedIncrement(&g_cRefDll); // 实例存活期间禁止 DLL 卸载
+        m_pCred = new CBtUnlockCredential(this);
+        CpLog("Provider created");
+    }
+    virtual ~CBtUnlockProvider()
+    {
+        CpLog("Provider destroyed");
+        StopWorker();
+        if (m_pEvents) m_pEvents->Release();
+        if (m_pCred) m_pCred->Release();
+        InterlockedDecrement(&g_cRefDll);
+    }
+
+    bool IsAutoLogon() const { return m_autoLogon.load(); }
+    bool CanAutoSubmit() const { return m_autoSubmit.load(); }
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO GetUsageScenario() const { return m_cpus; }
+    void OnAuthFailed()
+    {
+        m_autoLogon.store(false);
+        m_lastFailTick = GetTickCount64();
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_ICredentialProvider))
+            *ppv = static_cast<ICredentialProvider*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_cRef); }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        ULONG r = InterlockedDecrement(&m_cRef);
+        if (r == 0) delete this;
+        return r;
+    }
+
+    STDMETHODIMP SetUsageScenario(CREDENTIAL_PROVIDER_USAGE_SCENARIO cpus, DWORD) override
+    {
+        m_cpus = cpus;
+        CpLog("SetUsageScenario cpus=%d", (int)cpus);
+        if (cpus == CPUS_LOGON || cpus == CPUS_UNLOCK_WORKSTATION)
+        {
+            Evaluate();
+            StartWorker();
+            return S_OK;
+        }
+        return E_NOTIMPL;
+    }
+    STDMETHODIMP SetSerialization(const CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION*) override { return E_NOTIMPL; }
+    STDMETHODIMP Advise(ICredentialProviderEvents* pcpce, UINT_PTR upAdviseContext) override
+    {
+        CpLog("Advise events=%p ctx=%llu", (void*)pcpce, (unsigned long long)upAdviseContext);
+        if (m_pEvents) m_pEvents->Release();
+        m_pEvents = pcpce;
+        m_dwAdviseContext = upAdviseContext;
+        if (m_pEvents) m_pEvents->AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP UnAdvise() override
+    {
+        CpLog("UnAdvise");
+        if (m_pEvents) { m_pEvents->Release(); m_pEvents = nullptr; }
+        return S_OK;
+    }
+    STDMETHODIMP GetCredentialCount(DWORD* pdwCount, DWORD* pdwDefault, BOOL* pbAutoLogonWithDefault) override
+    {
+        if (!pdwCount || !pdwDefault || !pbAutoLogonWithDefault) return E_POINTER;
+        if (m_autoLogon.load())
+        {
+            *pdwCount = 1;
+            *pdwDefault = 0;
+            *pbAutoLogonWithDefault = m_autoSubmit.load() ? TRUE : FALSE;
+        }
+        else
+        {
+            *pdwCount = 0;
+            *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
+            *pbAutoLogonWithDefault = FALSE;
+        }
+        CpLog("GetCredentialCount -> count=%lu default=%lu autoLogonDefault=%d (autoLogon=%d autoSubmit=%d)",
+              (unsigned long)*pdwCount, (unsigned long)*pdwDefault, (int)*pbAutoLogonWithDefault,
+              (int)m_autoLogon.load(), (int)m_autoSubmit.load());
+        return S_OK;
+    }
+    STDMETHODIMP GetCredentialAt(DWORD dwIndex, ICredentialProviderCredential** ppcpc) override
+    {
+        CpLog("GetCredentialAt idx=%lu", (unsigned long)dwIndex);
+        if (!ppcpc || dwIndex != 0 || !m_autoLogon.load()) return E_INVALIDARG;
+        m_pCred->AddRef();
+        *ppcpc = m_pCred;
+        return S_OK;
+    }
+    STDMETHODIMP GetFieldDescriptorCount(DWORD* pdwCount) override
+    {
+        *pdwCount = 4;
+        return S_OK;
+    }
+    STDMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd) override
+    {
+        if (!ppcpfd || dwIndex >= 4) return E_INVALIDARG;
+        struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; const wchar_t* label; };
+        static const FieldDef fields[4] = {
+            { CPFT_TILE_IMAGE, L"BtUnlock 蓝牙解锁" },
+            { CPFT_LARGE_TEXT, L"BtUnlock 蓝牙解锁" },
+            { CPFT_SMALL_TEXT, L"等待已授权手机靠近…" },
+            { CPFT_SUBMIT_BUTTON, L"解锁" }
+        };
+        auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
+        if (!fd) return E_OUTOFMEMORY;
+        ZeroMemory(fd, sizeof(*fd));
+        fd->dwFieldID = dwIndex;
+        fd->cpft = fields[dwIndex].type;
+        fd->guidFieldType = GUID_NULL;
+        if (FAILED(SHStrDupW(fields[dwIndex].label, &fd->pszLabel)))
+        {
+            CoTaskMemFree(fd);
+            return E_OUTOFMEMORY;
+        }
+        *ppcpfd = fd;
+        return S_OK;
+    }
+
+private:
+    void Evaluate()
+    {
+        if (m_cpus != CPUS_LOGON && m_cpus != CPUS_UNLOCK_WORKSTATION) return;
+        if (GetTickCount64() - m_lastFailTick < 30000) return; // 认证失败冷却
+        PresenceInfo pr;
+        bool presenceOk = LoadPresence(pr);
+        bool ready = presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
+        if (presenceOk && !IsMacAuthorized(pr.mac))
+            CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
+        m_autoSubmit.store(pr.autoSubmit);
+        bool was = m_autoLogon.exchange(ready);
+        if (ready != was)
+        {
+            CpLog("Evaluate: autoLogon %d -> %d (presenceOk=%d mac=%s autoSubmit=%d events=%p)",
+                  (int)was, (int)ready, (int)presenceOk, ToUtf8(pr.mac).c_str(), (int)pr.autoSubmit, (void*)m_pEvents);
+            if (m_pEvents)
+                m_pEvents->CredentialsChanged(m_dwAdviseContext);
+        }
+    }
+
+    void StartWorker()
+    {
+        if (m_workerRunning.exchange(true)) return;
+        m_stop = false;
+        try { m_worker = std::thread([this]() {
+            CpLog("worker thread started");
+            while (!m_stop.load())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                Evaluate();
+            }
+            CpLog("worker thread exited");
+        }); }
+        catch (...)
+        {
+            CpLog("worker thread creation FAILED");
+            m_workerRunning = false;
+        }
+    }
+
+    void StopWorker()
+    {
+        m_stop = true;
+        if (m_worker.joinable())
+        {
+            try { m_worker.join(); } catch (...) {}
+        }
+    }
+
+    LONG m_cRef = 1;
+    CREDENTIAL_PROVIDER_USAGE_SCENARIO m_cpus = CPUS_INVALID;
+    ICredentialProviderEvents* m_pEvents = nullptr;
+    UINT_PTR m_dwAdviseContext = 0;
+    CBtUnlockCredential* m_pCred = nullptr;
+    std::atomic<bool> m_autoLogon{ false };
+    std::atomic<bool> m_autoSubmit{ true };
+    std::atomic<bool> m_workerRunning{ false };
+    std::atomic<bool> m_stop{ false };
+    ULONGLONG m_lastFailTick = 0;
+    std::thread m_worker;
+};
+
+// 需要在 CBtUnlockProvider 完整定义之后访问其成员
+// After a successful credential submission Windows may keep the lock UI layer on top
+// until the user clicks. Watch the foreground window briefly: while it is still
+// LogonUI/LockApp inject one harmless left click (same as the user clicking); stop
+// immediately once the normal desktop is in front so nothing is clicked on the desktop.
+static bool IsLockUiForeground()
+{
+    HWND fg = GetForegroundWindow();
+    if (!fg) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    if (!pid) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return false;
+    wchar_t buf[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameW(h, 0, buf, &n);
+    CloseHandle(h);
+    if (!ok) return false;
+    std::wstring path(buf);
+    size_t pos = path.find_last_of(L"\\/");
+    std::wstring name = (pos == std::wstring::npos) ? path : path.substr(pos + 1);
+    for (auto& c : name) c = (wchar_t)towlower(c);
+    return name == L"logonui.exe" || name == L"lockapp.exe";
+}
+
+static void DismissWatcherThread()
+{
+    for (int i = 0; i < 40; ++i)
+    {
+        Sleep(120);
+        if (!IsLockUiForeground())
+        {
+            CpLog("Dismiss: lock ui not foreground, stop at i=%d", i);
+            InterlockedDecrement(&g_cRefDll);
+            return;
+        }
+        if (i >= 1)
+        {
+            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+            CpLog("Dismiss: click injected i=%d", i);
+            Sleep(500);
+        }
+    }
+    InterlockedDecrement(&g_cRefDll);
+}
+
+STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
+{
+    CpLog("SetSelected called");
+    if (!pbAutoLogon) return E_POINTER;
+    *pbAutoLogon = m_pProvider->CanAutoSubmit() ? TRUE : FALSE;
+    CpLog("SetSelected -> pbAutoLogon=%d", (int)*pbAutoLogon);
+    return S_OK;
+}
+
+STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
+{
+    if (!ppwsz || dwFieldID >= 4 || dwFieldID == 0) return E_INVALIDARG;
+    std::wstring text;
+    if (dwFieldID == 1) text = L"BtUnlock 蓝牙解锁";
+    else if (dwFieldID == 2)
+    {
+        if (m_pProvider->CanAutoSubmit()) text = L"授权手机已靠近 · 正在自动解锁";
+        else
+        {
+            if (!GetHintText(text) || text.empty())
+                text = L"授权手机已靠近 · 按回车或点「解锁」登录";
+        }
+    }
+    else text = L"解锁";
+    return SHStrDupW(text.c_str(), ppwsz);
+}
+
+STDMETHODIMP CBtUnlockCredential::GetSerialization(
+    CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
+    CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
+    PWSTR* ppszOptionalStatusText,
+    CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    if (!pcpgsr || !pcpcs) return E_POINTER;
+    *ppszOptionalStatusText = nullptr;
+    *pcpsiOptionalStatusIcon = CPSI_NONE;
+    ZeroMemory(pcpcs, sizeof(*pcpcs));
+    CpLog("GetSerialization called");
+
+    PresenceInfo pr;
+    CredInfo cred;
+    bool presOk = LoadPresence(pr);
+    bool authOk = presOk && IsMacAuthorized(pr.mac);
+    bool credOk = authOk && LoadCred(cred);
+    CpLog("GetSerialization presOk=%d authOk=%d credOk=%d mac=%s",
+          (int)presOk, (int)authOk, (int)credOk, ToUtf8(pr.mac).c_str());
+    if (!presOk || !authOk || !credOk)
+    {
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"未检测到已授权的手机，请使用密码或 PIN 登录", ppszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        m_pProvider->OnAuthFailed();
+        return S_OK;
+    }
+
+    HRESULT hr = PackInteractiveLogon(cred.domain, cred.user, cred.password,
+                                      m_pProvider->GetUsageScenario(),
+                                      &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
+    SecureZeroMemory(&cred.password[0], cred.password.size() * sizeof(wchar_t));
+    if (FAILED(hr))
+    {
+        CpLog("GetSerialization ABORT: PackInteractiveLogon hr=0x%08lX", (unsigned long)hr);
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"自动解锁凭据不可用", ppszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        m_pProvider->OnAuthFailed();
+        return hr;
+    }
+    ULONG authPkg = 0;
+    if (!RetrieveNegotiateAuthPackage(authPkg))
+    {
+        CpLog("GetSerialization ABORT: authPkg lookup failed");
+        CoTaskMemFree(pcpcs->rgbSerialization);
+        pcpcs->rgbSerialization = nullptr;
+        pcpcs->cbSerialization = 0;
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(L"无法获取 Negotiate 认证包", ppszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_ERROR;
+        m_pProvider->OnAuthFailed();
+        return S_OK;
+    }
+    pcpcs->ulAuthenticationPackage = authPkg;
+    pcpcs->clsidCredentialProvider = CLSID_BtUnlockProvider;
+    *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+    CpLog("GetSerialization OK: cpus=%d authPkg=%lu cbSerialization=%lu domain='%s' user='%s' pwdLen=%u",
+          (int)m_pProvider->GetUsageScenario(), (unsigned long)authPkg,
+          (unsigned long)pcpcs->cbSerialization,
+          ToUtf8(cred.domain).c_str(), ToUtf8(cred.user).c_str(), (unsigned)cred.password.size());
+    return S_OK;
+}
+
+STDMETHODIMP CBtUnlockCredential::ReportResult(
+    NTSTATUS ntsStatus, NTSTATUS ntsSubstatus,
+    PWSTR* ppszOptionalStatusText,
+    CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon)
+{
+    if (ppszOptionalStatusText) *ppszOptionalStatusText = nullptr;
+    if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_NONE;
+    CpLog("ReportResult status=0x%08lX substatus=0x%08lX", (unsigned long)ntsStatus, (unsigned long)ntsSubstatus);
+    if (!NT_SUCCESS(ntsStatus) || !NT_SUCCESS(ntsSubstatus))
+    {
+        m_pProvider->OnAuthFailed();
+        if (ppszOptionalStatusText)
+            SHStrDupW(L"蓝牙自动解锁验证失败，请手动输入密码", ppszOptionalStatusText);
+        if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_ERROR;
+    }
+    else
+    {
+        InterlockedIncrement(&g_cRefDll);
+        CpLog("Dismiss: watcher armed");
+        std::thread([]() { DismissWatcherThread(); }).detach();
+    }
+    return S_OK;
+}
+
+// ============================ Class Factory ============================
+
+class CBtUnlockClassFactory : public IClassFactory
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, IID_IClassFactory))
+            *ppv = static_cast<IClassFactory*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return (ULONG)InterlockedIncrement(&g_cRefDll); }
+    STDMETHODIMP_(ULONG) Release() override { return (ULONG)InterlockedDecrement(&g_cRefDll); }
+    STDMETHODIMP CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppvObject) override
+    {
+        if (!ppvObject) return E_POINTER;
+        *ppvObject = nullptr;
+        if (pUnkOuter) return CLASS_E_NOAGGREGATION;
+        auto* p = new CBtUnlockProvider();
+        HRESULT hr = p->QueryInterface(riid, ppvObject);
+        p->Release();
+        return hr;
+    }
+    STDMETHODIMP LockServer(BOOL fLock) override
+    {
+        if (fLock) InterlockedIncrement(&g_cRefDll); else InterlockedDecrement(&g_cRefDll);
+        return S_OK;
+    }
+};
+
+// ============================ DLL 导出 ============================
+
+EXTERN_C HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID rclsid, REFIID riid, void** ppv)
+{
+    CpLog("DllGetClassObject clsidMatch=%d", (int)IsEqualCLSID(rclsid, CLSID_BtUnlockProvider));
+    if (!IsEqualCLSID(rclsid, CLSID_BtUnlockProvider)) return CLASS_E_CLASSNOTAVAILABLE;
+    static CBtUnlockClassFactory factory;
+    return factory.QueryInterface(riid, ppv);
+}
+
+EXTERN_C HRESULT STDAPICALLTYPE DllCanUnloadNow()
+{
+    return g_cRefDll == 0 ? S_OK : S_FALSE;
+}
+
+EXTERN_C HRESULT STDAPICALLTYPE DllRegisterServer()
+{
+    HMODULE hMod = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR)&DllRegisterServer, &hMod);
+    wchar_t path[MAX_PATH] = {};
+    GetModuleFileNameW(hMod, path, MAX_PATH);
+    std::wstring clsid = L"CLSID\\" CLSID_BtUnlockCp;
+    HKEY k = nullptr;
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, clsid.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return SELFREG_E_CLASS;
+    const wchar_t* desc = L"BtUnlock Credential Provider";
+    RegSetValueExW(k, nullptr, 0, REG_SZ, (const BYTE*)desc, (DWORD)((wcslen(desc) + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+
+    std::wstring inproc = clsid + L"\\InprocServer32";
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, inproc.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return SELFREG_E_CLASS;
+    RegSetValueExW(k, nullptr, 0, REG_SZ, (const BYTE*)path, (DWORD)((wcslen(path) + 1) * sizeof(wchar_t)));
+    const wchar_t* model = L"Apartment";
+    RegSetValueExW(k, L"ThreadingModel", 0, REG_SZ, (const BYTE*)model, (DWORD)((wcslen(model) + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+
+    std::wstring cpkey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\" CLSID_BtUnlockCp;
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, cpkey.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return SELFREG_E_CLASS;
+    const wchar_t* name = L"BtUnlock";
+    RegSetValueExW(k, nullptr, 0, REG_SZ, (const BYTE*)name, (DWORD)((wcslen(name) + 1) * sizeof(wchar_t)));
+    RegCloseKey(k);
+    return S_OK;
+}
+
+EXTERN_C HRESULT STDAPICALLTYPE DllUnregisterServer()
+{
+    RegDeleteTreeW(HKEY_CLASSES_ROOT, L"CLSID\\" CLSID_BtUnlockCp);
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE,
+        L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\" CLSID_BtUnlockCp);
+    return S_OK;
+}
+
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
+{
+    if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(hModule);
+    return TRUE;
+}
