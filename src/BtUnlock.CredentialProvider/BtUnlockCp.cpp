@@ -80,20 +80,12 @@ static std::string ReadAllBytes(const std::wstring& path)
 bool DpapiDecryptUtf8(const std::wstring& path, std::string& outUtf8)
 {
     std::string cipher = ReadAllBytes(path);
-    if (cipher.empty())
-    {
-        CpLog("DPAPI: 文件不存在或为空: %s (err=%lu)", ToUtf8(path).c_str(), GetLastError());
-        return false;
-    }
+    if (cipher.empty()) return false;
     DATA_BLOB in{ (DWORD)cipher.size(), (BYTE*)cipher.data() };
     DATA_BLOB out{ 0, nullptr };
     if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
                             CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &out))
-    {
-        DWORD err = GetLastError();
-        CpLog("DPAPI: decrypt failed for %s err=%lu size=%u", ToUtf8(path).c_str(), err, (unsigned)cipher.size());
         return false;
-    }
     outUtf8.assign((const char*)out.pbData, out.cbData);
     SecureZeroMemory(out.pbData, out.cbData);
     LocalFree(out.pbData);
@@ -202,7 +194,7 @@ static std::wstring NormalizeMac(const std::wstring& s)
 bool LoadPresence(PresenceInfo& info, int maxAgeSec)
 {
     std::string json;
-    if (!DpapiDecryptUtf8(kPresenceFile, json)) { CpLog("LoadPresence: decrypt failed"); return false; }
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) return false;
     JsonGetString(json, "Mac", info.mac);
     JsonGetString(json, "Name", info.name);
     JsonGetString(json, "State", info.state);
@@ -213,21 +205,9 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     long long age = now - info.timestamp;
     // 注意：AutoSubmit=false 不是“凭据无效”，而是“手机在场、显示磁贴但等待用户点击解锁”。
     // 是否自动提交由 GetCredentialCount 的 pbAutoLogonWithDefault 决定，这里只校验 Enabled。
-    if (!info.enabled)
-    {
-        CpLog("LoadPresence: reject enabled=%d state=%s", (int)info.enabled, ToUtf8(info.state).c_str());
-        return false;
-    }
-    if (info.state != L"Present" || info.mac.empty())
-    {
-        CpLog("LoadPresence: reject state=%s mac='%s'", ToUtf8(info.state).c_str(), ToUtf8(info.mac).c_str());
-        return false;
-    }
-    if (info.timestamp <= 0 || age > maxAgeSec || age < -30)
-    {
-        CpLog("LoadPresence: reject timestamp age=%lld maxAge=%d now=%lld ts=%lld", age, maxAgeSec, now, info.timestamp);
-        return false;
-    }
+    if (!info.enabled) return false;
+    if (info.state != L"Present" || info.mac.empty()) return false;
+    if (info.timestamp <= 0 || age > maxAgeSec || age < -30) return false;
     return true;
 }
 
@@ -580,44 +560,24 @@ public:
     STDMETHODIMP GetFieldState(DWORD dwFieldID, CREDENTIAL_PROVIDER_FIELD_STATE* pcpfs,
                                CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis) override
     {
-        if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
+        if (!pcpfs || !pcpfis || dwFieldID >= 3) return E_INVALIDARG;
         *pcpfs = CPFS_DISPLAY_IN_BOTH;
         *pcpfis = CPFIS_NONE;
         return S_OK;
     }
     STDMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) override;
-    STDMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
-    {
-        if (!phbmp) return E_POINTER;
-        if (dwFieldID == 0)
-        {
-            // DPI-aware: render at 96 DIP scaled by system DPI (e.g. 120px @125%)
-            int sz = 96;
-            HDC sdc = GetDC(nullptr);
-            if (sdc)
-            {
-                int dpi = GetDeviceCaps(sdc, LOGPIXELSX);
-                ReleaseDC(nullptr, sdc);
-                if (dpi >= 96 && dpi <= 480) sz = dpi;
-            }
-            *phbmp = CreateBluetoothBadge(sz);
-            return S_OK;
-        }
-        return E_INVALIDARG;
-    }
+    // 常驻磁贴：0=标题，1=状态文字，2=「立即解锁」命令链接。不再使用 CPFT_TILE_IMAGE：
+    // Windows 11 登录磁贴渲染返回的 HBITMAP 时会忽略 alpha（预乘 Alpha 也无效），
+    // 导致出现黑色方块背景，因此直接把图标字段去掉。
+    STDMETHODIMP GetBitmapValue(DWORD, HBITMAP*) override { return E_NOTIMPL; }
     STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
-    STDMETHODIMP GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAdjacentTo) override
-    {
-        if (dwFieldID != 3 || !pdwAdjacentTo) return E_INVALIDARG;
-        *pdwAdjacentTo = 2;
-        return S_OK;
-    }
+    STDMETHODIMP GetSubmitButtonValue(DWORD, DWORD*) override { return E_NOTIMPL; }
     STDMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
     STDMETHODIMP GetComboBoxValueAt(DWORD, DWORD, PWSTR*) override { return E_NOTIMPL; }
     STDMETHODIMP SetStringValue(DWORD, PCWSTR) override { return E_NOTIMPL; }
     STDMETHODIMP SetCheckboxValue(DWORD, BOOL) override { return E_NOTIMPL; }
     STDMETHODIMP SetComboBoxSelectedValue(DWORD, DWORD) override { return E_NOTIMPL; }
-    STDMETHODIMP CommandLinkClicked(DWORD) override { return E_NOTIMPL; }
+    STDMETHODIMP CommandLinkClicked(DWORD dwFieldID) override;
     STDMETHODIMP GetSerialization(CREDENTIAL_PROVIDER_GET_SERIALIZATION_RESPONSE* pcpgsr,
                                   CREDENTIAL_PROVIDER_CREDENTIAL_SERIALIZATION* pcpcs,
                                   PWSTR* ppszOptionalStatusText,
@@ -652,13 +612,55 @@ public:
         InterlockedDecrement(&g_cRefDll);
     }
 
-    bool IsAutoLogon() const { return m_autoLogon.load(); }
-    bool CanAutoSubmit() const { return m_autoSubmit.load(); }
+    bool IsPresenceReady() const
+    {
+        return m_ready.load() && (GetTickCount64() - m_lastFailTick.load() >= kFailCooldownMs);
+    }
+    bool CanAutoSubmit() const { return IsPresenceReady() && m_autoSubmit.load(); }
+    // 自动提交 = （手机靠近 且 配置开启全自动提交）或 用户刚点了「立即解锁」
+    bool ShouldAutoLogonNow() const { return CanAutoSubmit() || m_submitRequested.load(); }
+    bool ConsumeSubmitRequest() { return m_submitRequested.exchange(false); }
     CREDENTIAL_PROVIDER_USAGE_SCENARIO GetUsageScenario() const { return m_cpus; }
+    static constexpr ULONGLONG kFailCooldownMs = 30000;
+    static constexpr ULONGLONG kDeniedShowMs = 4000;
     void OnAuthFailed()
     {
-        m_autoLogon.store(false);
-        m_lastFailTick = GetTickCount64();
+        // 仅是凭据校验失败：磁贴保持常驻，进入冷却并提示用户
+        m_lastFailTick.store(GetTickCount64());
+        m_ready.store(false);
+        m_submitRequested.store(false);
+        CpLog("OnAuthFailed: cooldown started, tile stays visible");
+    }
+    void OnUnlockLinkClicked()
+    {
+        ULONGLONG now = GetTickCount64();
+        if (!IsPresenceReady())
+        {
+            // 手机还没靠近或未授权：不提交凭据，仅刷新状态文字提示
+            m_deniedTick.store(now);
+            m_deniedLogged.store(true);
+            CpLog("Unlock link clicked: not ready (ready=%d), show hint only", (int)m_ready.load());
+            if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
+            return;
+        }
+        m_deniedTick.store(0);
+        m_submitRequested.store(true);
+        CpLog("Unlock link clicked: presence ready, requesting logon (autoSubmit=%d)", (int)m_autoSubmit.load());
+        if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
+        else m_submitRequested.store(false);
+    }
+    std::wstring ComputeStatusText() const
+    {
+        ULONGLONG now = GetTickCount64();
+        if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
+            return L"验证失败，请直接用密码登录，或稍后重试";
+        if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
+            return L"未检测到已授权手机靠近，暂时无法解锁";
+        if (!m_ready.load())
+            return L"等待已授权手机靠近…（也可直接用密码登录）";
+        if (m_autoSubmit.load())
+            return L"授权手机已靠近 · 正在自动解锁…";
+        return L"授权手机已靠近 · 点「立即解锁」进入桌面";
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -685,6 +687,7 @@ public:
         CpLog("SetUsageScenario cpus=%d", (int)cpus);
         if (cpus == CPUS_LOGON || cpus == CPUS_UNLOCK_WORKSTATION)
         {
+            m_visible.store(true);
             Evaluate();
             StartWorker();
             return S_OK;
@@ -710,11 +713,12 @@ public:
     STDMETHODIMP GetCredentialCount(DWORD* pdwCount, DWORD* pdwDefault, BOOL* pbAutoLogonWithDefault) override
     {
         if (!pdwCount || !pdwDefault || !pbAutoLogonWithDefault) return E_POINTER;
-        if (m_autoLogon.load())
+        if (m_visible.load())
         {
+            // 磁贴常驻：无论蓝牙是否开启/手机是否靠近都显示该登录选项
             *pdwCount = 1;
             *pdwDefault = 0;
-            *pbAutoLogonWithDefault = m_autoSubmit.load() ? TRUE : FALSE;
+            *pbAutoLogonWithDefault = ShouldAutoLogonNow() ? TRUE : FALSE;
         }
         else
         {
@@ -722,33 +726,34 @@ public:
             *pdwDefault = CREDENTIAL_PROVIDER_NO_DEFAULT;
             *pbAutoLogonWithDefault = FALSE;
         }
-        CpLog("GetCredentialCount -> count=%lu default=%lu autoLogonDefault=%d (autoLogon=%d autoSubmit=%d)",
+        CpLog("GetCredentialCount -> count=%lu default=%lu autoLogonDefault=%d (visible=%d ready=%d autoSubmit=%d)",
               (unsigned long)*pdwCount, (unsigned long)*pdwDefault, (int)*pbAutoLogonWithDefault,
-              (int)m_autoLogon.load(), (int)m_autoSubmit.load());
+              (int)m_visible.load(), (int)m_ready.load(), (int)m_autoSubmit.load());
         return S_OK;
     }
     STDMETHODIMP GetCredentialAt(DWORD dwIndex, ICredentialProviderCredential** ppcpc) override
     {
         CpLog("GetCredentialAt idx=%lu", (unsigned long)dwIndex);
-        if (!ppcpc || dwIndex != 0 || !m_autoLogon.load()) return E_INVALIDARG;
+        if (!ppcpc || dwIndex != 0 || !m_visible.load()) return E_INVALIDARG;
         m_pCred->AddRef();
         *ppcpc = m_pCred;
         return S_OK;
     }
     STDMETHODIMP GetFieldDescriptorCount(DWORD* pdwCount) override
     {
-        *pdwCount = 4;
+        if (!pdwCount) return E_POINTER;
+        *pdwCount = 3;
         return S_OK;
     }
     STDMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd) override
     {
-        if (!ppcpfd || dwIndex >= 4) return E_INVALIDARG;
+        if (!ppcpfd || dwIndex >= 3) return E_INVALIDARG;
         struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; const wchar_t* label; };
-        static const FieldDef fields[4] = {
-            { CPFT_TILE_IMAGE, L"BtUnlock 蓝牙解锁" },
-            { CPFT_LARGE_TEXT, L"BtUnlock 蓝牙解锁" },
+        // 0: 标题（带锁形字符，代替会被渲染成黑底的位图图标），1: 状态行，2: 「立即解锁」命令链接
+        static const FieldDef fields[3] = {
+            { CPFT_LARGE_TEXT, L"\U0001F512 BtUnlock 蓝牙解锁" },
             { CPFT_SMALL_TEXT, L"等待已授权手机靠近…" },
-            { CPFT_SUBMIT_BUTTON, L"解锁" }
+            { CPFT_COMMAND_LINK, L"立即解锁" }
         };
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
@@ -769,20 +774,30 @@ private:
     void Evaluate()
     {
         if (m_cpus != CPUS_LOGON && m_cpus != CPUS_UNLOCK_WORKSTATION) return;
-        if (GetTickCount64() - m_lastFailTick < 30000) return; // 认证失败冷却
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
         bool ready = presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
-        if (presenceOk && !IsMacAuthorized(pr.mac))
-            CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
         m_autoSubmit.store(pr.autoSubmit);
-        bool was = m_autoLogon.exchange(ready);
-        if (ready != was)
+        ULONGLONG now = GetTickCount64();
+        bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
+        if (inCooldown) ready = false;
+        bool denied = m_deniedTick.load() != 0 && (now - m_deniedTick.load() < kDeniedShowMs);
+        if (m_deniedLogged.load() && !denied)
         {
-            CpLog("Evaluate: autoLogon %d -> %d (presenceOk=%d mac=%s autoSubmit=%d events=%p)",
-                  (int)was, (int)ready, (int)presenceOk, ToUtf8(pr.mac).c_str(), (int)pr.autoSubmit, (void*)m_pEvents);
-            if (m_pEvents)
-                m_pEvents->CredentialsChanged(m_dwAdviseContext);
+            m_deniedLogged.store(false);
+            CpLog("Unlock denied hint expired");
+        }
+        m_ready.store(ready);
+        uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
+                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u);
+        if (sig != m_lastSig.exchange(sig))
+        {
+            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d mac=%s",
+                  sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
+                  ToUtf8(pr.mac).c_str());
+            if (presenceOk && !IsMacAuthorized(pr.mac))
+                CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
+            if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
         }
     }
 
@@ -820,11 +835,16 @@ private:
     ICredentialProviderEvents* m_pEvents = nullptr;
     UINT_PTR m_dwAdviseContext = 0;
     CBtUnlockCredential* m_pCred = nullptr;
-    std::atomic<bool> m_autoLogon{ false };
+    std::atomic<bool> m_visible{ false };
+    std::atomic<bool> m_ready{ false };
     std::atomic<bool> m_autoSubmit{ true };
+    std::atomic<bool> m_submitRequested{ false };
+    std::atomic<ULONGLONG> m_deniedTick{ 0 };
+    std::atomic<bool> m_deniedLogged{ false };
+    std::atomic<uint32_t> m_lastSig{ 0xFFFFFFFFu };
     std::atomic<bool> m_workerRunning{ false };
     std::atomic<bool> m_stop{ false };
-    ULONGLONG m_lastFailTick = 0;
+    std::atomic<ULONGLONG> m_lastFailTick{ 0 };
     std::thread m_worker;
 };
 
@@ -834,22 +854,25 @@ STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
 {
     CpLog("SetSelected called");
     if (!pbAutoLogon) return E_POINTER;
-    *pbAutoLogon = m_pProvider->CanAutoSubmit() ? TRUE : FALSE;
+    *pbAutoLogon = m_pProvider->ShouldAutoLogonNow() ? TRUE : FALSE;
     CpLog("SetSelected -> pbAutoLogon=%d", (int)*pbAutoLogon);
+    return S_OK;
+}
+
+STDMETHODIMP CBtUnlockCredential::CommandLinkClicked(DWORD dwFieldID)
+{
+    CpLog("CommandLinkClicked field=%lu", (unsigned long)dwFieldID);
+    if (dwFieldID == 2) m_pProvider->OnUnlockLinkClicked();
     return S_OK;
 }
 
 STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
 {
-    if (!ppwsz || dwFieldID >= 4 || dwFieldID == 0) return E_INVALIDARG;
+    if (!ppwsz || dwFieldID >= 3) return E_INVALIDARG;
     std::wstring text;
-    if (dwFieldID == 1) text = L"BtUnlock 蓝牙解锁";
-    else if (dwFieldID == 2)
-    {
-        if (m_pProvider->CanAutoSubmit()) text = L"授权手机已靠近 · 正在自动解锁";
-        else text = L"授权手机已靠近 · 点「解锁」或按回车进入桌面";
-    }
-    else text = L"解锁";
+    if (dwFieldID == 0) text = L"\U0001F512 BtUnlock 蓝牙解锁";
+    else if (dwFieldID == 1) text = m_pProvider->ComputeStatusText();
+    else text = L"立即解锁";
     return SHStrDupW(text.c_str(), ppwsz);
 }
 
@@ -863,7 +886,8 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     *ppszOptionalStatusText = nullptr;
     *pcpsiOptionalStatusIcon = CPSI_NONE;
     ZeroMemory(pcpcs, sizeof(*pcpcs));
-    CpLog("GetSerialization called");
+    bool submitReq = m_pProvider->ConsumeSubmitRequest();
+    CpLog("GetSerialization called (userClick=%d)", (int)submitReq);
 
     PresenceInfo pr;
     CredInfo cred;
