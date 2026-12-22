@@ -763,53 +763,7 @@ private:
     std::thread m_worker;
 };
 
-// 需要在 CBtUnlockProvider 完整定义之后访问其成员
-// After a successful credential submission Windows may keep the lock UI layer on top
-// until the user clicks. Watch the foreground window briefly: while it is still
-// LogonUI/LockApp inject one harmless left click (same as the user clicking); stop
-// immediately once the normal desktop is in front so nothing is clicked on the desktop.
-static bool IsLockUiForeground()
-{
-    HWND fg = GetForegroundWindow();
-    if (!fg) return false;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(fg, &pid);
-    if (!pid) return false;
-    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-    if (!h) return false;
-    wchar_t buf[MAX_PATH] = {};
-    DWORD n = MAX_PATH;
-    BOOL ok = QueryFullProcessImageNameW(h, 0, buf, &n);
-    CloseHandle(h);
-    if (!ok) return false;
-    std::wstring path(buf);
-    size_t pos = path.find_last_of(L"\\/");
-    std::wstring name = (pos == std::wstring::npos) ? path : path.substr(pos + 1);
-    for (auto& c : name) c = (wchar_t)towlower(c);
-    return name == L"logonui.exe" || name == L"lockapp.exe";
-}
-
-static void DismissWatcherThread()
-{
-    for (int i = 0; i < 40; ++i)
-    {
-        Sleep(120);
-        if (!IsLockUiForeground())
-        {
-            CpLog("Dismiss: lock ui not foreground, stop at i=%d", i);
-            InterlockedDecrement(&g_cRefDll);
-            return;
-        }
-        if (i >= 1)
-        {
-            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-            CpLog("Dismiss: click injected i=%d", i);
-            Sleep(500);
-        }
-    }
-    InterlockedDecrement(&g_cRefDll);
-}
+// NOTE: 设计行为 —— 验证成功后不注入任何按键/鼠标事件，由用户自己在锁屏界面点击一下再进入桌面。
 
 STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
 {
@@ -919,9 +873,8 @@ STDMETHODIMP CBtUnlockCredential::ReportResult(
     }
     else
     {
-        InterlockedIncrement(&g_cRefDll);
-        CpLog("Dismiss: watcher armed");
-        std::thread([]() { DismissWatcherThread(); }).detach();
+        // 验证成功：保留锁屏界面，等待用户手动点击一下再进入桌面（不注入任何自动点击）
+        CpLog("ReportResult OK: waiting for user click on lock screen");
     }
     return S_OK;
 }
