@@ -1,0 +1,248 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+
+namespace BtUnlock.Services;
+
+/// <summary>
+/// 跨会话锁屏：桌面客户端运行在用户会话中，直接调用 LockWorkStation 即可；
+/// 后台代理运行在 SYSTEM 的会话 0 中，必须把锁屏动作投递到用户所在的交互会话。
+/// </summary>
+public static class SessionLocker
+{
+    private const int WTSActive = 0;
+    private const uint TOKEN_ALL_ACCESS = 0xF01FF;
+    private const int SecurityImpersonation = 2;
+    private const int TokenPrimary = 1;
+    private const uint CREATE_NO_WINDOW = 0x08000000;
+
+    /// <summary>是否是普通桌面会话中的交互进程（用于区分客户端与 SYSTEM 后台代理）。</summary>
+    public static bool IsInteractiveUserSession()
+    {
+        try
+        {
+            return Environment.UserInteractive && Process.GetCurrentProcess().SessionId != 0;
+        }
+        catch
+        {
+            return Environment.UserInteractive;
+        }
+    }
+
+    /// <summary>
+    /// 目标会话是否已处于锁屏/登录界面（或根本没有可锁的会话）。
+    /// 后台代理里不能用 SystemInformation.UserInteractive（会话 0 永远是 false），
+    /// 改用目标会话中是否存在 LogonUI.exe 判断。
+    /// </summary>
+    public static bool IsSessionLockedOrUnavailable()
+    {
+        if (IsInteractiveUserSession())
+            return !System.Windows.Forms.SystemInformation.UserInteractive;
+
+        var sessions = GetTargetSessions();
+        if (sessions.Count == 0) return true;
+        return sessions.All(IsLogonUiRunningIn);
+    }
+
+    /// <summary>锁住用户正在使用的会话；成功（或目标已锁）返回 true。</summary>
+    public static bool LockWorkstation(Logger? log = null)
+    {
+        if (IsInteractiveUserSession())
+        {
+            bool ok = LockWorkStation();
+            if (ok) log?.Info("已调用系统锁屏 LockWorkStation()");
+            else log?.Warn($"锁屏失败 LockWorkStation err={Marshal.GetLastWin32Error()}");
+            return ok;
+        }
+
+        bool anyOk = false;
+        var sessions = GetTargetSessions();
+        if (sessions.Count == 0)
+        {
+            log?.Info("自动锁屏跳过：当前没有已登录的活动会话");
+            return false;
+        }
+        foreach (int sid in sessions)
+        {
+            if (IsLogonUiRunningIn(sid))
+            {
+                log?.Info($"自动锁屏跳过：会话 {sid} 已处于锁屏界面");
+                anyOk = true;
+                continue;
+            }
+            if (LockSessionFromService(sid, log))
+            {
+                anyOk = true;
+                log?.Info($"已向会话 {sid} 投递锁屏命令");
+            }
+        }
+        return anyOk;
+    }
+
+    /// <summary>找到需要锁屏的活动用户会话：优先控制台会话，否则列出所有活动会话。</summary>
+    private static List<int> GetTargetSessions()
+    {
+        var result = new List<int>();
+        int console = (int)WTSGetActiveConsoleSessionId();
+        if (console > 0 && console != int.MaxValue)
+        {
+            result.Add(console);
+            return result;
+        }
+
+        IntPtr buffer = IntPtr.Zero;
+        try
+        {
+            if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out buffer, out int count))
+                return result;
+            int stride = Marshal.SizeOf<WTS_SESSION_INFO>();
+            for (int i = 0; i < count; i++)
+            {
+                var info = Marshal.PtrToStructure<WTS_SESSION_INFO>(IntPtr.Add(buffer, i * stride));
+                if (info.SessionId > 0 && info.State == WTSActive)
+                    result.Add(info.SessionId);
+            }
+        }
+        catch { }
+        finally
+        {
+            if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
+        return result;
+    }
+
+    private static bool IsLogonUiRunningIn(int sessionId)
+    {
+        try
+        {
+            foreach (var p in Process.GetProcessesByName("LogonUI"))
+            {
+                try
+                {
+                    if (p.SessionId == sessionId) return true;
+                }
+                catch { }
+                finally { p.Dispose(); }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>以 SYSTEM 身份向指定用户会话启动 rundll32 user32.dll,LockWorkStation。</summary>
+    private static bool LockSessionFromService(int sessionId, Logger? log)
+    {
+        if (!WTSQueryUserToken((uint)sessionId, out IntPtr userToken))
+        {
+            log?.Warn($"WTSQueryUserToken(session={sessionId}) 失败 err={Marshal.GetLastWin32Error()}");
+            return false;
+        }
+
+        IntPtr primaryToken = IntPtr.Zero;
+        try
+        {
+            if (!DuplicateTokenEx(userToken, TOKEN_ALL_ACCESS, IntPtr.Zero,
+                    SecurityImpersonation, TokenPrimary, out primaryToken))
+            {
+                log?.Warn($"DuplicateTokenEx 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+
+            string rundll = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "rundll32.exe");
+            string cmdLine = $"\"{rundll}\" user32.dll,LockWorkStation";
+
+            var si = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = @"winsta0\default"
+            };
+
+            if (!CreateProcessAsUserW(primaryToken, rundll, cmdLine,
+                    IntPtr.Zero, IntPtr.Zero, false, CREATE_NO_WINDOW,
+                    IntPtr.Zero, null, ref si, out PROCESS_INFORMATION pi))
+            {
+                log?.Warn($"CreateProcessAsUser(session={sessionId}) 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+
+            try
+            {
+                WaitForSingleObject(pi.hProcess, 3000);
+            }
+            finally
+            {
+                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+                if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"向会话 {sessionId} 投递锁屏异常：{ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
+            CloseHandle(userToken);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WTS_SESSION_INFO
+    {
+        public int SessionId;
+        [MarshalAs(UnmanagedType.LPWStr)] public string pWinStationName;
+        public int State;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct STARTUPINFO
+    {
+        public int cb;
+        public string? lpReserved;
+        public string? lpDesktop;
+        public string? lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool LockWorkStation();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint WTSGetActiveConsoleSessionId();
+
+    [DllImport("wtsapi32.dll", SetLastError = true)]
+    private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr phToken);
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WTSEnumerateSessionsW(IntPtr hServer, int reserved, int version,
+        out IntPtr ppSessionInfo, out int pCount);
+
+    [DllImport("wtsapi32.dll")]
+    private static extern void WTSFreeMemory(IntPtr pMemory);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess,
+        IntPtr lpTokenAttributes, int impersonationLevel, int tokenType, out IntPtr phNewToken);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessAsUserW(IntPtr hToken, string? lpApplicationName,
+        string? lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes,
+        bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string? lpCurrentDirectory,
+        ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+}
