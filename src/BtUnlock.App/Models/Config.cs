@@ -16,7 +16,7 @@ public sealed class AppConfig
     public string LockScreenHintSubText { get; set; } = "BtUnlock · 无需手机 App";
     public bool StartWithWindows { get; set; } = true;
     public bool MinimizeToTray { get; set; } = true;
-    public bool AutoSubmitCredential { get; set; } = true;
+    public bool AutoSubmitCredential { get; set; } = false;
     public int PollIntervalMs { get; set; } = 2000;
     public int ReconnectIntervalSec { get; set; } = 15;
     public int UnlockRssiThreshold { get; set; } = -75;
