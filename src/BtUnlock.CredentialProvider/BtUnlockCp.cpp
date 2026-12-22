@@ -317,33 +317,52 @@ static void StrokeRuneC(HDC dc, const POINT* pts, int n, int width, COLORREF c)
         FillEllipseC(dc, pts[i].x - r, pts[i].y - r, pts[i].x + r + 1, pts[i].y + r + 1, c);
 }
 
-// Logon tile badge: frameless bright-green padlock with white bluetooth rune (4x supersampled)
+// Logon tile badge: frameless bright-green padlock with white bluetooth rune.
+// Windows CPFT_TILE_IMAGE expects a 32bpp top-down DIB with PREMULTIPLIED alpha
+// (PixelFormat32bppPARGB). GDI drawing cannot produce alpha or antialiasing, so
+// render two high-resolution coverage masks (lock silhouette + rune), box-filter
+// them down and compose premultiplied BGRA for each target pixel:
+// fully transparent background + smooth edges.
 HBITMAP CreateBluetoothBadge(int size)
 {
     if (size < 8) size = 8;
-    const int S = size * 4;
+    const int SS = 4;                 // 4x4 = 16 samples per output pixel
+    const int S = size * SS;
     const float s = S / 1024.0f;
+    const double sub = (double)(SS * SS);
 
     HDC screen = GetDC(nullptr);
-    HDC hi = CreateCompatibleDC(screen);
-    void* hbits = nullptr;
-    HBITMAP hbmp = CreateDibSection32(hi, S, S, &hbits);
-    if (!hbmp) { DeleteDC(hi); ReleaseDC(nullptr, screen); return nullptr; }
-    HGDIOBJ oldHi = SelectObject(hi, hbmp);
-    memset(hbits, 0, (size_t)S * (size_t)S * 4);
+    HDC dcM = screen ? CreateCompatibleDC(screen) : nullptr;
+    HDC dcR = screen ? CreateCompatibleDC(screen) : nullptr;
+    void* mbits = nullptr;
+    void* rbits = nullptr;
+    HBITMAP bmM = dcM ? CreateDibSection32(dcM, S, S, &mbits) : nullptr;
+    HBITMAP bmR = dcR ? CreateDibSection32(dcR, S, S, &rbits) : nullptr;
+    if (!screen || !dcM || !dcR || !bmM || !bmR)
+    {
+        if (bmM) DeleteObject(bmM);
+        if (bmR) DeleteObject(bmR);
+        if (dcM) DeleteDC(dcM);
+        if (dcR) DeleteDC(dcR);
+        if (screen) ReleaseDC(nullptr, screen);
+        return nullptr;
+    }
+    HGDIOBJ oldM = SelectObject(dcM, bmM);
+    HGDIOBJ oldR = SelectObject(dcR, bmR);
 
     const COLORREF green = RGB(10, 205, 112);
     const COLORREF white = RGB(255, 255, 255);
 
+    // mask M: full lock silhouette drawn in green on pure black (GDI leaves alpha untouched)
     int cx = (int)(512 * s), cyTop = (int)(392 * s);
     int ro = (int)(300 * s), ri = (int)(172 * s);
-    FillEllipseC(hi, cx - ro, cyTop - ro, cx + ro, cyTop + ro, green);
-    FillEllipseC(hi, cx - ri, cyTop - ri, cx + ri, cyTop + ri, 0);
-    FillBoxC(hi, cx - ro, cyTop, cx - ri, (int)(572 * s), green);
-    FillBoxC(hi, cx + ri, cyTop, cx + ro, (int)(572 * s), green);
+    FillEllipseC(dcM, cx - ro, cyTop - ro, cx + ro, cyTop + ro, green);
+    FillEllipseC(dcM, cx - ri, cyTop - ri, cx + ri, cyTop + ri, RGB(0, 0, 0));
+    FillBoxC(dcM, cx - ro, cyTop, cx - ri, (int)(572 * s), green);
+    FillBoxC(dcM, cx + ri, cyTop, cx + ro, (int)(572 * s), green);
+    FillRoundRectC(dcM, (int)(96 * s), (int)(452 * s), (int)(928 * s), (int)(960 * s), (int)(150 * s), green);
 
-    FillRoundRectC(hi, (int)(96 * s), (int)(452 * s), (int)(928 * s), (int)(960 * s), (int)(150 * s), green);
-
+    // mask R: bluetooth rune strokes (white on pure black)
     int rcx = (int)(512 * s), rcy = (int)(706 * s), rs = (int)(172 * s);
     int rw = (int)std::max(1.0f, 54.0f * s);
     POINT pv[2] = { { rcx, rcy - rs }, { rcx, rcy + rs } };
@@ -356,32 +375,63 @@ HBITMAP CreateBluetoothBadge(int size)
     };
     POINT px1[2] = { { (int)(rcx - 0.66f * rs), (int)(rcy - 0.44f * rs) }, { (int)(rcx + 0.66f * rs), (int)(rcy + 0.44f * rs) } };
     POINT px2[2] = { { (int)(rcx - 0.66f * rs), (int)(rcy + 0.44f * rs) }, { (int)(rcx + 0.66f * rs), (int)(rcy - 0.44f * rs) } };
-    StrokeRuneC(hi, pv, 2, rw, white);
-    StrokeRuneC(hi, pl, 5, rw, white);
-    StrokeRuneC(hi, px1, 2, rw, white);
-    StrokeRuneC(hi, px2, 2, rw, white);
+    StrokeRuneC(dcR, pv, 2, rw, white);
+    StrokeRuneC(dcR, pl, 5, rw, white);
+    StrokeRuneC(dcR, px1, 2, rw, white);
+    StrokeRuneC(dcR, px2, 2, rw, white);
+    GdiFlush();
 
-    HDC lo = CreateCompatibleDC(screen);
-    void* lbits = nullptr;
-    HBITMAP out = CreateDibSection32(lo, size, size, &lbits);
+    HDC dcOut = CreateCompatibleDC(screen);
+    void* obits = nullptr;
+    HBITMAP out = dcOut ? CreateDibSection32(dcOut, size, size, &obits) : nullptr;
     if (out)
     {
-        HGDIOBJ oldLo = SelectObject(lo, out);
-        SetStretchBltMode(lo, HALFTONE);
-        SetBrushOrgEx(lo, 0, 0, nullptr);
-        StretchBlt(lo, 0, 0, size, size, hi, 0, 0, S, S, SRCCOPY);
-        BYTE* p = (BYTE*)lbits;
-        for (int i = 0; i < size * size; ++i, p += 4)
+        const BYTE* pm = (const BYTE*)mbits;
+        const BYTE* pr = (const BYTE*)rbits;
+        BYTE* po = (BYTE*)obits;
+        const double invGreen = 1.0 / (sub * 205.0);
+        const double invWhite = 1.0 / (sub * 255.0);
+        for (int y = 0; y < size; ++y)
         {
-            int sum = p[0] + p[1] + p[2];
-            if (sum < 40) { p[0] = p[1] = p[2] = p[3] = 0; }
-            else p[3] = 255;
+            for (int x = 0; x < size; ++x)
+            {
+                int sumM = 0, sumR = 0;
+                for (int dy = 0; dy < SS; ++dy)
+                {
+                    const BYTE* qm = pm + ((size_t)(y * SS + dy) * (size_t)S + (size_t)(x * SS)) * 4;
+                    const BYTE* qr = pr + ((size_t)(y * SS + dy) * (size_t)S + (size_t)(x * SS)) * 4;
+                    for (int dx = 0; dx < SS; ++dx, qm += 4, qr += 4)
+                    {
+                        sumM += (int)std::max(qm[0], std::max(qm[1], qm[2]));
+                        sumR += (int)std::max(qr[0], std::max(qr[1], qr[2]));
+                    }
+                }
+                double mCov = sumM * invGreen; if (mCov > 1.0) mCov = 1.0;
+                double rCov = sumR * invWhite; if (rCov > 1.0) rCov = 1.0;
+                if (rCov > mCov) rCov = mCov;   // rune sits inside lock body
+                double gCov = mCov - rCov;
+                int B = (int)(gCov * 112.0 + rCov * 255.0 + 0.5);
+                int G = (int)(gCov * 205.0 + rCov * 255.0 + 0.5);
+                int R = (int)(gCov * 10.0 + rCov * 255.0 + 0.5);
+                int A = (int)(mCov * 255.0 + 0.5);
+                if (A > 255) A = 255;
+                // premultiplied alpha requires each colour channel <= alpha
+                if (B > A) B = A;
+                if (G > A) G = A;
+                if (R > A) R = A;
+                po[0] = (BYTE)B; po[1] = (BYTE)G; po[2] = (BYTE)R; po[3] = (BYTE)A;
+                po += 4;
+            }
         }
-        SelectObject(lo, oldLo);
+        DeleteDC(dcOut);
     }
-    DeleteDC(lo);
-    SelectObject(hi, oldHi);
-    DeleteDC(hi);
+
+    SelectObject(dcM, oldM);
+    SelectObject(dcR, oldR);
+    DeleteObject(bmM);
+    DeleteObject(bmR);
+    DeleteDC(dcM);
+    DeleteDC(dcR);
     ReleaseDC(nullptr, screen);
     return out;
 }
@@ -539,7 +589,20 @@ public:
     STDMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
     {
         if (!phbmp) return E_POINTER;
-        if (dwFieldID == 0) { *phbmp = CreateBluetoothBadge(96); return S_OK; }
+        if (dwFieldID == 0)
+        {
+            // DPI-aware: render at 96 DIP scaled by system DPI (e.g. 120px @125%)
+            int sz = 96;
+            HDC sdc = GetDC(nullptr);
+            if (sdc)
+            {
+                int dpi = GetDeviceCaps(sdc, LOGPIXELSX);
+                ReleaseDC(nullptr, sdc);
+                if (dpi >= 96 && dpi <= 480) sz = dpi;
+            }
+            *phbmp = CreateBluetoothBadge(sz);
+            return S_OK;
+        }
         return E_INVALIDARG;
     }
     STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
