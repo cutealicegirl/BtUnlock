@@ -211,9 +211,11 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     JsonGetLongLong(json, "Timestamp", info.timestamp);
     long long now = (long long)time(nullptr);
     long long age = now - info.timestamp;
-    if (!info.enabled || !info.autoSubmit)
+    // 注意：AutoSubmit=false 不是“凭据无效”，而是“手机在场、显示磁贴但等待用户点击解锁”。
+    // 是否自动提交由 GetCredentialCount 的 pbAutoLogonWithDefault 决定，这里只校验 Enabled。
+    if (!info.enabled)
     {
-        CpLog("LoadPresence: reject enabled=%d autoSubmit=%d state=%s", (int)info.enabled, (int)info.autoSubmit, ToUtf8(info.state).c_str());
+        CpLog("LoadPresence: reject enabled=%d state=%s", (int)info.enabled, ToUtf8(info.state).c_str());
         return false;
     }
     if (info.state != L"Present" || info.mac.empty())
@@ -782,11 +784,7 @@ STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
     else if (dwFieldID == 2)
     {
         if (m_pProvider->CanAutoSubmit()) text = L"授权手机已靠近 · 正在自动解锁";
-        else
-        {
-            if (!GetHintText(text) || text.empty())
-                text = L"授权手机已靠近 · 按回车或点「解锁」登录";
-        }
+        else text = L"授权手机已靠近 · 点「解锁」或按回车进入桌面";
     }
     else text = L"解锁";
     return SHStrDupW(text.c_str(), ppwsz);
