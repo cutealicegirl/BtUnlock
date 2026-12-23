@@ -11,9 +11,9 @@ Unicode true
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
 !define PROJECT_URL "https://github.com/cutealicegirl/BtUnlock"
 
-Name "蓝牙锁 BtUnlock ${APPVER}"
+Name "BtUnlock ${APPVER}"
 ; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案
-Caption "蓝牙锁 BtUnlock ${APPVER} 安装 / 维护"
+Caption "BtUnlock ${APPVER} 安装 / 维护"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
 InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
@@ -21,8 +21,8 @@ RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
 VIProductVersion "3.0.0.0"
-VIAddVersionKey /LANG=2052 "ProductName" "蓝牙锁 BtUnlock"
-VIAddVersionKey /LANG=2052 "FileDescription" "蓝牙锁安装程序"
+VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
+VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APPVER}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${APPVER}"
@@ -32,15 +32,15 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_UNICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_UNABORTWARNING
-!define MUI_ABORTWARNING_TEXT "确定要退出 蓝牙锁 v${APPVER} 安装 / 维护向导吗？"
-!define MUI_UNABORTWARNING_TEXT "确定要退出 蓝牙锁 v${APPVER} 卸载程序吗？"
+!define MUI_ABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 安装 / 维护向导吗？"
+!define MUI_UNABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 卸载程序吗？"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "打开蓝牙锁"
-!define MUI_WELCOMEPAGE_TITLE "欢迎安装 蓝牙锁 v${APPVER}"
-!define MUI_WELCOMEPAGE_TEXT "蓝牙锁 v${APPVER} 通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
+!define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock"
+!define MUI_WELCOMEPAGE_TITLE "欢迎安装 BtUnlock v${APPVER}"
+!define MUI_WELCOMEPAGE_TEXT "BtUnlock v${APPVER} 通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
 ; 结束页直接列出版本号与项目地址，并保留可点击链接
-!define MUI_FINISHPAGE_TITLE "蓝牙锁 v${APPVER} 安装完成"
-!define MUI_FINISHPAGE_TEXT "蓝牙锁 v${APPVER} 已安装完成，后台服务已启动。$\r$\n打开蓝牙锁即可查看还差哪些设置就能使用完整的锁屏与解锁功能。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n设置一次即可，之后无需保持本窗口运行。"
+!define MUI_FINISHPAGE_TITLE "BtUnlock v${APPVER} 安装完成"
+!define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已安装完成，后台服务已启动。$\r$\n打开 BtUnlock 即可查看还差哪些设置就能使用完整的锁屏与解锁功能。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n设置一次即可，之后无需保持本窗口运行。"
 !define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 
@@ -70,12 +70,12 @@ Page custom PageInstallMode PageInstallModeLeave
 !insertmacro MUI_PAGE_FINISH
 
 ; 独立卸载器：确认 → 正在卸载 → 卸载完成（全部使用卸载文案）
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "即将彻底卸载 蓝牙锁 v${APPVER}，清除全部数据与程序文件。$\r$\n点击 [卸载(U)] 开始卸载。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "即将彻底卸载 BtUnlock v${APPVER}，清除全部数据与程序文件。$\r$\n点击 [卸载(U)] 开始卸载。"
 !define MUI_UNCONFIRMPAGE_TEXT_LOCATION "卸载目录: "
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
-!define MUI_FINISHPAGE_TITLE "蓝牙锁 v${APPVER} 已卸载"
-!define MUI_FINISHPAGE_TEXT "蓝牙锁 v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n点击 [完成(F)] 关闭卸载程序。"
+!define MUI_FINISHPAGE_TITLE "BtUnlock v${APPVER} 已卸载"
+!define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n点击 [完成(F)] 关闭卸载程序。"
 !define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 !insertmacro MUI_UNPAGE_FINISH
@@ -176,7 +176,7 @@ Function PageInstallMode
     ${Else}
         StrCpy $0 "v$InstalledVersion"
     ${EndIf}
-    ${NSD_CreateLabel} 0 0 100% 26u "检测到已安装蓝牙锁 $0（$DetectedInstallDir）。$\r$\n本次安装包版本 v${APPVER}，请选择本次操作方式："
+    ${NSD_CreateLabel} 0 0 100% 26u "检测到已安装 BtUnlock $0（$DetectedInstallDir）。$\r$\n本次安装包版本 v${APPVER}，请选择本次操作方式："
     Pop $ModeStatus
 
     ${NSD_CreateRadioButton} 6u 30u 100% 11u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
@@ -190,7 +190,7 @@ Function PageInstallMode
     ${NSD_CreateLabel} 18u 68u 100% 11u "先彻底卸载并清除授权设备与密码，再安装新版，需要重新设置。"
     Pop $HintClean
 
-    ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除蓝牙锁"
+    ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除 BtUnlock"
     Pop $RadioUninstall
     ${NSD_CreateLabel} 18u 94u 100% 11u "进入卸载向导（不会安装新版），服务、组件、密码与授权数据都会清除。"
     Pop $HintUninstall
@@ -255,7 +255,7 @@ Function DoUninstallOnly
         DeleteRegKey HKLM "Software\BtUnlock"
         RMDir /r "$DetectedInstallDir"
         System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
-        MessageBox MB_OK|MB_ICONINFORMATION "蓝牙锁 v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。"
+        MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。"
     uninstall_only_done:
 FunctionEnd
 

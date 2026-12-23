@@ -41,7 +41,7 @@ public partial class MainWindow : Window
         TxtVersion.Text = "v" + App.Version;
         LogList.ItemsSource = App.Log.Entries;
 
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
 
@@ -57,6 +57,8 @@ public partial class MainWindow : Window
         };
 
         App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
+        // 每次产生新的识别耗时样本（靠近确认 / 完成一次解锁）立即刷新状态页备注
+        App.Monitor.StatsChanged += () => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
         App.Monitor.DevicesUpdated += () => Dispatcher.BeginInvoke(RefreshDevices);
         L.Changed += () => Dispatcher.BeginInvoke(ApplyLanguage);
         // 切换标签时新生成的 TextBlock 需要同步文字与图片背景柔光，避免未翻译或看不清
@@ -65,6 +67,7 @@ public partial class MainWindow : Window
             if (!_uiReady) return;
             ApplyStaticTexts();
             ApplySkin();
+            if (Tabs.SelectedIndex == 0) RefreshStatus();
         };
         Loaded += (_, _) =>
         {
@@ -91,7 +94,7 @@ public partial class MainWindow : Window
         bool visible = IsVisible && WindowState != WindowState.Minimized;
         if (visible == _lastVisible) return;
         _lastVisible = visible;
-        _timer.Interval = TimeSpan.FromSeconds(visible ? 1 : 3);
+        _timer.Interval = TimeSpan.FromSeconds(visible ? 0.5 : 3);
         if (visible) RefreshStatus(true);
     }
 
@@ -673,11 +676,22 @@ public partial class MainWindow : Window
         StatusDetail.Text = App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", ready ? L.Get("ready_yes") : L.Get("ready_no"));
-        TxtLastDetect.Text = App.Monitor.LastDetectionSeconds >= 0
-            ? L.Fmt("detect_last", App.Monitor.LastDetectionSeconds) : L.Get("detect_none");
-        TxtAvgDetect.Text = App.Monitor.AverageDetectionSeconds >= 0
-            ? L.Fmt("detect_avg", App.Monitor.AverageDetectionSeconds) : L.Get("detect_none");
         ChkDetection.IsChecked = !paused;
+
+        // 识别耗时备注：检测中显示实时计时，完成靠近确认或一次解锁后立即显示本次 / 平均值
+        var mon = App.Monitor;
+        if (paused)
+            DetectNote.Text = L.Get("detect_note_paused");
+        else if (st != PresenceState.Present && authCount > 0 && mon.LastDetectionSeconds >= 0)
+            DetectNote.Text = L.Fmt("detect_note_live", mon.CurrentDetectionSeconds,
+                mon.LastDetectionSeconds, mon.AverageDetectionSeconds, mon.DetectionCount);
+        else if (st != PresenceState.Present && authCount > 0)
+            DetectNote.Text = L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
+        else if (mon.LastDetectionSeconds >= 0)
+            DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds,
+                mon.AverageDetectionSeconds, mon.DetectionCount);
+        else
+            DetectNote.Text = L.Get("detect_note_none");
 
         var missing = new List<string>();
         if (!cpOk) missing.Add(L.Get("install_missing_item"));

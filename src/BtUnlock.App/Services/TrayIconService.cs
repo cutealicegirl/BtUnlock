@@ -55,10 +55,12 @@ public sealed class TrayIconService : IDisposable
         {
             Renderer = new ModernMenuRenderer(),
             Font = new Font("Microsoft YaHei UI", 9F),
-            Padding = new Padding(5, 7, 5, 7),
+            Padding = new Padding(4, 5, 4, 5),
             ShowImageMargin = true,
             ShowCheckMargin = false,
-            ImageScalingSize = new Size(20, 20),
+            ImageScalingSize = new Size(18, 18),
+            // 收窄弹框：限制最大宽度，避免标题或长文案把菜单撑得很宽
+            MaximumSize = new Size(190, 0),
             AutoClose = true,
             DropShadowEnabled = true
         };
@@ -67,8 +69,8 @@ public sealed class TrayIconService : IDisposable
         {
             Enabled = false,
             ImageScaling = ToolStripItemImageScaling.None,
-            Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold),
-            Margin = new Padding(0, 0, 0, 4)
+            Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold),
+            Margin = new Padding(0, 0, 0, 3)
         };
         _menu.Items.Add(_header);
 
@@ -111,7 +113,7 @@ public sealed class TrayIconService : IDisposable
     {
         var item = new ToolStripMenuItem(text, image)
         {
-            Padding = new Padding(6, 6, 10, 6),
+            Padding = new Padding(4, 5, 6, 5),
             Margin = new Padding(0, 1, 0, 1)
         };
         item.Click += (_, _) => onClick();
@@ -123,8 +125,9 @@ public sealed class TrayIconService : IDisposable
     {
         bool paused = _monitor.Paused;
         bool present = _monitor.State == PresenceState.Present;
-        _header.Text = L.Get("app_name") + " · v" + BtUnlock.App.Version + " · " +
-            (paused ? L.Get("status_paused") : present ? L.Get("status_present") : L.Get("status_absent"));
+        // 标题保持精简，状态用左侧圆点表示，避免长文本把托盘弹框撑宽
+        _header.Text = L.Get("app_name") + " · v" + BtUnlock.App.Version;
+        _header.ToolTipText = paused ? L.Get("status_paused") : present ? L.Get("status_present") : L.Get("status_absent");
         _header.Image = paused ? _dotGray : present ? _dotGreen : _dotOrange;
         _open.Text = L.Get("tray_open");
         _lockNow.Text = L.Get("btn_lock_now");

@@ -924,7 +924,8 @@ private:
             CpLog("worker thread started");
             while (!m_stop.load())
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁的等待
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
                 Evaluate();
             }
             CpLog("worker thread exited");

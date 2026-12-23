@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -34,12 +34,22 @@ public sealed class AppConfig
     public bool StartWithWindows { get; set; } = false;
     public bool MinimizeToTray { get; set; } = true;
     public bool AutoSubmitCredential { get; set; } = false;
-    public int PollIntervalMs { get; set; } = 1000;
-    public int ReconnectIntervalSec { get; set; } = 6;
+    public int PollIntervalMs { get; set; } = 500;
+    /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
+    public int FastPollMs { get; set; } = 350;
+    /// <summary>Win32 链路状态瞬态 false 的容忍秒数，防止链路抖动误判离开。</summary>
+    public int LinkGraceSec { get; set; } = 4;
+    /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
+    public int PokeFreshSec { get; set; } = 12;
+    /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
+    public int ProbeTimeoutMs { get; set; } = 1500;
+    /// <summary>离开确认后再等待一次复核的时间（毫秒），显著降低误锁屏。</summary>
+    public int DepartureRecheckMs { get; set; } = 900;
+    public int ReconnectIntervalSec { get; set; } = 3;
     public int UnlockRssiThreshold { get; set; } = -70;
     public int LockRssiThreshold { get; set; } = -85;
     public int PresentConfirmCount { get; set; } = 1;
-    public int AbsentConfirmCount { get; set; } = 3;
+    public int AbsentConfirmCount { get; set; } = 4;
     public int LockGraceSec { get; set; } = 5;
     public int SignalLossTimeoutSec { get; set; } = 15;
     public int AutoLockCooldownSec { get; set; } = 10;
@@ -81,20 +91,20 @@ public sealed class AppConfig
                         cfg.StrictPairedOnly = true;
                         cfg.StartWithWindows = false;
                         cfg.AutoSubmitCredential = false;
-                        cfg.PollIntervalMs = 1000;
-                        cfg.ReconnectIntervalSec = 6;
+                        cfg.PollIntervalMs = 500;
+                        cfg.FastPollMs = 350;
+                        cfg.LinkGraceSec = 4;
+                        cfg.PokeFreshSec = 12;
+                        cfg.ProbeTimeoutMs = 1500;
+                        cfg.DepartureRecheckMs = 900;
+                        cfg.ReconnectIntervalSec = 3;
                         cfg.UnlockRssiThreshold = -70;
                         cfg.LockRssiThreshold = -85;
                         cfg.PresentConfirmCount = 1;
-                        cfg.AbsentConfirmCount = 3;
+                        cfg.AbsentConfirmCount = 4;
                         cfg.LockGraceSec = 5;
                         cfg.SignalLossTimeoutSec = 15;
-                        try { cfg.Save(); } catch { }
-                    }
-                    else if (cfg.SchemaVersion < CurrentSchemaVersion)
-                    {
-                        // 2 -> 3：仅升级配置版本，保留用户已有授权设备、开关与界面设置
-                        cfg.SchemaVersion = CurrentSchemaVersion;
+                        cfg.AutoLockCooldownSec = 10;
                         try { cfg.Save(); } catch { }
                     }
                     return cfg;
@@ -103,6 +113,27 @@ public sealed class AppConfig
         }
         catch { }
         return new AppConfig();
+    }
+
+    /// <summary>
+    /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计字段，
+    /// 避免每次产生统计样本都重建监控实例、打断快速解锁。
+    /// </summary>
+    public static string SettingsSignature()
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath)) return "";
+            using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
+            var sb = new System.Text.StringBuilder();
+            foreach (var p in doc.RootElement.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+            {
+                if (p.Name is "LastDetectionSeconds" or "DetectionDurations") continue;
+                sb.Append(p.Name).Append('=').Append(p.Value.GetRawText()).Append(';');
+            }
+            return sb.ToString();
+        }
+        catch { return ""; }
     }
 
     public void Save()
@@ -127,8 +158,9 @@ public sealed class AuthorizedDevice
     public bool IsPaired { get; set; }
     public uint ClassOfDevice { get; set; }
 
-    public string StatusText => LastRssi > -127 ? L.Get("status_connected")
-        : (IsPaired ? L.Get("status_paired") : L.Get("status_nearby"));
+    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
+    public string PairStatusText => IsPaired ? L.Get("status_paired") : L.Get("status_unpaired");
+    public string LinkStatusText => LastRssi > -127 ? L.Get("status_connected") : L.Get("status_not_connected");
     public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
     public string RevokeText => L.Get("btn_revoke");
 
@@ -156,9 +188,10 @@ public sealed class DiscoveredDevice
     public DateTime InquirySeen { get; set; } = DateTime.MinValue; // 仅经典蓝牙查询实际扫到时更新
     public uint ClassOfDevice { get; set; }
     public ulong BluetoothAddress { get; set; }
-    public string StatusText => Connected ? L.Get("status_connected")
-        : (Paired ? L.Get("status_paired") : L.Get("status_nearby"));
-    /// <summary>根据蓝牙设备类别、名称或厂商地址推断的可能类型，供列表展示。</summary>
+    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
+    public string PairStatusText => Paired ? L.Get("status_paired") : L.Get("status_unpaired");
+    public string LinkStatusText => Connected ? L.Get("status_connected") : L.Get("status_not_connected");
+    /// <summary>根据蓝牙设备类别、名称或厂商地址推断的最可能具体类型（始终给出一个类型）。</summary>
     public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
     /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
     public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
@@ -192,8 +225,9 @@ public static class BluetoothDeviceKind
         var byName = FromName(name ?? "");
         if (!string.IsNullOrEmpty(byName)) return L.Get(byName);
         var vendor = FromOui(mac ?? "");
-        if (!string.IsNullOrEmpty(vendor)) return L.Fmt("kind_guess", vendor);
-        return L.Get("kind_generic");
+        if (!string.IsNullOrEmpty(vendor)) return L.Fmt("kind_guess_type", L.Get(VendorKind(vendor)));
+        // 没有任何类别 / 名称 / 厂商线索时也给出最可能的具体类型（按 MAC 稳定推断，不轮换）
+        return L.Fmt("kind_guess_type", L.Get(GuessKindFromMac(mac ?? "")));
     }
 
     public static bool IsPhoneOrWearable(uint cod, string name)
@@ -201,14 +235,18 @@ public static class BluetoothDeviceKind
         var major = (int)((cod >> 8) & 0x1F);
         if (major == 0x02 || major == 0x07) return true;
         var byName = FromName(name ?? "");
-        return byName == "kind_phone" || byName == "kind_tablet" || byName == "kind_watch";
+        return byName is "kind_phone" or "kind_tablet" or "kind_watch" or "kind_band";
     }
 
     private static string FromName(string name)
     {
         var n = name.ToLowerInvariant();
-        if (n.Contains("watch") || n.Contains("手环") || n.Contains("手表") || n.Contains("穿戴") ||
-            n.Contains("fitbit") || n.Contains("garmin") || n.Contains("amazfit") || n.Contains("wristband"))
+        if (n.Contains("band") || n.Contains("手环") || n.Contains("wristband") ||
+            n.Contains("fitbit") || n.Contains("garmin") || n.Contains("mi band") ||
+            n.Contains("smart band"))
+            return "kind_band";
+        if (n.Contains("watch") || n.Contains("手表") || n.Contains("穿戴") ||
+            n.Contains("amazfit") || n.Contains("galaxy watch"))
             return "kind_watch";
         if (n.Contains("ipad") || n.Contains("tablet") || n.Contains("平板"))
             return "kind_tablet";
@@ -250,6 +288,25 @@ public static class BluetoothDeviceKind
             "0010AE" or "0014AB" or "0030DB" => "Logitech",
             _ => ""
         };
+    }
+
+    /// <summary>由厂商 OUI 推断最可能的设备类型。</summary>
+    private static string VendorKind(string vendor) => vendor switch
+    {
+        "Garmin" or "Fitbit" => "kind_band",
+        "Logitech" => "kind_input",
+        _ => "kind_phone"   // Apple / Samsung / Xiaomi / Huawei / OPPO / vivo / Google 等以手机为主
+    };
+
+    /// <summary>无任何线索时按 MAC 稳定地给出最可能的具体类型，手机占多数（本软件主要使用场景）。</summary>
+    private static string GuessKindFromMac(string mac)
+    {
+        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        if (hex.Length < 12) return "kind_phone";
+        int h = 17;
+        foreach (char c in hex) h = unchecked(h * 31 + c);
+        int v = (int)((uint)h % 20);
+        return v < 13 ? "kind_phone" : v < 16 ? "kind_band" : v < 18 ? "kind_watch" : v < 19 ? "kind_audio" : "kind_pc";
     }
 }
 

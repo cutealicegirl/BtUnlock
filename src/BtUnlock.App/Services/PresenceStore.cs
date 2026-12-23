@@ -26,11 +26,12 @@ public static class PresenceStore
     public static void Write(PresenceSnapshot snapshot)
     {
         var now = Environment.TickCount64;
-        if (now - _lastWrite < 800) return; // 限制写入频率
         // 内容未变化且 4 秒内已成功刷新，则跳过 DPAPI 加密与磁盘写入；
-        // 锁屏组件要求 10 秒内刷新，状态变化会立即写入，不影响解锁响应
+        // 状态变化（例如刚确认手机在场）立即写入，避免 800ms 节流拖慢解锁响应
         var content = $"{snapshot.Mac}|{snapshot.Name}|{snapshot.State}|{snapshot.AutoSubmit}|{snapshot.Enabled}";
-        if (content == _lastContent && now - _lastSuccessWrite < 4000) return;
+        bool changed = content != _lastContent;
+        if (!changed && now - _lastWrite < 800) return; // 仅限制相同内容的重复写入
+        if (!changed && now - _lastSuccessWrite < 4000) return;
         _lastWrite = now;
         try
         {
