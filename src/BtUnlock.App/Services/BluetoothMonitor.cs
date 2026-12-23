@@ -1,8 +1,5 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
 using BtUnlock.Models;
 using Windows.Devices.Bluetooth;
 using Windows.Devices.Bluetooth.Advertisement;
@@ -22,14 +19,19 @@ public sealed class BluetoothMonitor : IDisposable
     private DateTime _lastPresent = DateTime.MinValue;
     private DateTime _lastAutoLock = DateTime.MinValue;
     private DateTime _lastReconnect = DateTime.MinValue;
+    /// <summary>各授权设备最近一次确认蓝牙链路真正连通的时间，容忍 Win32 偶发瞬态 false。</summary>
+    private readonly ConcurrentDictionary<string, DateTime> _lastConnectedAt = new();
+    /// <summary>最近一次收到授权手机的任何有效信号（用于弱信号兜底）。</summary>
+    private DateTime _lastAnySignalAt = DateTime.MinValue;
     /// <summary>最近一次 SDP 探测成功的设备（键：12 位纯十六进制 MAC），用于判定「已连接」。</summary>
     private readonly ConcurrentDictionary<string, DateTime> _pokeOk = new();
     private int _poking;
+    private int _forcePoll;
     private bool _lastHardLinked;
     private int _presentHits, _absentHits, _pollCount;
     private string _activeMac = "";
     private int _activeRssi = -127;
-    private string _detail = "正在初始化蓝牙监控…";
+    private string _detail = "正在检测手机…";
     private bool _paused;
 
     public event Action<PresenceState, string>? PresenceChanged;
@@ -53,17 +55,19 @@ public sealed class BluetoothMonitor : IDisposable
     public void Start()
     {
         if (_cts != null) return;
+        _paused = _cfg.Paused;
         _cts = new CancellationTokenSource();
         StartBleWatcher();
         _ = Task.Run(() => LoopAsync(_cts.Token));
-        _log.Info("蓝牙监控已启动（双模：PAN 持久链路 + BLE/经典蓝牙信号兜底）");
+        _log.Info("手机在场检测已启动");
     }
 
     public void SetPaused(bool paused)
     {
         _paused = paused;
-        _log.Info(paused ? "监控已暂停" : "监控已恢复");
-        SetDetail(paused ? "监控已暂停" : "监控运行中");
+        try { _cfg.Paused = paused; _cfg.Save(); } catch { }
+        _log.Info(paused ? "已暂停检测手机（临时带手机离开时可用）" : "已恢复检测手机");
+        SetDetail(paused ? "已暂停检测" : "正在检测手机…");
     }
 
     private void StartBleWatcher()
@@ -80,11 +84,11 @@ public sealed class BluetoothMonitor : IDisposable
                 _bleSignals[mac] = (e.RawSignalStrengthInDBm, DateTime.Now);
             };
             _bleWatcher.Start();
-            _log.Info("BLE 被动广播监听已启动");
+            _log.Debug("蓝牙广播监听已启动");
         }
         catch (Exception ex)
         {
-            _log.Warn("BLE 广播监听不可用（不影响经典蓝牙/PAN 检测）：" + ex.Message);
+            _log.Debug("蓝牙广播监听不可用，使用链路检测：" + ex.Message);
         }
     }
 
@@ -92,16 +96,21 @@ public sealed class BluetoothMonitor : IDisposable
     {
         while (!ct.IsCancellationRequested)
         {
+            Interlocked.Exchange(ref _forcePoll, 0);
             try
             {
                 await PollOnceAsync(ct);
             }
             catch (Exception ex)
             {
-                _log.Error("监控轮询异常：" + ex.Message);
+                _log.Error("检测手机时出错：" + ex.Message);
             }
-            try { await Task.Delay(Math.Max(500, _cfg.PollIntervalMs), ct); }
-            catch (OperationCanceledException) { break; }
+            // 探测重连成功后立即复检，缩短靠近到可解锁的等待
+            if (Interlocked.CompareExchange(ref _forcePoll, 0, 1) == 0)
+            {
+                try { await Task.Delay(Math.Max(400, _cfg.PollIntervalMs), ct); }
+                catch (OperationCanceledException) { break; }
+            }
         }
     }
 
@@ -130,12 +139,13 @@ public sealed class BluetoothMonitor : IDisposable
             pairedChanged = true;
         }
 
-        // 2) 经典蓝牙查询（每 4 轮一次，发现附近可被发现的设备）
-        if (_pollCount % 4 == 1)
+        // 2) 经典蓝牙查询：不在场时更积极发现，已确认在场时降低频率避免阻塞 1 秒轮询
+        int inquiryEvery = _state == PresenceState.Present ? 12 : 6;
+        if (_pollCount % inquiryEvery == 1)
         {
             try
             {
-                var nearby = await Task.Run(() => Win32Bluetooth.InquiryNearby(2), ct);
+                var nearby = await Task.Run(() => Win32Bluetooth.InquiryNearby(1), ct);
                 foreach (var d in nearby)
                 {
                     var key = d.NormalizedMacKey();
@@ -182,13 +192,12 @@ public sealed class BluetoothMonitor : IDisposable
             }
         }
 
-        // 4) PAN 适配器状态
-        bool panUp = IsPanAdapterUp();
-
-        // 5) 评估授权设备在场状态
+        // 4) 评估授权手机在场状态（靠近灵敏、离开稳健：双阈值滞回 + 链路瞬态容错）
         var auth = _cfg.AuthorizedDevices.ToList();
+        var now = DateTime.Now;
         AuthorizedDevice? best = null;
-        bool seen = false;
+        bool seen = false;         // 明确在场：可解锁
+        bool weakNearby = false;   // 迟滞区：信号偏弱或链路瞬态丢失，暂不计入「离开」
         bool linked = false;
         bool configDirty = false;
         int bestRssi = -127;
@@ -200,6 +209,7 @@ public sealed class BluetoothMonitor : IDisposable
             var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray());
             _devices.TryGetValue(key, out var info);
             var rssi = info?.Rssi ?? -127;
+            DateTime lastSeen = info?.LastSeen ?? DateTime.MinValue;
 
             // 实时同步配对状态（授权时可能尚未配对，之后在系统蓝牙里配对成功）
             if (info != null && dev.IsPaired != info.Paired)
@@ -208,46 +218,46 @@ public sealed class BluetoothMonitor : IDisposable
                 configDirty = true;
             }
 
-            // 对已配对设备实时刷新 fConnected（PAN 链路建立后该标志为 true）
-            // 严格以实时查询为准，避免旧 Connected=true 残留导致永不锁屏
+            // 实时刷新该设备的链路连接状态；容忍 Win32 偶发瞬态 false（3 秒），防止误锁
             bool connected = info?.Connected == true;
             if (info != null && (dev.IsPaired || info.Paired))
             {
                 var fresh = Win32Bluetooth.RefreshDevice(info.BluetoothAddress);
-                if (fresh != null)
-                    connected = fresh.Value.Connected;
+                if (fresh != null) connected = fresh.Value.Connected;
             }
+            if (connected) _lastConnectedAt[key] = now;
+            bool linkLive = connected || (now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds <= 3.0;
+            if (linkLive) linked = true;
 
-            // 必须确认该设备本身处于连接状态，不能仅凭「已配对 + PAN 网卡存在」判为在场
-            bool inRangeViaPan = panUp && connected;
-            bool seenViaInquiry = info != null && (DateTime.Now - info.InquirySeen).TotalSeconds <= 5;
-            bool seenViaBle = rssi > -127 && (DateTime.Now - (info?.LastSeen ?? DateTime.MinValue)).TotalSeconds <= 8;
-            // 手机重开蓝牙后 Windows 不会自动重连 PAN；看门狗用 SDP 探测重新拉起 ACL 链路，
-            // 探测成功后 30 秒内视为在附近且已连接
+            // 探测重连窗口 12 秒：手机刚回到附近时快速恢复，离开后不会长时间拖住锁屏
             bool pokeFresh = _pokeOk.TryGetValue(key, out var pokeAt) &&
-                             (DateTime.Now - pokeAt).TotalSeconds <= 30;
+                             (now - pokeAt).TotalSeconds <= 12;
 
-            // 严格模式：认「已配对且实际建立链路」，或「白名单地址本人发出的新鲜广播」
-            // （手机蓝牙重开时 Windows 不会自动重连 PAN，但手机蓝牙开着就会持续发 BLE 广播）
-            bool bleFresh = seenViaBle && rssi >= _cfg.UnlockRssiThreshold;
-            bool thresholdOk = _cfg.StrictPairedOnly
-                ? (((connected || inRangeViaPan || pokeFresh) && (info?.Paired == true || dev.IsPaired)) || bleFresh)
-                : connected || inRangeViaPan || bleFresh ||
-                  (seenViaInquiry && !seenViaBle);
+            bool signalFresh = rssi > -127 && (now - lastSeen).TotalSeconds <= 10;
+            bool strongSignal = signalFresh && rssi >= _cfg.UnlockRssiThreshold;
+            bool weakSignal = signalFresh && rssi >= _cfg.LockRssiThreshold;
+            bool seenViaInquiry = info != null && (now - info.InquirySeen).TotalSeconds <= 5;
+            bool pairedOk = info?.Paired == true || dev.IsPaired;
 
-            // 只有真正在场（链路连接 / 新鲜信号 / 查询命中）才更新授权设备显示信号；
-            // 否则应显示 -127，避免信号已丢失却仍停留在旧 dBm 值误导诊断
-            if (thresholdOk)
+            // 明确在场：已配对手机的真实链路 / 刚重连成功 / 授权地址本人发出的强广播
+            bool confirmed = _cfg.StrictPairedOnly
+                ? (pairedOk && (linkLive || pokeFresh)) || strongSignal
+                : pairedOk && (linkLive || pokeFresh || strongSignal || seenViaInquiry);
+
+            // 迟滞区：信号在解锁阈值与离开阈值之间波动时，不累积「离开」确认
+            bool inHysteresis = !confirmed && (weakSignal || (pairedOk && pokeFresh));
+
+            if (confirmed || inHysteresis)
             {
                 dev.LastRssi = rssi;
-                dev.LastSeen = DateTime.Now;
+                dev.LastSeen = now;
+                _lastAnySignalAt = now;
             }
             else
             {
                 dev.LastRssi = -127;
             }
-            if (connected || inRangeViaPan) linked = true;
-            if (thresholdOk)
+            if (confirmed)
             {
                 seen = true;
                 if (best == null || rssi > bestRssi)
@@ -255,6 +265,10 @@ public sealed class BluetoothMonitor : IDisposable
                     best = dev;
                     bestRssi = rssi;
                 }
+            }
+            else if (inHysteresis)
+            {
+                weakNearby = true;
             }
         }
 
@@ -265,13 +279,19 @@ public sealed class BluetoothMonitor : IDisposable
         if (pairedChanged) DevicesUpdated?.Invoke();
         _lastHardLinked = linked;
 
-        // 6) 滞后状态机（避免阈值附近反复锁/解锁）
+        // 5) 状态机：靠近 1 次命中即响应；离开需连续确认 + 宽限 + 锁屏前二次复核
         bool enabled = _cfg.Enabled && !_paused;
         if (enabled && seen)
         {
             _presentHits++;
             _absentHits = 0;
-            _lastPresent = DateTime.Now;
+            _lastPresent = now;
+            _lastAnySignalAt = now;
+        }
+        else if (enabled && weakNearby)
+        {
+            _presentHits = 0;
+            _absentHits = 0;
         }
         else
         {
@@ -282,15 +302,32 @@ public sealed class BluetoothMonitor : IDisposable
         var newState = _state;
         if (enabled && _state != PresenceState.Present && _presentHits >= Math.Max(1, _cfg.PresentConfirmCount))
             newState = PresenceState.Present;
-        else if (_state == PresenceState.Present && (
-                     (_absentHits >= Math.Max(1, _cfg.AbsentConfirmCount) &&
-                      (DateTime.Now - _lastPresent).TotalSeconds >= _cfg.LockGraceSec) ||
-                     (DateTime.Now - _lastPresent).TotalSeconds >= _cfg.SignalLossTimeoutSec))
-            newState = PresenceState.Absent;
+        else if (_state == PresenceState.Present)
+        {
+            bool absentEnough = _absentHits >= Math.Max(1, _cfg.AbsentConfirmCount) &&
+                                (now - _lastPresent).TotalSeconds >= _cfg.LockGraceSec;
+            bool signalLostTooLong = (now - _lastPresent).TotalSeconds >= _cfg.SignalLossTimeoutSec &&
+                                     (now - _lastAnySignalAt).TotalSeconds >= 5;
+            if (absentEnough || signalLostTooLong)
+                newState = PresenceState.Absent;
+        }
         else if (enabled && _state == PresenceState.Unknown)
-            newState = PresenceState.Absent; // 已启用但尚未检测到设备，应显示「不在附近」而非「已停用」
+            newState = PresenceState.Absent;
         else if (!enabled)
             newState = PresenceState.Unknown;
+
+        // 锁屏前二次复核：蓝牙栈瞬时抖动时取消本次锁屏，显著降低误锁概率
+        if (newState == PresenceState.Absent && _state == PresenceState.Present &&
+            _cfg.AuthorizedDevices.Count > 0 && _cfg.AutoLock && !_paused &&
+            (now - _lastAutoLock).TotalSeconds >= _cfg.AutoLockCooldownSec &&
+            !IsWorkstationLocked && StillPresentNow(auth, now))
+        {
+            _log.Debug("锁屏前复核：手机仍在附近，已取消本次锁屏");
+            _absentHits = 0;
+            _lastPresent = now;
+            _lastAnySignalAt = now;
+            newState = PresenceState.Present;
+        }
 
         if (newState != _state)
         {
@@ -298,24 +335,22 @@ public sealed class BluetoothMonitor : IDisposable
             _state = newState;
             var msg = newState switch
             {
-                PresenceState.Present => $"授权设备靠近/已连接：{best?.Name ?? "已授权手机"}（{best?.Mac ?? ""}，{(linked ? "PAN/链路" : "蓝牙信号 " + bestRssi + " dBm")}）",
+                PresenceState.Present => $"手机已靠近，可以解锁：{best?.Name ?? "已授权手机"}",
                 PresenceState.Absent => _cfg.AuthorizedDevices.Count == 0
-                    ? "尚未授权任何设备，等待在界面中添加白名单"
-                    : "授权设备已离开或蓝牙断开",
-                _ => "监控已停用"
+                    ? "还没有授权手机，请在「授权设备」中添加"
+                    : "手机已离开或蓝牙已关闭",
+                _ => "手机检测已停用"
             };
             _log.Info(msg);
             PresenceChanged?.Invoke(_state, msg);
 
             if (newState == PresenceState.Absent && prev == PresenceState.Present &&
                 _cfg.AuthorizedDevices.Count > 0 && _cfg.AutoLock && !_paused &&
-                (DateTime.Now - _lastAutoLock).TotalSeconds >= _cfg.AutoLockCooldownSec &&
+                (now - _lastAutoLock).TotalSeconds >= _cfg.AutoLockCooldownSec &&
                 !IsWorkstationLocked)
             {
-                _lastAutoLock = DateTime.Now;
-                _log.Info(SessionLocker.IsInteractiveUserSession()
-                    ? "触发自动锁屏 LockWorkStation()"
-                    : "触发自动锁屏（后台代理跨会话投递）");
+                _lastAutoLock = now;
+                _log.Info("手机已离开，自动锁屏");
                 SessionLocker.LockWorkstation(_log);
             }
         }
@@ -324,19 +359,15 @@ public sealed class BluetoothMonitor : IDisposable
         _activeRssi = bestRssi;
         var detail = _state switch
         {
-            PresenceState.Present => linked
-                ? $"已连接 · {best?.Name}（PAN 持久链路）"
-                : $"已靠近 · {best?.Name}（{bestRssi} dBm）",
+            PresenceState.Present => $"手机在附近，可以解锁：{best?.Name ?? "已授权手机"}",
             PresenceState.Absent => _cfg.AuthorizedDevices.Count == 0
-                ? "未授权任何设备，解锁功能未启用"
-                : _cfg.StrictPairedOnly
-                    ? "未检测到已授权设备的连接或广播（严格模式）"
-                    : "授权设备不在附近",
-            _ => _paused ? "监控已暂停" : "监控已停用"
+                ? "还没有授权手机，请先在「授权设备」中添加"
+                : _cfg.AutoLock ? "手机不在附近 · 离开会自动锁屏" : "手机不在附近",
+            _ => _paused ? "已暂停检测" : "未启用"
         };
         SetDetail(detail);
 
-        // 7) 写入供凭据提供程序读取的实时在场凭据
+        // 6) 写入供锁屏界面实时读取的在场状态
         PresenceStore.Write(new PresenceSnapshot
         {
             Mac = _state == PresenceState.Present ? _activeMac : "",
@@ -347,14 +378,12 @@ public sealed class BluetoothMonitor : IDisposable
             Enabled = _cfg.Enabled && _cfg.AutoUnlock
         });
 
-        // 8) 自动重连看门狗：手机重开蓝牙后 Windows 不会自动重连 PAN，
-        //    这里用 RFCOMM/SDP 探测（BluetoothDevice.GetRfcommServicesAsync）把 ACL 链路重新拉起；
-        //    BluetoothSetServiceState / BluetoothAuthenticateDeviceEx 都无法真正发起连接
+        // 7) 自动重连：手机重开蓝牙后 Windows 不会自动重连，主动探测把链路拉起，成功后立即复检
         bool needPoke = _state != PresenceState.Present || !_lastHardLinked;
         if (_cfg.PanWatchdog && _cfg.Enabled && !_paused && needPoke &&
-            (DateTime.Now - _lastReconnect).TotalSeconds >= Math.Max(5, _cfg.ReconnectIntervalSec))
+            (now - _lastReconnect).TotalSeconds >= Math.Max(4, _cfg.ReconnectIntervalSec))
         {
-            _lastReconnect = DateTime.Now;
+            _lastReconnect = now;
             foreach (var dev in auth)
             {
                 if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) continue;
@@ -364,6 +393,34 @@ public sealed class BluetoothMonitor : IDisposable
                 _ = PokeDeviceAsync(info.BluetoothAddress, key, string.IsNullOrWhiteSpace(dev.Name) ? dev.Mac : dev.Name);
             }
         }
+    }
+
+    /// <summary>锁屏前的最后一次实时复核，确认手机确实已离开。</summary>
+    private bool StillPresentNow(List<AuthorizedDevice> auth, DateTime now)
+    {
+        foreach (var dev in auth)
+        {
+            if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) continue;
+            var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+            if (_pokeOk.TryGetValue(key, out var pokeAt) && (now - pokeAt).TotalSeconds <= 6)
+                return true;
+            if (_devices.TryGetValue(key, out var info) && info.BluetoothAddress != 0)
+            {
+                try
+                {
+                    var fresh = Win32Bluetooth.RefreshDevice(info.BluetoothAddress);
+                    if (fresh?.Connected == true) return true;
+                }
+                catch { }
+            }
+            foreach (var (mac, sig) in _bleSignals)
+            {
+                var sigKey = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+                if (sigKey == key && (now - sig.Seen).TotalSeconds <= 2.5 && sig.Rssi >= _cfg.LockRssiThreshold)
+                    return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>对已配对手机做一次 RFCOMM 服务查询，强制建立蓝牙 ACL 链路（成功即视为在附近）。</summary>
@@ -379,10 +436,10 @@ public sealed class BluetoothMonitor : IDisposable
                 return;
             }
             var task = bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask();
-            var done = await Task.WhenAny(task, Task.Delay(4000));
+            var done = await Task.WhenAny(task, Task.Delay(2500));
             if (done != task)
             {
-                _log.Debug($"蓝牙探测重连 [{name}]：探测超时（手机蓝牙可能未开或不在附近）");
+                _log.Debug($"连接探测 [{name}]：手机暂无响应");
                 return;
             }
             var res = await task;
@@ -390,11 +447,12 @@ public sealed class BluetoothMonitor : IDisposable
             if (live)
             {
                 _pokeOk[key] = DateTime.Now;
-                _log.Debug($"蓝牙探测重连 [{name}]：成功，蓝牙链路已建立（发现 {res.Services.Count} 个服务）");
+                Interlocked.Exchange(ref _forcePoll, 1); // 立即复检，缩短靠近到可解锁的等待
+                _log.Debug($"连接探测 [{name}]：已连上手机");
             }
             else
             {
-                _log.Debug($"蓝牙探测重连 [{name}]：手机无响应（蓝牙未开或不在附近）");
+                _log.Debug($"连接探测 [{name}]：手机暂无响应");
             }
         }
         catch (Exception ex)
@@ -405,27 +463,6 @@ public sealed class BluetoothMonitor : IDisposable
         {
             Interlocked.Exchange(ref _poking, 0);
         }
-    }
-
-    private static bool IsPanAdapterUp()
-    {
-        try
-        {
-            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (nic.OperationalStatus != OperationalStatus.Up) continue;
-                bool isBt = nic.Description.Contains("Bluetooth", StringComparison.OrdinalIgnoreCase) ||
-                            nic.Name.Contains("蓝牙", StringComparison.OrdinalIgnoreCase) ||
-                            nic.Name.Contains("PAN", StringComparison.OrdinalIgnoreCase);
-                if (!isBt) continue;
-                var ip = nic.GetIPProperties().UnicastAddresses
-                    .FirstOrDefault(a => a.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
-                if (ip != null && !ip.Address.ToString().StartsWith("169.254."))
-                    return true;
-            }
-        }
-        catch { }
-        return false;
     }
 
     private void SetDetail(string detail)
