@@ -162,6 +162,8 @@ public sealed class BluetoothMonitor : IDisposable
         try { _cfg.Paused = paused; _cfg.Save(); } catch { }
         _log.Info(L.Get(paused ? "log_paused" : "log_resumed"));
         SetDetail(paused ? L.Get("status_paused") : L.Get("status_detail_detecting"));
+        // 检测开关变化立即通知界面与托盘：重点提示横幅与静态四色图标无需等待下一次轮询
+        PresenceChanged?.Invoke(_state, _detail);
     }
 
     private void StartBleWatcher()

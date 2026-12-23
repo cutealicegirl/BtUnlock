@@ -18,10 +18,12 @@ public sealed class TrayIconService : IDisposable
     private readonly Action _showWindow;
     private readonly Action _exitApp;
     private readonly Logger _log;
-    private readonly Icon _iconBlue, _iconGreen, _iconGray;
+    // 图标颜色一律静态固定，不随主题或背景图片明暗变化；状态变化时只在四色板间切换
+    private readonly Icon _iconBlue, _iconGreen, _iconAmber, _iconRed;
     private readonly Image _imgOpen, _imgLock, _imgPause, _imgResume, _imgExit;
-    private readonly Image _dotGreen, _dotOrange, _dotGray;
-    private PresenceState _lastState = PresenceState.Unknown;
+    private readonly Image _dotGreen, _dotBlue, _dotAmber, _dotRed;
+    private enum IconState { Ok, Info, Paused, Error }
+    private IconState _lastIconState = IconState.Info;
 
     public TrayIconService(BluetoothMonitor monitor, Action showWindow, Action exitApp, Logger log)
     {
@@ -31,17 +33,20 @@ public sealed class TrayIconService : IDisposable
         _log = log;
 
         // 图标只加载一次并缓存，避免状态切换时反复创建 GDI 句柄
-        _iconBlue = LoadTrayIcon("tray-blue.ico");
         _iconGreen = LoadTrayIcon("tray-green.ico");
-        _iconGray = LoadTrayIcon("tray-gray.ico");
+        _iconBlue = LoadTrayIcon("tray-blue.ico");
+        _iconAmber = LoadTrayIcon("tray-amber.ico");
+        _iconRed = LoadTrayIcon("tray-red.ico");
         _imgOpen = DrawMenuIcon(MenuIconKind.Window);
         _imgLock = DrawMenuIcon(MenuIconKind.Lock);
         _imgPause = DrawMenuIcon(MenuIconKind.Pause);
         _imgResume = DrawMenuIcon(MenuIconKind.Play);
         _imgExit = DrawMenuIcon(MenuIconKind.Power);
+        // 与 App.xaml 的 IconOk / IconInfo / IconPaused / IconError 静态四色一一对应
         _dotGreen = DrawDot("#10B981");
-        _dotOrange = DrawDot("#F97316");
-        _dotGray = DrawDot("#94A3B8");
+        _dotBlue = DrawDot("#3B82F6");
+        _dotAmber = DrawDot("#F59E0B");
+        _dotRed = DrawDot("#EF4444");
 
         _icon = new NotifyIcon
         {
@@ -94,17 +99,12 @@ public sealed class TrayIconService : IDisposable
         L.Changed += () =>
         {
             RefreshMenu();
-            UpdateTrayText(_monitor.State);
+            UpdateTrayText();
         };
-        _monitor.PresenceChanged += (state, _) =>
+        _monitor.PresenceChanged += (_, _) =>
         {
-            if (state != _lastState)
-            {
-                _icon.Icon = state == PresenceState.Present ? _iconGreen : _iconGray;
-                _lastState = state;
-            }
-            UpdateTrayText(state);
             RefreshMenu();
+            UpdateTrayText();
         };
         RefreshMenu();
     }
@@ -121,27 +121,68 @@ public sealed class TrayIconService : IDisposable
         return item;
     }
 
+    /// <summary>静态四色状态判定：绿=正常/在场、蓝=检测中/信息、黄=检测关闭、红=异常/缺失。
+    /// 不触发子进程查询，只用本地配置与凭据状态判断，可安全用于托盘事件。</summary>
+    private IconState ResolveIconState()
+    {
+        if (_monitor.Paused) return IconState.Paused;
+        if (BtUnlock.App.Config.AuthorizedDevices.Count == 0 || !CredentialService.HasCredential)
+            return IconState.Error;
+        return _monitor.State == PresenceState.Present ? IconState.Ok : IconState.Info;
+    }
+
+    private Icon IconFor(IconState s) => s switch
+    {
+        IconState.Ok => _iconGreen,
+        IconState.Paused => _iconAmber,
+        IconState.Error => _iconRed,
+        _ => _iconBlue
+    };
+
+    private Image DotFor(IconState s) => s switch
+    {
+        IconState.Ok => _dotGreen,
+        IconState.Paused => _dotAmber,
+        IconState.Error => _dotRed,
+        _ => _dotBlue
+    };
+
+    private static string StateTextFor(IconState s) => s switch
+    {
+        IconState.Ok => L.Get("status_present"),
+        IconState.Paused => L.Get("status_paused_alert"),
+        IconState.Error => L.Get("ready_no"),
+        _ => L.Get("status_detecting")
+    };
+
+    /// <summary>仅在状态真正变化时更换图标，避免频繁重建托盘图标导致闪烁。</summary>
+    private void ApplyIconState(IconState s)
+    {
+        if (s == _lastIconState) return;
+        _lastIconState = s;
+        _icon.Icon = IconFor(s);
+    }
+
     private void RefreshMenu()
     {
         bool paused = _monitor.Paused;
-        bool present = _monitor.State == PresenceState.Present;
+        var state = ResolveIconState();
         // 标题保持精简，状态用左侧圆点表示，避免长文本把托盘弹框撑宽
         _header.Text = L.Get("app_name") + " · v" + BtUnlock.App.Version;
-        _header.ToolTipText = paused ? L.Get("status_paused") : present ? L.Get("status_present") : L.Get("status_absent");
-        _header.Image = paused ? _dotGray : present ? _dotGreen : _dotOrange;
+        _header.ToolTipText = StateTextFor(state);
+        _header.Image = DotFor(state);
         _open.Text = L.Get("tray_open");
         _lockNow.Text = L.Get("btn_lock_now");
         _pause.Text = L.Get(paused ? "btn_resume" : "btn_pause");
         _pause.Image = paused ? _imgResume : _imgPause;
         _exit.Text = L.Get("tray_exit");
-        _icon.Text = L.Get("app_name") + " · " + (paused ? L.Get("status_paused")
-            : present ? L.Get("status_present") : L.Get("status_absent"));
+        ApplyIconState(state);
+        UpdateTrayText();
     }
 
-    private void UpdateTrayText(PresenceState state)
+    private void UpdateTrayText()
     {
-        _icon.Text = L.Get("app_name") + " · " + (state == PresenceState.Present
-            ? L.Get("status_present") : L.Get("status_absent"));
+        _icon.Text = L.Get("app_name") + " · " + StateTextFor(ResolveIconState());
     }
 
     public void Notify(string title, string text)
@@ -229,15 +270,17 @@ public sealed class TrayIconService : IDisposable
         _menu.Dispose();
         _iconBlue.Dispose();
         _iconGreen.Dispose();
-        _iconGray.Dispose();
+        _iconAmber.Dispose();
+        _iconRed.Dispose();
         _imgOpen.Dispose();
         _imgLock.Dispose();
         _imgPause.Dispose();
         _imgResume.Dispose();
         _imgExit.Dispose();
         _dotGreen.Dispose();
-        _dotOrange.Dispose();
-        _dotGray.Dispose();
+        _dotBlue.Dispose();
+        _dotAmber.Dispose();
+        _dotRed.Dispose();
     }
 
     /// <summary>现代化托盘菜单渲染：白底、圆角高亮、细分隔线、柔和文字层级。</summary>

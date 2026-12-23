@@ -276,6 +276,12 @@ public partial class MainWindow : Window
         res["TypeBadgeBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE));
         res["TypeBadgeFg"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x03, 0x69, 0xA1));
         res["WarnBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xEB));
+        // 重点提示横幅在图片背景上也保留琥珀底色，避免无底色的警示块不够醒目
+        res["AlertBg"] = floating
+            ? (_darkText
+                ? new SolidColorBrush(Color.FromArgb(0xDC, 0xFF, 0xFB, 0xEB))
+                : new SolidColorBrush(Color.FromArgb(0xE6, 0x3A, 0x26, 0x0A)))
+            : new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xEB));
         res["WarnBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
         res["WarnFg"] = new SolidColorBrush(floating ? warn : Color.FromRgb(0xB4, 0x53, 0x09));
         res["WarnText"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x92, 0x40, 0x0E));
@@ -552,6 +558,14 @@ public partial class MainWindow : Window
         RefreshStatus(true);
     }
 
+    /// <summary>重点提示横幅的一键恢复：立即重新开启检测，无需再切到设置页找开关。</summary>
+    private void BtnResumeDetection_Click(object sender, RoutedEventArgs e)
+    {
+        ChkDetection.IsChecked = true;
+        App.Monitor.SetPaused(false);
+        RefreshStatus(true);
+    }
+
     private void BtnLockNow_Click(object sender, RoutedEventArgs e)
     {
         App.Log.Info(L.Get("log_locked"));
@@ -810,22 +824,30 @@ public partial class MainWindow : Window
         bool credOk = CredentialService.HasCredential;
         bool ready = cpOk && bgOk && credOk && authCount > 0;
 
-        // 状态圆点与状态文字共用同一套语义色：在场=绿、暂停/关闭=灰、无授权=蓝、离开=琥珀
-        string stateKey = paused ? "StateMuted"
+        // 检测关闭是当前状态页最优先的重点提示：置顶横幅 + 琥珀状态文字 + 黄色状态图标
+        PausedBanner.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
+        string stateKey = paused ? "StateWarn"
+            : !ready ? "StateError"
             : st == PresenceState.Present ? "StateOk"
-            : authCount == 0 ? "StateInfo" : "StateWarn";
-        SetStateBrush(StatusDot, stateKey);
+            : "StateWarn";
+        // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/缺失
+        string iconKey = paused ? "IconPaused"
+            : !ready ? "IconError"
+            : st == PresenceState.Present ? "IconOk" : "IconInfo";
+        SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
         // 同一状态卡片内按功能分层：状态标题随状态变色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
-        SetStateBrush(StatusDetail, paused || st == PresenceState.Absent ? "StateMuted" : "StateInfo");
-        StatusTitle.Text = paused ? L.Get("status_paused")
+        SetStateBrush(StatusDetail, paused ? "StateWarn"
+            : st == PresenceState.Absent ? "StateMuted" : "StateInfo");
+        StatusTitle.Text = paused ? L.Get("status_paused_alert")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
-        StatusReady.Text = L.Fmt("status_ready", ready ? L.Get("ready_yes") : L.Get("ready_no"));
+        StatusReady.Text = L.Fmt("status_ready", paused ? L.Get("ready_off")
+            : ready ? L.Get("ready_yes") : L.Get("ready_no"));
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
-        SetStateBrush(StatusReady, ready ? "StateOk" : "StateWarn");
+        SetStateBrush(StatusReady, paused ? "StateWarn" : ready ? "StateOk" : "StateWarn");
         ChkDetection.IsChecked = !paused;
 
         // 识别耗时备注：检测中显示实时计时（蓝色提示），完成靠近确认或一次解锁后立即显示本次 / 平均值
@@ -833,7 +855,7 @@ public partial class MainWindow : Window
         if (paused)
         {
             DetectNote.Text = L.Get("detect_note_paused");
-            SetStateBrush(DetectNote, "StateMuted");
+            SetStateBrush(DetectNote, "StateWarn");
         }
         else if (st != PresenceState.Present && authCount > 0)
         {

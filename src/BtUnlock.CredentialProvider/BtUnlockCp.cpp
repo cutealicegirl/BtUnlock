@@ -244,6 +244,15 @@ bool GetHintText(std::wstring& hint)
     return JsonGetString(json, "LockScreenHintText", hint);
 }
 
+// 检测开关状态由客户端写入 config.json，锁屏 / 解锁界面每轮复检都会读取，
+// 关闭后无需等待在场快照过期即可立即显示重点提示并阻止提交解锁
+bool IsDetectionPaused()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    bool paused = false;
+    return JsonGetBool(json, "Paused", paused) && paused;
+}
+
 // 锁屏界面多语言文案（与客户端语言设置同步：zh / en / ja）
 struct CpStrings
 {
@@ -259,6 +268,10 @@ struct CpStrings
     const wchar_t* errNoPwd;
     const wchar_t* errPkg;
     const wchar_t* errReport;
+    // 检测关闭时的重点提示：磁贴标题、状态行与提交反馈三处同步醒目呈现
+    const wchar_t* pausedTitle;
+    const wchar_t* pausedStatus;
+    const wchar_t* pausedFail;
 };
 
 static const CpStrings kCpZh = {
@@ -268,7 +281,10 @@ static const CpStrings kCpZh = {
     L"等待设备靠近…（也可直接用密码登录）",
     L"设备不在附近或尚未保存密码，请使用密码或 PIN 登录",
     L"尚未保存 Windows 登录密码，请打开蓝牙锁完成设置",
-    L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录"
+    L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录",
+    L"蓝牙锁 · 蓝牙检测已关闭",
+    L"⚠ 蓝牙检测已关闭：现在无法用蓝牙解锁，也不会自动锁屏。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」"
 };
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
@@ -279,7 +295,10 @@ static const CpStrings kCpEn = {
     L"Device not nearby or no password saved. Use your password or PIN",
     L"No Windows password saved. Open Bluetooth Lock to finish setup",
     L"Automatic unlock unavailable. Please use your password",
-    L"Automatic unlock failed. Please use your password"
+    L"Automatic unlock failed. Please use your password",
+    L"Bluetooth Lock · Detection OFF",
+    L"⚠ Detection is OFF: Bluetooth unlock and auto-lock are unavailable. Use your password, then turn detection back on.",
+    L"Detection is OFF. Use your password, then turn Bluetooth detection back on."
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
@@ -291,7 +310,10 @@ static const CpStrings kCpJa = {
     L"デバイスが近くにない、またはパスワードが未保存です。パスワードまたは PIN をご利用ください",
     L"Windows パスワードが未保存です。Bluetooth Lock で設定を完了してください",
     L"自動ロック解除を利用できません。パスワードでログインしてください",
-    L"自動ロック解除に失敗しました。パスワードでログインしてください"
+    L"自動ロック解除に失敗しました。パスワードでログインしてください",
+    L"Bluetooth Lock · 検出オフ",
+    L"⚠ Bluetooth 検出はオフです：Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、検出を再度オンにしてください",
+    L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください"
 };
 
 static const CpStrings& GetCpStrings()
@@ -728,6 +750,7 @@ public:
     {
         return m_ready.load() && (GetTickCount64() - m_lastFailTick.load() >= kFailCooldownMs);
     }
+    bool IsDetectionPausedNow() const { return m_detectionPaused.load(); }
     bool CanAutoSubmit() const { return IsPresenceReady() && m_autoSubmit.load(); }
     // 自动提交 = （手机靠近 且 配置开启全自动提交）或 用户刚点了「立即解锁」
     bool ShouldAutoLogonNow() const { return CanAutoSubmit() || m_submitRequested.load(); }
@@ -764,6 +787,8 @@ public:
     std::wstring ComputeStatusText() const
     {
         const auto& s = GetCpStrings();
+        // 检测关闭属于用户主动停用，必须优先于失败冷却、拒绝提示与等待文案醒目常驻
+        if (m_detectionPaused.load()) return s.pausedStatus;
         ULONGLONG now = GetTickCount64();
         if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
             return s.fail;
@@ -872,8 +897,10 @@ public:
             { CPFT_SUBMIT_BUTTON, false, true }
         };
         const auto& s = GetCpStrings();
+        // 检测关闭时磁贴标题本身也换成醒目标题，锁屏与解锁界面在磁贴列表中即可看到
+        const wchar_t* normalTitle = m_detectionPaused.load() ? s.pausedTitle : s.title;
         const wchar_t* label = fields[dwIndex].isWaiting ? s.waiting
-            : (fields[dwIndex].isSubmit ? s.submit : s.title);
+            : (fields[dwIndex].isSubmit ? s.submit : normalTitle);
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
         ZeroMemory(fd, sizeof(*fd));
@@ -893,9 +920,13 @@ private:
     void Evaluate()
     {
         if (m_cpus != CPUS_LOGON && m_cpus != CPUS_UNLOCK_WORKSTATION) return;
+        // 每 400ms 复检检测开关；关闭时立即屏蔽解锁并显示重点提示，无需等待在场快照过期
+        bool paused = IsDetectionPaused();
+        m_detectionPaused.store(paused);
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
         bool ready = presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
+        if (paused) ready = false;
         m_autoSubmit.store(pr.autoSubmit);
         ULONGLONG now = GetTickCount64();
         bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
@@ -908,12 +939,12 @@ private:
         }
         m_ready.store(ready);
         uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
-                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u);
+                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u);
         if (sig != m_lastSig.exchange(sig))
         {
-            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d mac=%s",
+            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d mac=%s",
                   sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
-                  ToUtf8(pr.mac).c_str());
+                  (int)paused, ToUtf8(pr.mac).c_str());
             if (presenceOk && !IsMacAuthorized(pr.mac))
                 CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
             if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
@@ -957,6 +988,7 @@ private:
     CBtUnlockCredential* m_pCred = nullptr;
     std::atomic<bool> m_visible{ false };
     std::atomic<bool> m_ready{ false };
+    std::atomic<bool> m_detectionPaused{ false };
     std::atomic<bool> m_autoSubmit{ true };
     std::atomic<bool> m_submitRequested{ false };
     std::atomic<ULONGLONG> m_deniedTick{ 0 };
@@ -994,8 +1026,10 @@ STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
     if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
     const auto& s = GetCpStrings();
     std::wstring text;
-    if (dwFieldID == 0) text = s.title;
-    else if (dwFieldID == 1) text = s.title;
+    // 标题与状态行同步呈现检测关闭的重点提示
+    const wchar_t* title = m_pProvider->IsDetectionPausedNow() ? s.pausedTitle : s.title;
+    if (dwFieldID == 0) text = title;
+    else if (dwFieldID == 1) text = title;
     else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
     else text = s.submit;
     return SHStrDupW(text.c_str(), ppwsz);
@@ -1013,6 +1047,16 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     ZeroMemory(pcpcs, sizeof(*pcpcs));
     bool submitReq = m_pProvider->ConsumeSubmitRequest();
     CpLog("GetSerialization called (userClick=%d)", (int)submitReq);
+
+    // 检测关闭时即使有人尝试提交，也明确告知无法解锁并给出恢复方式，避免「点了没反应」
+    if (m_pProvider->IsDetectionPausedNow())
+    {
+        CpLog("GetSerialization blocked: detection paused");
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        SHStrDupW(GetCpStrings().pausedFail, ppszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        return S_OK;
+    }
 
     PresenceInfo pr;
     CredInfo cred;

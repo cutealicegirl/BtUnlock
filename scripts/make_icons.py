@@ -5,6 +5,8 @@
   src/BtUnlock.App/Assets/app.png        （512 预览/界面 logo）
   src/BtUnlock.App/Assets/tray-blue.ico
   src/BtUnlock.App/Assets/tray-green.ico
+  src/BtUnlock.App/Assets/tray-amber.ico
+  src/BtUnlock.App/Assets/tray-red.ico
   src/BtUnlock.App/Assets/tray-gray.ico
   scripts/icon-preview.png               （检查用小样拼图）
 """
@@ -17,10 +19,12 @@ ASSETS = os.path.join(ROOT, "src", "BtUnlock.App", "Assets")
 # 1024 设计稿坐标系
 U = 1024.0
 
-# 鲜亮配色：绿（在场/主色）、蓝（默认）、灰（等待）
+# 静态状态色板：绿（正常/在场）、蓝（检测中/信息）、黄（检测关闭）、红（异常/缺失）、灰（兼容保留）
 PALETTES = {
     "green": ((104, 246, 152), (0, 190, 106)),
     "blue":  ((104, 176, 255), (20, 110, 240)),
+    "amber": ((255, 214, 122), (245, 158, 11)),
+    "red":   ((255, 145, 145), (239, 68, 68)),
     "gray":  ((176, 188, 204), (100, 116, 139)),
 }
 MAIN_PALETTE = "green"
@@ -135,9 +139,9 @@ def main():
         im = render(sz, MAIN_PALETTE)
         canv.paste(im, (x, 310), im)
         x += sz + 16
-    # 托盘三态
+    # 托盘四态（另附兼容灰）
     tx = 20
-    for pal in ("green", "blue", "gray"):
+    for pal in ("green", "blue", "amber", "red", "gray"):
         im = render(48, pal)
         canv.paste(im, (tx, 440), im)
         tx += 70
@@ -148,7 +152,7 @@ def main():
     save_ico_sizes(MAIN_PALETTE, sizes, os.path.join(ASSETS, "app.ico"))
     render(512, MAIN_PALETTE).save(os.path.join(ASSETS, "app.png"))
 
-    for pal in ("blue", "green", "gray"):
+    for pal in ("blue", "green", "amber", "red", "gray"):
         save_ico_sizes(pal, [48, 32, 24, 20, 16], os.path.join(ASSETS, "tray-%s.ico" % pal))
 
     print("ok ->", ASSETS)

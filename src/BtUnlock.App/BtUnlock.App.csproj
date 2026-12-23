@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>3.1.2</Version>
+    <Version>3.1.3</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
@@ -20,6 +20,8 @@
     <Resource Include="Assets\app.png" />
     <Resource Include="Assets\tray-blue.ico" />
     <Resource Include="Assets\tray-green.ico" />
+    <Resource Include="Assets\tray-amber.ico" />
+    <Resource Include="Assets\tray-red.ico" />
     <Resource Include="Assets\tray-gray.ico" />
   </ItemGroup>
 </Project>

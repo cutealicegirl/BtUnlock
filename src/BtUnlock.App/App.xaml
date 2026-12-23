@@ -47,6 +47,14 @@
         <SolidColorBrush x:Key="StateError" Color="#DC2626"/>
         <SolidColorBrush x:Key="StateInfo" Color="#0369A1"/>
         <SolidColorBrush x:Key="StateMuted" Color="#64748B"/>
+        <!-- 图标专用静态四色：绿=正常 / 在场、蓝=检测中 / 信息、黄=检测关闭、红=异常 / 缺失。
+             图标颜色一律固定，不随主题或自定义图片背景的明暗自适应变化，状态变化时只切换色板 -->
+        <SolidColorBrush x:Key="IconOk" Color="#10B981"/>
+        <SolidColorBrush x:Key="IconInfo" Color="#3B82F6"/>
+        <SolidColorBrush x:Key="IconPaused" Color="#F59E0B"/>
+        <SolidColorBrush x:Key="IconError" Color="#EF4444"/>
+        <!-- 检测关闭横幅底色：图片背景模式下按明暗调整，始终保持醒目琥珀块 -->
+        <SolidColorBrush x:Key="AlertBg" Color="#FFFBEB"/>
         <!-- 强调色文字与弹出层底色：图片背景模式下随明暗切换，避免深色背景上的深绿字不可读 -->
         <SolidColorBrush x:Key="AccentText" Color="#059669"/>
         <SolidColorBrush x:Key="PopupBg" Color="#FFFFFF"/>
