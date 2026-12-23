@@ -705,8 +705,9 @@ public:
         if (!m_ready.load())
             return L"等待手机靠近…（也可直接用密码登录）";
         if (m_autoSubmit.load())
-            return L"手机已靠近 · 正在自动解锁…";
-        return L"手机已靠近 · 点「立即解锁」进入桌面";
+            return L"手机已靠近 · 正在解锁…";
+        // 「立即解锁」现在是提交按钮，不是文字链接；提示只说明点击下方按钮即可
+        return L"手机已靠近 · 点击下方解锁按钮进入桌面";
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override

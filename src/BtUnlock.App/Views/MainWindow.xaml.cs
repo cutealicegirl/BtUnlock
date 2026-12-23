@@ -353,7 +353,7 @@ public partial class MainWindow : Window
         StatusReady.Text = "自动解锁：" + (ready ? "已就绪" : "还需完成设置");
 
         CpStatusText.Text = cpOk
-            ? "✔ 已安装。锁屏或开机登录界面会显示 BtUnlock 选项，手机靠近后点「立即解锁」即可进入桌面。"
+            ? "✔ 已安装。锁屏或开机登录界面会显示 BtUnlock 选项，手机靠近后点「立即解锁」按钮即可进入桌面。"
             : "⚠ 尚未安装。点击「安装解锁组件」并按提示确认，下次锁屏即可生效。";
 
         var missing = new List<string>();
