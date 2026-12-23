@@ -322,6 +322,7 @@ public static class Win32Bluetooth
                         addr = Marshal.PtrToStructure<SOCKADDR_BTH>(csa.LocalAddr.lpSockaddr).btAddr;
                 }
                 uint flags = 0;
+                uint cod = 0;
                 if (qs.lpBlob != IntPtr.Zero)
                 {
                     var blob = Marshal.PtrToStructure<BLOB>(qs.lpBlob);
@@ -329,6 +330,7 @@ public static class Win32Bluetooth
                     {
                         var dev = Marshal.PtrToStructure<BTH_DEVICE_INFO>(blob.pBlobData);
                         flags = dev.flags;
+                        cod = dev.cod;
                         if (addr == 0) addr = dev.address;
                     }
                 }
@@ -343,6 +345,7 @@ public static class Win32Bluetooth
                     Name = name,
                     Paired = (flags & (BTHNS_RESULT_DEVICE_REMEMBERED | BTHNS_RESULT_DEVICE_AUTHENTICATED)) != 0,
                     Connected = (flags & BTHNS_RESULT_DEVICE_CONNECTED) != 0,
+                    ClassOfDevice = cod,
                     Source = "蓝牙查询",
                     Rssi = -127
                 });
