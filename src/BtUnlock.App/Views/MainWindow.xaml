@@ -7,12 +7,15 @@
         FontFamily="Microsoft YaHei UI, Segoe UI">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="196"/>
+            <ColumnDefinition Width="204"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
         <!-- 可自定义背景层（纯色 / 图片 + 透明度），置于所有内容之下 -->
         <Border x:Name="BgLayer" Grid.ColumnSpan="2" Background="{StaticResource Bg}"/>
+        <!-- 自适应对比度层：仅按图片明暗叠加极淡的黑/白统一层，不产生分区框或底色，
+             让悬浮文字在任意图片上都保持足够对比度 -->
+        <Border x:Name="ContrastLayer" Grid.ColumnSpan="2" IsHitTestVisible="False" Background="Transparent"/>
 
         <!-- 左侧导航 -->
         <Border Grid.Column="0" Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource Border}"
@@ -22,8 +25,8 @@
                     <Image Width="32" Height="32" VerticalAlignment="Center"
                            Source="pack://application:,,,/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel Margin="9,0,0,0">
-                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
-                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="9.5" Foreground="{DynamicResource SideTextSub}"/>
+                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="16.5" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
+                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="10" Foreground="{DynamicResource SideTextSub}"/>
                     </StackPanel>
                 </StackPanel>
 

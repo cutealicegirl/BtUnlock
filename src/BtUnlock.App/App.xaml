@@ -308,12 +308,13 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
+        <!-- 母菜单（左侧主导航）：默认字号明显大于页面内的子级文字，形成清晰的层级比例 -->
         <Style x:Key="NavBtn" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource SideText}"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="14.5"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
-            <Setter Property="Padding" Value="12,8"/>
-            <Setter Property="Margin" Value="0,0,0,3"/>
+            <Setter Property="Padding" Value="12,9"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">

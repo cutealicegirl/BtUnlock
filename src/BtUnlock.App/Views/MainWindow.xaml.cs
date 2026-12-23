@@ -27,13 +27,36 @@ public partial class MainWindow : Window
     private BitmapImage? _bgBitmap;
     private string _bgBitmapPath = "";
     private bool _lastVisible = true;
-    private static readonly DropShadowEffect TextHalo = new()
+    // 图片平均亮度与对应的文字柔光：随所选图片自动切换深色字/浅色字方案
+    private double _bgLuminance = 0.92;
+    private DropShadowEffect? _textHalo;
+    private bool _darkText = true;
+
+    /// <summary>把图片缩到 32x32 采样平均相对亮度（0=纯黑，1=纯白）。</summary>
+    private static double ComputeLuminance(BitmapSource src)
     {
-        Color = Colors.White,
-        BlurRadius = 4,
-        ShadowDepth = 0,
-        Opacity = 0.92
-    };
+        try
+        {
+            if (src.PixelWidth < 1 || src.PixelHeight < 1) return 0.92;
+            var scaled = new TransformedBitmap(src,
+                new ScaleTransform(32.0 / src.PixelWidth, 32.0 / src.PixelHeight));
+            var bgra = new FormatConvertedBitmap(scaled, PixelFormats.Bgr32, null, 0);
+            int w = bgra.PixelWidth, h = bgra.PixelHeight;
+            var px = new byte[w * h * 4];
+            bgra.CopyPixels(px, w * 4, 0);
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < px.Length; i += 4)
+            {
+                // Bgr32 顺序：B, G, R, 保留
+                double r = px[i + 2] / 255.0, g = px[i + 1] / 255.0, b = px[i] / 255.0;
+                sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                n++;
+            }
+            return n == 0 ? 0.92 : Math.Clamp(sum / n, 0, 1);
+        }
+        catch { return 0.92; }
+    }
 
     public MainWindow()
     {
@@ -163,8 +186,9 @@ public partial class MainWindow : Window
                     bi.Freeze();
                     _bgBitmap = bi;
                     _bgBitmapPath = c.BackgroundImagePath;
+                    _bgLuminance = ComputeLuminance(_bgBitmap);
                 }
-                catch { _bgBitmap = null; _bgBitmapPath = ""; }
+                catch { _bgBitmap = null; _bgBitmapPath = ""; _bgLuminance = 0.92; }
             }
             brush = _bgBitmap != null
                 ? new ImageBrush(_bgBitmap) { Stretch = Stretch.UniformToFill }
@@ -172,6 +196,7 @@ public partial class MainWindow : Window
         }
         else
         {
+            _bgLuminance = 0.92;
             Color color;
             try { color = (Color)ColorConverter.ConvertFromString(c.BackgroundColor); }
             catch { color = Color.FromRgb(0xF4, 0xF6, 0xFA); }
@@ -182,44 +207,87 @@ public partial class MainWindow : Window
         ApplySkin();
     }
 
-    /// <summary>图片背景模式下去除全部分区框与底色，让文字与按钮直接浮现在图片上。</summary>
+    /// <summary>图片背景模式下去除全部分区框与底色，让文字与按钮直接浮现在图片上；
+    /// 同时按图片明暗自动选择文字/柔光配色与对比度层，保证任意图片上都清晰可读。</summary>
     private void ApplySkin()
     {
         bool floating = App.Config.BackgroundMode == "image" &&
                         !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
                         File.Exists(App.Config.BackgroundImagePath);
         var res = Application.Current.Resources;
+
+        // 亮图 → 深色文字 + 白色柔光；暗图 → 浅色文字 + 深色柔光
+        double lum = floating ? _bgLuminance : 0.92;
+        _darkText = lum >= 0.52;
+        Color main = _darkText ? Color.FromRgb(0x0A, 0x12, 0x20) : Colors.White;
+        Color sub = _darkText ? Color.FromRgb(0x2B, 0x3A, 0x50) : Color.FromRgb(0xEE, 0xF3, 0xFA);
+        Color accent = _darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0);
+        Color warn = _darkText ? Color.FromRgb(0x8A, 0x2B, 0x0B) : Color.FromRgb(0xFF, 0xE0, 0x9B);
+        Color danger = _darkText ? Color.FromRgb(0x8F, 0x14, 0x14) : Color.FromRgb(0xFF, 0xCD, 0xCD);
+
         res["Card"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
         res["Border"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE9, 0xED, 0xF3));
-        res["TextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
+        res["TextMain"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x11, 0x18, 0x27));
+        res["TextSub"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x6B, 0x72, 0x80));
         res["CardBorderThickness"] = floating ? new Thickness(0) : new Thickness(1);
         res["AccentSoft"] = floating ? new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
         res["NavHoverBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
         res["SidebarBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
         res["SideChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
-        res["SideText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55));
-        res["SideTextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)) : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
-        res["SideTipSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
-        res["SideTipAccent"] = floating ? new SolidColorBrush(Color.FromRgb(0x04, 0x78, 0x57)) : new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
+        res["SideText"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x33, 0x41, 0x55));
+        res["SideTextSub"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x94, 0xA3, 0xB8));
+        res["SideTipSub"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x64, 0x74, 0x8B));
+        res["SideTipAccent"] = new SolidColorBrush(floating ? accent : Color.FromRgb(0x05, 0x96, 0x69));
         res["ChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF3, 0xF6, 0xFA));
         res["RowBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFA, 0xFB, 0xFD));
         res["TypeBadgeBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE));
-        res["TypeBadgeFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x03, 0x69, 0xA1));
+        res["TypeBadgeFg"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x03, 0x69, 0xA1));
         res["WarnBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xEB));
         res["WarnBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
-        res["WarnFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12)) : new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
-        res["WarnText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x92, 0x40, 0x0E));
+        res["WarnFg"] = new SolidColorBrush(floating ? warn : Color.FromRgb(0xB4, 0x53, 0x09));
+        res["WarnText"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x92, 0x40, 0x0E));
         res["DisclaimBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xF2, 0xF2));
         res["DisclaimBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA));
-        res["DisclaimFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B)) : new SolidColorBrush(Color.FromRgb(0xB9, 0x1C, 0x1C));
-        res["DisclaimText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
+        res["DisclaimFg"] = new SolidColorBrush(floating ? danger : Color.FromRgb(0xB9, 0x1C, 0x1C));
+        res["DisclaimText"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x99, 0x1B, 0x1B));
         res["InputBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
         res["TrackOff"] = floating ? new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)) : new SolidColorBrush(Color.FromRgb(0xD1, 0xD9, 0xE4));
 
-        // 深色文字加白色柔光描边，保证在任意图片明暗区域都清晰可读，无需任何底色框
-        foreach (var tb in Descendants<TextBlock>(this))
-            tb.Effect = floating ? TextHalo : null;
+        // 中间调图片对比最差：叠加稍强的统一明暗层并加强柔光；极端明暗图片只做极淡处理
+        double mid = floating ? Math.Clamp(1.0 - Math.Abs(lum - 0.5) / 0.5, 0, 1) : 0;
+        if (floating)
+        {
+            byte alpha = (byte)Math.Round(255 * (0.04 + 0.24 * mid));
+            ContrastLayer.Background = new SolidColorBrush(_darkText
+                ? Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF)
+                : Color.FromArgb(alpha, 0x00, 0x00, 0x00));
+            _textHalo = new DropShadowEffect
+            {
+                Color = _darkText ? Colors.White : Color.FromRgb(0x04, 0x09, 0x14),
+                BlurRadius = 3.2 + 3.0 * mid,
+                ShadowDepth = 0,
+                Opacity = 0.78 + 0.22 * mid,
+                RenderingBias = RenderingBias.Quality
+            };
+            _textHalo.Freeze();
+        }
+        else
+        {
+            ContrastLayer.Background = Brushes.Transparent;
+            _textHalo = null;
+        }
+        ApplyTextHalo(floating);
         _lastDevicesSig = "";
+    }
+
+    /// <summary>给文字加自适应柔光描边；支持对动态生成的列表单独补光。</summary>
+    private void ApplyTextHalo(bool? floating = null, DependencyObject? root = null)
+    {
+        bool on = floating ?? (App.Config.BackgroundMode == "image" &&
+                               !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
+                               File.Exists(App.Config.BackgroundImagePath));
+        foreach (var tb in Descendants<TextBlock>(root ?? this))
+            tb.Effect = on ? _textHalo : null;
     }
 
     /// <summary>按逻辑树遍历全部标签页的静态文案（未选中的 TabItem 不在可视化树中）。</summary>
@@ -746,13 +814,10 @@ public partial class MainWindow : Window
             TabIndex = r.Tab,
             GoVisibility = r.Done ? Visibility.Collapsed : Visibility.Visible
         }).ToList();
-        // 图片背景浮动模式下，新生成的清单文字也要加上白色柔光，保证可读性
+        // 图片背景浮动模式下，新生成的清单文字也要加上自适应柔光，保证可读性
         if (App.Config.BackgroundMode == "image" && !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
             File.Exists(App.Config.BackgroundImagePath))
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                foreach (var tb in Descendants<TextBlock>(TodoList)) tb.Effect = TextHalo;
-            }));
+            Dispatcher.BeginInvoke(new Action(() => ApplyTextHalo(true, TodoList)));
     }
 
     private void RefreshDevices()
@@ -784,8 +849,12 @@ public partial class MainWindow : Window
         EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool floating = App.Config.BackgroundMode == "image";
         var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
-        var unauthFg = floating ? new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)) : Brushes.SlateGray;
-        var okFg = new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
+        var unauthFg = floating
+            ? new SolidColorBrush(_darkText ? Color.FromRgb(0x2B, 0x3A, 0x50) : Color.FromRgb(0xEE, 0xF3, 0xFA))
+            : Brushes.SlateGray;
+        var okFg = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0))
+            : Color.FromRgb(0x05, 0x96, 0x69));
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());
@@ -795,6 +864,13 @@ public partial class MainWindow : Window
             d.CanGrant = !isAuth;
         }
         DiscoveredList.ItemsSource = list;
+        // 图片模式下新生成的设备行也要补上自适应柔光，避免出现漏光的文字
+        if (floating)
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ApplyTextHalo(true, AuthorizedList);
+                ApplyTextHalo(true, DiscoveredList);
+            }));
     }
 }
 

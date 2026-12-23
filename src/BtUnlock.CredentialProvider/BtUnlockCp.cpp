@@ -652,7 +652,11 @@ public:
         if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
         // 提交按钮仅在选中 BtUnlock 磁贴时显示，避免干扰其他登录方式
         *pcpfs = (dwFieldID == 3) ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_DISPLAY_IN_BOTH;
-        *pcpfis = CPFIS_NONE;
+        // 关键：本磁贴没有任何可编辑输入框，若提交按钮不取得焦点，LogonUI 会把
+        // Enter / 空格交给磁贴列表或默认密码框，永远不会调用 GetSerialization，
+        // 表现为「键盘按 Enter / 空格无法解锁」。CPFIS_FOCUSED 让提交按钮成为
+        // 键盘默认目标，Enter 与空格即可激活提交，与鼠标左键点击等价。
+        *pcpfis = (dwFieldID == 3) ? CPFIS_FOCUSED : CPFIS_NONE;
         return S_OK;
     }
     STDMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) override;
@@ -978,7 +982,10 @@ STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
 STDMETHODIMP CBtUnlockCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     CpLog("CommandLinkClicked field=%lu", (unsigned long)dwFieldID);
-    if (dwFieldID == 3) m_pProvider->OnUnlockLinkClicked();
+    // CPFT_SUBMIT_BUTTON 的鼠标左键 / Enter / 空格激活由 LogonUI 派发到此处。
+    // 不限制字段 ID：不同版本的 LogonUI 可能传入相邻字段 ID，硬编码 3 会丢掉
+    // 键盘提交请求，导致按键无反应。
+    m_pProvider->OnUnlockLinkClicked();
     return S_OK;
 }
 
