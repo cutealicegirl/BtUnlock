@@ -29,35 +29,54 @@ public partial class MainWindow : Window
     private BitmapImage? _bgBitmap;
     private string _bgBitmapPath = "";
     private bool _lastVisible = true;
-    // 图片平均亮度与对应的文字柔光：随所选图片自动切换深色字/浅色字方案
-    private double _bgLuminance = 0.92;
+    // 图片亮度分布与对应的文字柔光：随所选图片自动切换深色字/浅色字及自适应对比度
+    private BackgroundAnalysis _bgAnalysis = new(0.92, 1, 0, 0);
     private DropShadowEffect? _textHalo;
     private bool _darkText = true;
 
-    /// <summary>把图片缩到 32x32 采样平均相对亮度（0=纯黑，1=纯白）。</summary>
-    private static double ComputeLuminance(BitmapSource src)
+    private readonly record struct BackgroundAnalysis(
+        double Mean, double LightRatio, double DarkRatio, double ContrastRisk);
+
+    /// <summary>把图片缩到 48x48 采样相对亮度分布（0=纯黑，1=纯白）。
+    /// 除平均亮度外还统计亮区/暗区占比与离散度，避免大块亮斑或暗块把平均亮度带偏，
+    /// 从而让深色背景上的浅色文字与语义色对比度自适应更稳。</summary>
+    private static BackgroundAnalysis AnalyzeBackground(BitmapSource src)
     {
+        const double fallback = 0.92;
         try
         {
-            if (src.PixelWidth < 1 || src.PixelHeight < 1) return 0.92;
+            if (src.PixelWidth < 1 || src.PixelHeight < 1)
+                return new BackgroundAnalysis(fallback, 1, 0, 0);
             var scaled = new TransformedBitmap(src,
-                new ScaleTransform(32.0 / src.PixelWidth, 32.0 / src.PixelHeight));
+                new ScaleTransform(48.0 / src.PixelWidth, 48.0 / src.PixelHeight));
             var bgra = new FormatConvertedBitmap(scaled, PixelFormats.Bgr32, null, 0);
             int w = bgra.PixelWidth, h = bgra.PixelHeight;
             var px = new byte[w * h * 4];
             bgra.CopyPixels(px, w * 4, 0);
-            double sum = 0;
-            int n = 0;
+            double sum = 0, sumSq = 0;
+            int light = 0, dark = 0, n = 0;
             for (int i = 0; i < px.Length; i += 4)
             {
                 // Bgr32 顺序：B, G, R, 保留
                 double r = px[i + 2] / 255.0, g = px[i + 1] / 255.0, b = px[i] / 255.0;
-                sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                sum += y;
+                sumSq += y * y;
+                if (y >= 0.55) light++;
+                if (y <= 0.35) dark++;
                 n++;
             }
-            return n == 0 ? 0.92 : Math.Clamp(sum / n, 0, 1);
+            if (n == 0) return new BackgroundAnalysis(fallback, 1, 0, 0);
+            double mean = Math.Clamp(sum / n, 0, 1);
+            double stdDev = Math.Sqrt(Math.Max(0, sumSq / n - mean * mean));
+            double lightRatio = (double)light / n;
+            double darkRatio = (double)dark / n;
+            // 两极化比例 + 离散度共同衡量「同一界面既有亮斑又有暗块」的风险
+            double mix = 2 * Math.Min(lightRatio, darkRatio);
+            double risk = Math.Clamp(0.65 * mix + 0.7 * stdDev, 0, 1);
+            return new BackgroundAnalysis(mean, lightRatio, darkRatio, risk);
         }
-        catch { return 0.92; }
+        catch { return new BackgroundAnalysis(fallback, 1, 0, 0); }
     }
 
     public MainWindow()
@@ -187,9 +206,9 @@ public partial class MainWindow : Window
                     bi.Freeze();
                     _bgBitmap = bi;
                     _bgBitmapPath = c.BackgroundImagePath;
-                    _bgLuminance = ComputeLuminance(_bgBitmap);
+                    _bgAnalysis = AnalyzeBackground(_bgBitmap);
                 }
-                catch { _bgBitmap = null; _bgBitmapPath = ""; _bgLuminance = 0.92; }
+                catch { _bgBitmap = null; _bgBitmapPath = ""; _bgAnalysis = new BackgroundAnalysis(0.92, 1, 0, 0); }
             }
             brush = _bgBitmap != null
                 ? new ImageBrush(_bgBitmap) { Stretch = Stretch.UniformToFill }
@@ -197,7 +216,7 @@ public partial class MainWindow : Window
         }
         else
         {
-            _bgLuminance = 0.92;
+            _bgAnalysis = new BackgroundAnalysis(0.92, 1, 0, 0);
             Color color;
             try { color = (Color)ColorConverter.ConvertFromString(c.BackgroundColor); }
             catch { color = Color.FromRgb(0xF4, 0xF6, 0xFA); }
@@ -217,12 +236,13 @@ public partial class MainWindow : Window
                         File.Exists(App.Config.BackgroundImagePath);
         var res = Application.Current.Resources;
 
-        // 亮图 → 深色文字 + 白色柔光；暗图 → 浅色文字 + 深色柔光
-        double lum = floating ? _bgLuminance : 0.92;
+        // 亮图 → 深色文字 + 白色柔光；暗图 → 高亮浅色文字 + 深色柔光与更强遮罩。
+        // 有效亮度综合平均亮度与亮区占比，避免深色底图上的局部亮斑把文字方案带偏。
+        double lum = floating ? _bgAnalysis.Mean * 0.72 + _bgAnalysis.LightRatio * 0.28 : 0.92;
         _darkText = lum >= 0.52;
         Color main = _darkText ? Color.FromRgb(0x0A, 0x12, 0x20) : Colors.White;
-        Color sub = _darkText ? Color.FromRgb(0x2B, 0x3A, 0x50) : Color.FromRgb(0xEE, 0xF3, 0xFA);
-        Color accent = _darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0);
+        Color sub = _darkText ? Color.FromRgb(0x22, 0x31, 0x45) : Color.FromRgb(0xEC, 0xF3, 0xFC);
+        Color accent = _darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x6E, 0xE7, 0xB7);
         Color warn = _darkText ? Color.FromRgb(0x8A, 0x2B, 0x0B) : Color.FromRgb(0xFF, 0xE0, 0x9B);
         Color danger = _darkText ? Color.FromRgb(0x8F, 0x14, 0x14) : Color.FromRgb(0xFF, 0xCD, 0xCD);
 
@@ -231,7 +251,19 @@ public partial class MainWindow : Window
         res["TextMain"] = new SolidColorBrush(floating ? main : Color.FromRgb(0x11, 0x18, 0x27));
         res["TextSub"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x6B, 0x72, 0x80));
         res["CardBorderThickness"] = floating ? new Thickness(0) : new Thickness(1);
-        res["AccentSoft"] = floating ? new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
+        // 深色图片用淡黑底托住亮绿强调字，浅色图片用淡白底托住深绿强调字
+        res["AccentSoft"] = floating
+            ? (_darkText
+                ? new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(Color.FromArgb(0x66, 0x02, 0x06, 0x0E)))
+            : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
+        res["AccentText"] = new SolidColorBrush(floating ? accent : Color.FromRgb(0x05, 0x96, 0x69));
+        // 下拉项不在主窗口对比层之下，需要自带随明暗切换的不透明底色保证可读
+        res["PopupBg"] = floating
+            ? (_darkText
+                ? new SolidColorBrush(Color.FromArgb(0xF2, 0xFF, 0xFF, 0xFF))
+                : new SolidColorBrush(Color.FromArgb(0xF2, 0x0B, 0x12, 0x1E)))
+            : new SolidColorBrush(Colors.White);
         res["NavHoverBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
         res["SidebarBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
         res["SideChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
@@ -274,22 +306,31 @@ public partial class MainWindow : Window
         res["StateInfo"] = new SolidColorBrush(floating
             ? (_darkText ? Color.FromRgb(0x07, 0x59, 0x85) : Color.FromRgb(0x93, 0xC5, 0xFD))
             : Color.FromRgb(0x03, 0x69, 0xA1));
-        res["StateMuted"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x64, 0x74, 0x8B));
+        res["StateMuted"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x1E, 0x2B, 0x3D) : Color.FromRgb(0xC7, 0xD2, 0xE0))
+            : Color.FromRgb(0x64, 0x74, 0x8B));
 
-        // 中间调图片对比最差：叠加稍强的统一明暗层并加强柔光；极端明暗图片只做极淡处理
+        // 深色图片叠加更明显的暗层压住局部亮斑，让浅色文字与语义色始终有足够对比；
+        // 浅色图片只需轻度白层托底；中间调或明暗混杂图片的遮罩与文字柔光同步加强
         double mid = floating ? Math.Clamp(1.0 - Math.Abs(lum - 0.5) / 0.5, 0, 1) : 0;
+        double risk = floating ? _bgAnalysis.ContrastRisk : 0;
         if (floating)
         {
-            byte alpha = (byte)Math.Round(255 * (0.04 + 0.24 * mid));
+            double strength = _darkText
+                ? 0.08 + 0.22 * mid + 0.18 * risk
+                : 0.32 + 0.18 * mid + 0.16 * risk;
+            byte alpha = (byte)Math.Round(255 * Math.Clamp(strength, 0.06, 0.62));
             ContrastLayer.Background = new SolidColorBrush(_darkText
                 ? Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF)
-                : Color.FromArgb(alpha, 0x00, 0x00, 0x00));
+                : Color.FromArgb(alpha, 0x02, 0x06, 0x0E));
             _textHalo = new DropShadowEffect
             {
-                Color = _darkText ? Colors.White : Color.FromRgb(0x04, 0x09, 0x14),
-                BlurRadius = 3.2 + 3.0 * mid,
+                Color = _darkText
+                    ? Color.FromArgb(0xE8, 0xFF, 0xFF, 0xFF)
+                    : Color.FromArgb(0xF2, 0x02, 0x06, 0x0E),
+                BlurRadius = (_darkText ? 4.0 : 5.2) + 3.0 * mid + 2.0 * risk,
                 ShadowDepth = 0,
-                Opacity = 0.78 + 0.22 * mid,
+                Opacity = (_darkText ? 0.82 : 0.92) + 0.08 * Math.Max(mid, risk),
                 RenderingBias = RenderingBias.Quality
             };
             _textHalo.Freeze();
@@ -888,8 +929,7 @@ public partial class MainWindow : Window
             GoVisibility = r.Done ? Visibility.Collapsed : Visibility.Visible
         }).ToList();
         // 图片背景浮动模式下，新生成的清单文字也要加上自适应柔光，保证可读性
-        if (App.Config.BackgroundMode == "image" && !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
-            File.Exists(App.Config.BackgroundImagePath))
+        if (_textHalo != null)
             Dispatcher.BeginInvoke(new Action(() => ApplyTextHalo(true, TodoList)));
     }
 
@@ -935,7 +975,7 @@ public partial class MainWindow : Window
         }
         DiscoveredList.ItemsSource = list;
         // 图片模式下新生成的设备行也要补上自适应柔光，避免出现漏光的文字
-        if (floating)
+        if (_textHalo != null)
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 ApplyTextHalo(true, AuthorizedList);

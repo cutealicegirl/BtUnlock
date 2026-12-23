@@ -47,6 +47,9 @@
         <SolidColorBrush x:Key="StateError" Color="#DC2626"/>
         <SolidColorBrush x:Key="StateInfo" Color="#0369A1"/>
         <SolidColorBrush x:Key="StateMuted" Color="#64748B"/>
+        <!-- 强调色文字与弹出层底色：图片背景模式下随明暗切换，避免深色背景上的深绿字不可读 -->
+        <SolidColorBrush x:Key="AccentText" Color="#059669"/>
+        <SolidColorBrush x:Key="PopupBg" Color="#FFFFFF"/>
         <Thickness x:Key="CardBorderThickness">1</Thickness>
 
         <Style x:Key="CardStyle" TargetType="Border">
@@ -141,7 +144,7 @@
         <!-- 清单里的「去设置」轻量文字按钮 -->
         <Style x:Key="TodoBtn" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentDark}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="8,3"/>
             <Setter Property="FontSize" Value="11"/>
@@ -267,7 +270,7 @@
                             <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
                                    AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
                                 <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                                        Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                                        Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
                                         CornerRadius="8" Margin="0,3,0,0" Padding="3" SnapsToDevicePixels="True">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
@@ -378,7 +381,7 @@
                             </Trigger>
                             <Trigger Property="IsDefault" Value="True">
                                 <Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/>
-                                <Setter Property="Foreground" Value="{StaticResource AccentDark}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
