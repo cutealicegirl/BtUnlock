@@ -12,7 +12,7 @@ public static class SecureAcl
         catch { return null; }
     }
 
-    public static void ProtectFile(string path)
+    public static void ProtectFile(string path, Logger? log = null)
     {
         try
         {
@@ -28,10 +28,10 @@ public static class SecureAcl
             si.SetAccessRuleProtection(true, false);
             new FileInfo(path).SetAccessControl(si);
         }
-        catch { }
+        catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); }
     }
 
-    public static void ProtectDirectory(string path)
+    public static void ProtectDirectory(string path, Logger? log = null)
     {
         try
         {
@@ -50,11 +50,11 @@ public static class SecureAcl
                     InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
             di.SetAccessControl(ds);
         }
-        catch { }
+        catch (Exception ex) { log?.Warn("设置目录权限失败：" + ex.Message); }
     }
 
     /// <summary>仅把当前用户的读写权限补回数据目录（不改变其他 ACL），用于修复历史版本收紧权限后普通权限客户端无法读写的问题。</summary>
-    public static void EnsureCurrentUserAccess(string path)
+    public static void EnsureCurrentUserAccess(string path, Logger? log = null)
     {
         try
         {
@@ -76,6 +76,6 @@ public static class SecureAcl
                 di.SetAccessControl(ds);
             }
         }
-        catch { }
+        catch (Exception ex) { log?.Warn("补回当前用户访问权限失败：" + ex.Message); }
     }
 }

@@ -64,8 +64,8 @@ public partial class App : System.Windows.Application
         }
 
         Directory.CreateDirectory(AppConfig.DataDir);
-        SecureAcl.ProtectDirectory(AppConfig.DataDir);
-        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir);
+        SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
+        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
         _ = Task.Run(() =>
         {
             while (_showEvent.WaitOne())
