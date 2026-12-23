@@ -47,7 +47,8 @@ public partial class App : System.Windows.Application
         }
         if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall"))
         {
-            var r = InstallationService.FullUninstall();
+            bool keepConfig = args.Contains("--keep-config");
+            var r = InstallationService.FullUninstall(keepConfig);
             if (!silent)
                 MessageBox.Show(r.Message, "BtUnlock 卸载", MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
@@ -100,6 +101,8 @@ public partial class App : System.Windows.Application
 
     private static void Entries_Insert(LogEntry entry)
     {
+        // 界面只显示面向用户的记录；技术细节仍完整写入日志文件
+        if (entry.Level == "DEBUG") return;
         var list = App.Log.Entries;
         list.Insert(0, entry);
         while (list.Count > 400) list.RemoveAt(list.Count - 1);
