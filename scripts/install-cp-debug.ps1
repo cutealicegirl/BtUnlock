@@ -1,4 +1,4 @@
-#Requires -RunAsAdministrator
+﻿#Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $stage = Join-Path $root 'dist\stage'
@@ -52,14 +52,14 @@ $running = Get-Process -Name 'BtUnlockAgent' -ErrorAction SilentlyContinue
 if ($running) { Write-Host "agent started: pid=$($running[0].Id) session=$($running[0].SessionId)" }
 else { Write-Warning "agent is not running yet; check task $taskName" }
 
-# 3) 桌面客户端（正在运行时文件被占用则跳过；重新安装 1.1.6 或退出客户端后重开即可生效）
+# 3) 桌面客户端（正在运行时文件被占用则跳过；退出 BtUnlock 窗口后重跑即可生效）
 try {
-    $clSrc = Join-Path $stage 'BtUnlock.dll'
-    $clDst = Join-Path $dstDir 'BtUnlock.dll'
-    Copy-Item -LiteralPath $clSrc -Destination $clDst -Force -ErrorAction Stop
-    Write-Host "client dll updated (restart BtUnlock to take effect)"
+    foreach ($f in @('BtUnlock.dll', 'BtUnlock.exe')) {
+        Copy-Item -LiteralPath (Join-Path $stage $f) -Destination (Join-Path $dstDir $f) -Force -ErrorAction Stop
+    }
+    Write-Host "client updated (restart BtUnlock to take effect)"
 } catch {
-    Write-Host "client dll skipped (BtUnlock.exe is running; background agent already updated)"
+    Write-Host "client skipped (BtUnlock is running; close it and rerun to update)"
 }
 
 # 4) 恢复 Windows 系统默认锁屏壁纸（旧版提示背景）
