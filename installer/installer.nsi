@@ -5,19 +5,20 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "2.3"
+!define APPVER "3.0.0"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
+!define PROJECT_URL "https://github.com/cutealicegirl/BtUnlock"
 
-Name "蓝牙锁 BtUnlock"
+Name "蓝牙锁 BtUnlock ${APPVER}"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
 InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "2.3.0.0"
+VIProductVersion "3.0.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "蓝牙锁 BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "蓝牙锁安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -29,10 +30,14 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_UNICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "打开蓝牙锁完成初次设置"
-!define MUI_WELCOMEPAGE_TEXT "蓝牙锁通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
-!define MUI_FINISHPAGE_LINK "开源项目：https://github.com/cutealicegirl/BtUnlock"
-!define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/cutealicegirl/BtUnlock"
+!define MUI_FINISHPAGE_RUN_TEXT "打开蓝牙锁"
+!define MUI_WELCOMEPAGE_TITLE "欢迎安装 蓝牙锁 v${APPVER}"
+!define MUI_WELCOMEPAGE_TEXT "蓝牙锁 v${APPVER} 通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
+; 结束页直接列出版本号与项目地址，并保留可点击链接
+!define MUI_FINISHPAGE_TITLE "蓝牙锁 v${APPVER} 安装完成"
+!define MUI_FINISHPAGE_TEXT "蓝牙锁 v${APPVER} 已安装完成，后台服务已启动。$\r$\n打开蓝牙锁即可查看还差哪些设置就能使用完整的锁屏与解锁功能。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n设置一次即可，之后无需保持本窗口运行。"
+!define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
+!define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 
 Var /GLOBAL IsInstalled
 Var /GLOBAL InstalledVersion
@@ -41,8 +46,12 @@ Var /GLOBAL InstallMode
 Var /GLOBAL ModeDialog
 Var /GLOBAL ModeStatus
 Var /GLOBAL ModeHint
+Var /GLOBAL HintRepair
+Var /GLOBAL HintClean
+Var /GLOBAL HintUninstall
 Var /GLOBAL RadioRepair
 Var /GLOBAL RadioClean
+Var /GLOBAL RadioUninstall
 
 !insertmacro MUI_PAGE_WELCOME
 Page custom PageInstallMode PageInstallModeLeave
@@ -100,36 +109,53 @@ not_installed:
 FunctionEnd
 
 Function PageInstallMode
+    ; 首次安装直接跳过安装方式选择页，不显示任何「首次安装」提示文字
+    ${If} $IsInstalled != "1"
+        Abort
+    ${EndIf}
+
     nsDialogs::Create 1018
     Pop $ModeDialog
     ${If} $ModeDialog == error
         Abort
     ${EndIf}
 
-    ${If} $IsInstalled == "1"
-        ${NSD_CreateLabel} 0 0 100% 44u "检测到已安装蓝牙锁 v$InstalledVersion（$DetectedInstallDir）。$\r$\n请选择本次安装方式："
-        Pop $ModeStatus
-        ${NSD_CreateRadioButton} 12u 54u 100% 20u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
-        Pop $RadioRepair
-        ${NSD_Check} $RadioRepair
-        ${NSD_CreateRadioButton} 12u 80u 100% 20u "卸载后重装 —— 彻底卸载旧版并清除全部数据，再安装新版"
-        Pop $RadioClean
-        ${NSD_CreateLabel} 12u 108u 100% 34u "修复安装可安全覆盖升级；卸载后重装会清除授权设备与已保存密码，需要重新设置。"
-        Pop $ModeHint
-    ${Else}
-        ${NSD_CreateLabel} 0 0 100% 48u "未检测到已安装的蓝牙锁，将执行全新安装。$\r$\n安装后后台自动运行，授权设备与密码仅保存在本机。"
-        Pop $ModeStatus
-    ${EndIf}
+    ${NSD_CreateLabel} 0 0 100% 26u "检测到已安装蓝牙锁 v$InstalledVersion（$DetectedInstallDir）。$\r$\n本次安装包版本 v${APPVER}，请选择本次操作方式："
+    Pop $ModeStatus
+
+    ${NSD_CreateRadioButton} 6u 30u 100% 11u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
+    Pop $RadioRepair
+    ${NSD_Check} $RadioRepair
+    ${NSD_CreateLabel} 18u 42u 100% 11u "覆盖升级到新版，原有设置全部保留，无需重新设置。"
+    Pop $HintRepair
+
+    ${NSD_CreateRadioButton} 6u 56u 100% 11u "卸载后重装 —— 清空数据再安装新版"
+    Pop $RadioClean
+    ${NSD_CreateLabel} 18u 68u 100% 11u "先彻底卸载并清除授权设备与密码，再安装新版，需要重新设置。"
+    Pop $HintClean
+
+    ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除蓝牙锁"
+    Pop $RadioUninstall
+    ${NSD_CreateLabel} 18u 94u 100% 11u "停止服务、移除组件，清除密码、授权数据、设置与程序文件。"
+    Pop $HintUninstall
+
+    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装可安全覆盖升级；卸载会清除授权设备与已保存密码，$\r$\n请按需选择。"
+    Pop $ModeHint
     nsDialogs::Show
 FunctionEnd
 
 Function PageInstallModeLeave
     ${If} $IsInstalled == "1"
-        ${NSD_GetState} $RadioClean $0
+        ${NSD_GetState} $RadioUninstall $0
         ${If} $0 == 1
-            StrCpy $InstallMode "1"
+            StrCpy $InstallMode "2"
         ${Else}
-            StrCpy $InstallMode "0"
+            ${NSD_GetState} $RadioClean $0
+            ${If} $0 == 1
+                StrCpy $InstallMode "1"
+            ${Else}
+                StrCpy $InstallMode "0"
+            ${EndIf}
         ${EndIf}
     ${EndIf}
 FunctionEnd
@@ -137,6 +163,28 @@ FunctionEnd
 Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     SectionIn RO
     SetShellVarContext all
+
+    ; 0. 仅卸载：彻底移除现有版本及全部数据后结束安装程序
+    StrCmp $InstallMode "2" 0 skip_uninstall_only
+        IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_uninstall_only
+            ExecWait '"$DetectedInstallDir\uninstall.exe" /S'
+            Goto uninstall_only_done
+        manual_uninstall_only:
+            nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
+            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
+            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
+            nsExec::ExecToLog 'taskkill /IM BtUnlock.exe /F'
+            nsExec::ExecToLog 'taskkill /IM BtUnlockAgent.exe /F'
+            nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
+            nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
+            DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
+            DeleteRegKey HKLM "Software\BtUnlock"
+            RMDir /r "$APPDATA\BtUnlock"
+            RMDir /r "$DetectedInstallDir"
+        uninstall_only_done:
+        MessageBox MB_OK|MB_ICONINFORMATION "蓝牙锁已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置与程序文件均已清除。"
+        Quit
+    skip_uninstall_only:
 
     ; 0. 卸载后重装：先彻底卸载现有版本及全部数据
     StrCmp $InstallMode "1" 0 skip_clean_reinstall
@@ -225,8 +273,9 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "InstallLocation" "$INSTDIR"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "UninstallString" '"$INSTDIR\uninstall.exe"'
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "InstallDate" "20261223"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "URLInfoAbout" "https://github.com/cutealicegirl/BtUnlock"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "InstallDate" "20261224"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "URLInfoAbout" "${PROJECT_URL}"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "URLUpdateInfo" "${PROJECT_URL}/releases"
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "NoModify" 1
     WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "NoRepair" 1
 SectionEnd

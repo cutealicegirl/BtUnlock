@@ -165,8 +165,11 @@ public sealed class DiscoveredDevice
     public string GrantText => L.Get("btn_grant");
     /// <summary>固定槽位显示授权状态，避免扫描刷新时布局跳动。</summary>
     public string AuthMarkText { get; set; } = "";
+    // 这两个画刷只供设置窗口的列表绑定使用；后台监控服务不引用 WPF 程序集，编译时排除以保持轻量
+#if BTUNLOCK_APP
     public System.Windows.Media.Brush AuthBadgeBg { get; set; } = System.Windows.Media.Brushes.Transparent;
     public System.Windows.Media.Brush AuthMarkFg { get; set; } = System.Windows.Media.Brushes.SlateGray;
+#endif
     public bool CanGrant { get; set; } = true;
 }
 

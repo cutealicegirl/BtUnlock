@@ -6,10 +6,11 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <DefineConstants>$(DefineConstants);BTUNLOCK_APP</DefineConstants>
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>1.0.0</Version>
+    <Version>3.0.0</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>

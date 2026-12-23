@@ -15,14 +15,15 @@
         <Border x:Name="BgLayer" Grid.ColumnSpan="2" Background="{StaticResource Bg}"/>
 
         <!-- 左侧导航 -->
-        <Border Grid.Column="0" Background="{DynamicResource SidebarBg}" Padding="14,20">
+        <Border Grid.Column="0" Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource Border}"
+                BorderThickness="0,0,1,0" Padding="13,18">
             <StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="4,0,0,26">
-                    <Image Width="36" Height="36" VerticalAlignment="Center"
+                <StackPanel Orientation="Horizontal" Margin="4,0,0,24">
+                    <Image Width="32" Height="32" VerticalAlignment="Center"
                            Source="pack://application:,,,/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    <StackPanel Margin="10,0,0,0">
-                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="16" FontWeight="Bold" Foreground="{DynamicResource SideText}"/>
-                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="10" Foreground="{DynamicResource SideTextSub}"/>
+                    <StackPanel Margin="9,0,0,0">
+                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
+                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="9.5" Foreground="{DynamicResource SideTextSub}"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -32,22 +33,28 @@
                 <Button x:Name="NavInstall" Uid="nav_install" Content="安装与卸载" Tag="3" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavHelp" Uid="nav_help" Content="使用说明" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
 
-                <Border Margin="6,26,6,0" Padding="10" Background="{DynamicResource SideChipBg}" CornerRadius="8">
+                <Border Margin="5,22,5,0" Padding="10" Background="{DynamicResource SideChipBg}" CornerRadius="9">
                     <StackPanel>
-                        <TextBlock Uid="sidebar_tip" Text="手机不用装 App" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SideTipAccent}"/>
-                        <TextBlock Uid="sidebar_tip_sub" Text="靠近提交解锁，离开自动锁屏" FontSize="10" Foreground="{DynamicResource SideTipSub}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        <TextBlock Uid="sidebar_tip" Text="手机不用装 App" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SideTipAccent}"/>
+                        <TextBlock Uid="sidebar_tip_sub" Text="靠近提交解锁，离开自动锁屏" FontSize="9.5" Foreground="{DynamicResource SideTipSub}" TextWrapping="Wrap" Margin="0,4,0,0"/>
                     </StackPanel>
                 </Border>
 
-                <StackPanel Margin="6,18,6,0">
-                    <TextBlock Text="Language / 语言 / 言語" FontSize="10" Foreground="{DynamicResource SideTextSub}" Margin="2,0,0,4"/>
-                    <ComboBox x:Name="CmbLanguage" SelectionChanged="CmbLanguage_Changed" FontSize="12"
-                              Background="{DynamicResource InputBg}" Foreground="{DynamicResource TextMain}">
+                <StackPanel Margin="5,16,5,0">
+                    <TextBlock Text="Language / 语言 / 言語" FontSize="9.5" Foreground="{DynamicResource SideTextSub}" Margin="2,0,0,5"/>
+                    <ComboBox x:Name="CmbLanguage" SelectionChanged="CmbLanguage_Changed"
+                              Style="{StaticResource CompactCombo}" Width="112" HorizontalAlignment="Left" Height="25" FontSize="10.5">
                         <ComboBoxItem Content="中文" Tag="zh"/>
                         <ComboBoxItem Content="English" Tag="en"/>
                         <ComboBoxItem Content="日本語" Tag="ja"/>
                     </ComboBox>
                 </StackPanel>
+
+                <Border Margin="5,10,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
+                        Background="{DynamicResource SideChipBg}">
+                    <TextBlock x:Name="TxtVersion" Text="v3.0.0" FontSize="9.5" FontFamily="Consolas"
+                               Foreground="{DynamicResource SideTextSub}"/>
+                </Border>
             </StackPanel>
         </Border>
 
@@ -62,9 +69,9 @@
 
             <!-- 0 当前状态 -->
             <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="overview_title" Text="当前状态" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Uid="overview_title" Text="当前状态" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBlock Uid="overview_sub" Text="查看授权设备是否在附近，以及自动解锁是否已就绪" Style="{StaticResource Label}" Margin="0,0,0,18"/>
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
@@ -87,6 +94,41 @@
                                     </WrapPanel>
                                 </StackPanel>
                             </Grid>
+                        </Border>
+
+                        <!-- 完整锁屏 / 解锁功能的待完成设置清单 -->
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Uid="todo_title" Text="完整功能设置清单" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TodoCount" Text="" FontSize="11.5" FontWeight="SemiBold"
+                                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                                               Foreground="{DynamicResource TextSub}"/>
+                                </Grid>
+                                <TextBlock Uid="todo_hint" Text="逐项完成下列设置，锁屏界面就能提交解锁，设备离开也会自动锁屏。"
+                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <ItemsControl x:Name="TodoList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,7">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="18"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Mark}" FontSize="12.5" FontWeight="SemiBold"
+                                                           Foreground="{Binding MarkBrush}" VerticalAlignment="Center"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12.5" Margin="6,0,8,0"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource TextMain}"/>
+                                                <Button Grid.Column="2" Content="{Binding GoText}" Tag="{Binding TabIndex}"
+                                                        Visibility="{Binding GoVisibility}" Style="{StaticResource TodoBtn}"
+                                                        Click="TodoGo_Click"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                         </Border>
 
                         <!-- 识别耗时统计（只统计检测到授权设备在场，不含等待点击提交） -->
@@ -140,9 +182,8 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Uid="bg_mode" Text="背景方式" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <ComboBox x:Name="CmbBgMode" Grid.Column="1" Width="180" HorizontalAlignment="Left"
-                                              Background="{DynamicResource InputBg}" Foreground="{DynamicResource TextMain}"
-                                              SelectionChanged="CmbBgMode_Changed">
+                                    <ComboBox x:Name="CmbBgMode" Grid.Column="1" Width="160" HorizontalAlignment="Left"
+                                              Style="{StaticResource CompactCombo}" SelectionChanged="CmbBgMode_Changed">
                                         <ComboBoxItem Content="纯色背景" Tag="solid"/>
                                         <ComboBoxItem Content="自定义图片" Tag="image"/>
                                     </ComboBox>
@@ -153,9 +194,8 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Uid="bg_color" Text="背景颜色" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                                    <ComboBox x:Name="CmbBgColor" Grid.Column="1" IsEditable="True" Width="220" HorizontalAlignment="Left"
-                                              Background="{DynamicResource InputBg}" Foreground="{DynamicResource TextMain}"
-                                              SelectionChanged="CmbBgColor_Changed">
+                                    <ComboBox x:Name="CmbBgColor" Grid.Column="1" IsEditable="True" Width="180" HorizontalAlignment="Left"
+                                              Style="{StaticResource CompactCombo}" SelectionChanged="CmbBgColor_Changed">
                                         <ComboBoxItem Content="#F4F6FA"/>
                                         <ComboBoxItem Content="#FFFFFF"/>
                                         <ComboBoxItem Content="#E8F5EE"/>
@@ -213,9 +253,9 @@
 
             <!-- 1 授权设备 -->
             <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="devices_title" Text="授权设备" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Uid="devices_title" Text="授权设备" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBlock Uid="devices_sub" Text="只有添加到这里的设备才能解锁电脑。请先在 Windows「设置 → 蓝牙和设备」中配对设备。"
                                    Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,18"/>
 
@@ -356,9 +396,9 @@
 
             <!-- 2 解锁设置 -->
             <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="security_title" Text="解锁设置" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Uid="security_title" Text="解锁设置" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBlock Uid="security_sub" Text="设置一次 Windows 登录密码，电脑就能在授权设备靠近时替你提交登录" Style="{StaticResource Label}" Margin="0,0,0,16"/>
 
                         <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="9"
@@ -405,9 +445,9 @@
 
             <!-- 3 安装与卸载：组件与服务合并为一个安装/修复入口，卸载彻底移除全部内容 -->
             <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="install_title" Text="安装与卸载" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Uid="install_title" Text="安装与卸载" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
                         <TextBlock Uid="install_sub" Text="自动检测安装状态，一键安装 / 修复，或彻底卸载" Style="{StaticResource Label}" Margin="0,0,0,18"/>
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
@@ -429,9 +469,9 @@
 
             <!-- 4 使用说明 -->
             <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="help_title" Text="使用说明" FontSize="22" FontWeight="Bold" Margin="0,0,0,16"/>
+                        <TextBlock Uid="help_title" Text="使用说明" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
 
                         <Border Background="{DynamicResource DisclaimBg}" BorderBrush="{DynamicResource DisclaimBorder}" BorderThickness="1" CornerRadius="9"
                                 Padding="14" Margin="0,0,0,12">

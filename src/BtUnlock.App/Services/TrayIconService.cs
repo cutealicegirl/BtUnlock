@@ -39,7 +39,7 @@ public sealed class TrayIconService : IDisposable
         _imgPause = DrawMenuIcon(MenuIconKind.Pause);
         _imgResume = DrawMenuIcon(MenuIconKind.Play);
         _imgExit = DrawMenuIcon(MenuIconKind.Power);
-        _dotGreen = DrawDot("#16A34A");
+        _dotGreen = DrawDot("#10B981");
         _dotOrange = DrawDot("#F97316");
         _dotGray = DrawDot("#94A3B8");
 
@@ -123,7 +123,7 @@ public sealed class TrayIconService : IDisposable
     {
         bool paused = _monitor.Paused;
         bool present = _monitor.State == PresenceState.Present;
-        _header.Text = L.Get("app_name") + " · " +
+        _header.Text = L.Get("app_name") + " · v" + BtUnlock.App.Version + " · " +
             (paused ? L.Get("status_paused") : present ? L.Get("status_present") : L.Get("status_absent"));
         _header.Image = paused ? _dotGray : present ? _dotGreen : _dotOrange;
         _open.Text = L.Get("tray_open");
@@ -241,7 +241,7 @@ public sealed class TrayIconService : IDisposable
 
         protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
         {
-            using var pen = new Pen(Color.FromArgb(226, 232, 240));
+            using var pen = new Pen(Color.FromArgb(233, 237, 243));
             e.Graphics.DrawRectangle(pen, e.AffectedBounds.Left, e.AffectedBounds.Top,
                 e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
         }
@@ -268,7 +268,7 @@ public sealed class TrayIconService : IDisposable
                 path.AddArc(x + w - r * 2, y + h - r * 2, r * 2, r * 2, 0, 90);
                 path.AddArc(x, y + h - r * 2, r * 2, r * 2, 90, 90);
                 path.CloseFigure();
-                using var brush = new SolidBrush(Color.FromArgb(241, 245, 249));
+                using var brush = new SolidBrush(Color.FromArgb(231, 248, 241));
                 g.FillPath(brush, path);
             }
             else
@@ -280,8 +280,8 @@ public sealed class TrayIconService : IDisposable
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             e.TextColor = e.Item.Enabled
-                ? Color.FromArgb(15, 23, 42)
-                : Color.FromArgb(100, 116, 139);
+                ? Color.FromArgb(17, 24, 39)
+                : Color.FromArgb(107, 114, 128);
             e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
             base.OnRenderItemText(e);
         }
@@ -289,7 +289,7 @@ public sealed class TrayIconService : IDisposable
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             int y = e.Item.Height / 2;
-            using var pen = new Pen(Color.FromArgb(226, 232, 240));
+            using var pen = new Pen(Color.FromArgb(233, 237, 243));
             e.Graphics.DrawLine(pen, 14, y, e.Item.Width - 14, y);
         }
     }

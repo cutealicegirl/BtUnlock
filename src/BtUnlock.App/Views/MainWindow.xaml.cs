@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        TxtVersion.Text = "v" + App.Version;
         LogList.ItemsSource = App.Log.Entries;
 
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -186,29 +187,31 @@ public partial class MainWindow : Window
                         File.Exists(App.Config.BackgroundImagePath);
         var res = Application.Current.Resources;
         res["Card"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
-        res["Border"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
-        res["TextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+        res["Border"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE9, 0xED, 0xF3));
+        res["TextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
         res["CardBorderThickness"] = floating ? new Thickness(0) : new Thickness(1);
-        res["SidebarBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
-        res["SideChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0x1E, 0x29, 0x3B));
-        res["SideText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Colors.White);
-        res["SideTextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
-        res["SideTipSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
-        res["SideTipAccent"] = floating ? new SolidColorBrush(Color.FromRgb(0x15, 0x80, 0x3D)) : new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
-        res["ChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
-        res["RowBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
+        res["AccentSoft"] = floating ? new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)) : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
+        res["NavHoverBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
+        res["SidebarBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
+        res["SideChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
+        res["SideText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55));
+        res["SideTextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)) : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+        res["SideTipSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+        res["SideTipAccent"] = floating ? new SolidColorBrush(Color.FromRgb(0x04, 0x78, 0x57)) : new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
+        res["ChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF3, 0xF6, 0xFA));
+        res["RowBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFA, 0xFB, 0xFD));
         res["TypeBadgeBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE));
         res["TypeBadgeFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x03, 0x69, 0xA1));
-        res["WarnBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFF, 0xF7, 0xED));
-        res["WarnBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xD7, 0xAA));
-        res["WarnFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12)) : new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12));
-        res["WarnText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x7C, 0x2D, 0x12));
+        res["WarnBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFF, 0xFB, 0xEB));
+        res["WarnBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
+        res["WarnFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12)) : new SolidColorBrush(Color.FromRgb(0xB4, 0x53, 0x09));
+        res["WarnText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x92, 0x40, 0x0E));
         res["DisclaimBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xF2, 0xF2));
         res["DisclaimBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA));
-        res["DisclaimFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B)) : new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
-        res["DisclaimText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x7F, 0x1D, 0x1D));
+        res["DisclaimFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B)) : new SolidColorBrush(Color.FromRgb(0xB9, 0x1C, 0x1C));
+        res["DisclaimText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
         res["InputBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
-        res["TrackOff"] = floating ? new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)) : new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+        res["TrackOff"] = floating ? new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)) : new SolidColorBrush(Color.FromRgb(0xD1, 0xD9, 0xE4));
 
         // 深色文字加白色柔光描边，保证在任意图片明暗区域都清晰可读，无需任何底色框
         foreach (var tb in Descendants<TextBlock>(this))
@@ -243,7 +246,7 @@ public partial class MainWindow : Window
     private void ApplyLanguage()
     {
         ApplyStaticTexts();
-        Title = L.Get("app_name") + " · " + L.Get("app_subtitle");
+        Title = L.Get("app_name") + " · " + L.Get("app_subtitle") + " · v" + App.Version;
         if (CmbBgMode.Items.Count >= 2)
         {
             ((ComboBoxItem)CmbBgMode.Items[0]).Content = L.Get("bg_solid");
@@ -269,6 +272,7 @@ public partial class MainWindow : Window
         UpdateManualHints();
         ApplySkin();
         _lastDevicesSig = "";
+        _lastTodoSig = "";
         RefreshStatus(true);
         RefreshDevices();
     }
@@ -370,13 +374,23 @@ public partial class MainWindow : Window
     private void Nav_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
-        {
-            Tabs.SelectedIndex = idx;
-            foreach (var n in new[] { NavOverview, NavDevices, NavSecurity, NavInstall, NavHelp })
-                n.IsDefault = ReferenceEquals(n, b);
-            if (idx == 1) RefreshDevices();
-            if (idx == 3) RefreshStatus(true);
-        }
+            SelectTab(idx);
+    }
+
+    private void TodoGo_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
+            SelectTab(idx);
+    }
+
+    private void SelectTab(int idx)
+    {
+        var navs = new[] { NavOverview, NavDevices, NavSecurity, NavInstall, NavHelp };
+        if (idx < 0 || idx >= navs.Length) return;
+        Tabs.SelectedIndex = idx;
+        for (int i = 0; i < navs.Length; i++) navs[i].IsDefault = i == idx;
+        if (idx == 1) RefreshDevices();
+        if (idx == 3) RefreshStatus(true);
     }
 
     private void QuickToggle_Click(object sender, RoutedEventArgs e)
@@ -683,6 +697,48 @@ public partial class MainWindow : Window
             L.Fmt("install_line_bg", (bgOk ? "✔ " + L.Get("yes_on") : "✘ " + L.Get("no_on"))) + "\n" +
             L.Fmt("install_line_cred", (credOk ? "✔ " + L.Get("yes_saved") : "✘ " + L.Get("no_saved"))) + "\n" +
             L.Fmt("install_line_auth", (authCount > 0 ? $"✔ {authCount}" : "✘ " + L.Get("no_done")));
+        RefreshTodo(cpOk, bgOk, credOk, authCount, paused);
+    }
+
+    private string _lastTodoSig = "";
+
+    /// <summary>当前状态页：列出实现完整锁屏 / 解锁功能还差哪些设置，可一键跳转到对应页面。</summary>
+    private void RefreshTodo(bool cpOk, bool bgOk, bool credOk, int authCount, bool paused)
+    {
+        var c = App.Config;
+        var rows = new (bool Done, string Key, int Tab)[]
+        {
+            (cpOk, "todo_cp", 3),
+            (bgOk, "todo_bg", 3),
+            (credOk, "todo_cred", 2),
+            (authCount > 0, "todo_auth", 1),
+            (c.AutoUnlock, "todo_unlock_switch", 0),
+            (!paused, "todo_detection_switch", 0),
+            (c.AutoLock, "todo_autolock_switch", 0)
+        };
+        var sig = L.Language + "#" + string.Concat(rows.Select(r => r.Done ? "1" : "0"));
+        if (sig == _lastTodoSig) return;
+        _lastTodoSig = sig;
+        int left = rows.Count(r => !r.Done);
+        TodoCount.Text = left == 0 ? "✔ " + L.Get("todo_done") : L.Fmt("todo_remaining", left);
+        var doneBrush = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
+        var todoBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
+        TodoList.ItemsSource = rows.OrderBy(r => r.Done).Select(r => new TodoItem
+        {
+            Mark = r.Done ? "✔" : "○",
+            MarkBrush = r.Done ? doneBrush : todoBrush,
+            Text = L.Get(r.Key),
+            GoText = L.Get("todo_go"),
+            TabIndex = r.Tab,
+            GoVisibility = r.Done ? Visibility.Collapsed : Visibility.Visible
+        }).ToList();
+        // 图片背景浮动模式下，新生成的清单文字也要加上白色柔光，保证可读性
+        if (App.Config.BackgroundMode == "image" && !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
+            File.Exists(App.Config.BackgroundImagePath))
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                foreach (var tb in Descendants<TextBlock>(TodoList)) tb.Effect = TextHalo;
+            }));
     }
 
     private void RefreshDevices()
@@ -713,9 +769,9 @@ public partial class MainWindow : Window
         AuthorizedList.ItemsSource = authDevices;
         EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool floating = App.Config.BackgroundMode == "image";
-        var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xDC, 0xFC, 0xE7));
+        var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
         var unauthFg = floating ? new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)) : Brushes.SlateGray;
-        var okFg = new SolidColorBrush(Color.FromRgb(0x15, 0x80, 0x3D));
+        var okFg = new SolidColorBrush(Color.FromRgb(0x05, 0x96, 0x69));
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());
@@ -726,4 +782,15 @@ public partial class MainWindow : Window
         }
         DiscoveredList.ItemsSource = list;
     }
+}
+
+/// <summary>「完整功能设置清单」的单行数据，供 ItemsControl 绑定。</summary>
+public sealed class TodoItem
+{
+    public string Mark { get; set; } = "";
+    public Brush MarkBrush { get; set; } = Brushes.Gray;
+    public string Text { get; set; } = "";
+    public string GoText { get; set; } = "";
+    public int TabIndex { get; set; }
+    public Visibility GoVisibility { get; set; } = Visibility.Collapsed;
 }
