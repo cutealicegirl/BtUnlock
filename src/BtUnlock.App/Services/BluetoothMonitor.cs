@@ -422,8 +422,12 @@ public sealed class BluetoothMonitor : IDisposable
                     ? L.Get("log_no_auth") : L.Get("log_absent"),
                 _ => L.Get("status_paused")
             };
-            _log.Info(msg);
-            PresenceChanged?.Invoke(_state, msg);
+            // 启动瞬间 Unknown -> Absent 属正常初始化，不输出「设备已离开」以免误导
+            if (!(prev == PresenceState.Unknown && newState == PresenceState.Absent))
+            {
+                _log.Info(msg);
+                PresenceChanged?.Invoke(_state, msg);
+            }
 
             if (newState == PresenceState.Absent && prev == PresenceState.Present &&
                 _cfg.AuthorizedDevices.Count > 0 && _cfg.AutoLock && !_paused &&
