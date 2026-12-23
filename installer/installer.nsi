@@ -2,9 +2,10 @@ Unicode true
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "2.2"
+!define APPVER "2.3"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -16,7 +17,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "2.2.0.0"
+VIProductVersion "2.3.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "蓝牙锁 BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "蓝牙锁安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -33,7 +34,18 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_LINK "开源项目：https://github.com/cutealicegirl/BtUnlock"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/cutealicegirl/BtUnlock"
 
+Var /GLOBAL IsInstalled
+Var /GLOBAL InstalledVersion
+Var /GLOBAL DetectedInstallDir
+Var /GLOBAL InstallMode
+Var /GLOBAL ModeDialog
+Var /GLOBAL ModeStatus
+Var /GLOBAL ModeHint
+Var /GLOBAL RadioRepair
+Var /GLOBAL RadioClean
+
 !insertmacro MUI_PAGE_WELCOME
+Page custom PageInstallMode PageInstallModeLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -68,11 +80,80 @@ no_dotnet:
     MessageBox MB_OK|MB_ICONSTOP ".NET 8 桌面运行时未安装。$\r$\n请先安装 .NET 8 Desktop Runtime (x64) 后再运行本安装程序。$\r$\nhttps://dotnet.microsoft.com/download/dotnet/8.0"
     Abort
 dotnet_ok:
+
+    ; 检测当前安装状态，决定全新安装 / 修复安装 / 卸载后重装
+    StrCpy $IsInstalled "0"
+    StrCpy $InstalledVersion ""
+    StrCpy $InstallMode "0"
+    ReadRegStr $InstalledVersion HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayVersion"
+    ReadRegStr $DetectedInstallDir HKLM "Software\BtUnlock" "InstallDir"
+    StrCmp $DetectedInstallDir "" det_dir_empty
+    Goto det_dir_done
+det_dir_empty:
+    StrCpy $DetectedInstallDir "$PROGRAMFILES64\BtUnlock"
+det_dir_done:
+    IfFileExists "$DetectedInstallDir\BtUnlock.exe" 0 not_installed
+        StrCpy $IsInstalled "1"
+        StrCmp $InstalledVersion "" 0 not_installed
+            StrCpy $InstalledVersion "旧版"
+not_installed:
+FunctionEnd
+
+Function PageInstallMode
+    nsDialogs::Create 1018
+    Pop $ModeDialog
+    ${If} $ModeDialog == error
+        Abort
+    ${EndIf}
+
+    ${If} $IsInstalled == "1"
+        ${NSD_CreateLabel} 0 0 100% 44u "检测到已安装蓝牙锁 v$InstalledVersion（$DetectedInstallDir）。$\r$\n请选择本次安装方式："
+        Pop $ModeStatus
+        ${NSD_CreateRadioButton} 12u 54u 100% 20u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
+        Pop $RadioRepair
+        ${NSD_Check} $RadioRepair
+        ${NSD_CreateRadioButton} 12u 80u 100% 20u "卸载后重装 —— 彻底卸载旧版并清除全部数据，再安装新版"
+        Pop $RadioClean
+        ${NSD_CreateLabel} 12u 108u 100% 34u "修复安装可安全覆盖升级；卸载后重装会清除授权设备与已保存密码，需要重新设置。"
+        Pop $ModeHint
+    ${Else}
+        ${NSD_CreateLabel} 0 0 100% 48u "未检测到已安装的蓝牙锁，将执行全新安装。$\r$\n安装后后台自动运行，授权设备与密码仅保存在本机。"
+        Pop $ModeStatus
+    ${EndIf}
+    nsDialogs::Show
+FunctionEnd
+
+Function PageInstallModeLeave
+    ${If} $IsInstalled == "1"
+        ${NSD_GetState} $RadioClean $0
+        ${If} $0 == 1
+            StrCpy $InstallMode "1"
+        ${Else}
+            StrCpy $InstallMode "0"
+        ${EndIf}
+    ${EndIf}
 FunctionEnd
 
 Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     SectionIn RO
     SetShellVarContext all
+
+    ; 0. 卸载后重装：先彻底卸载现有版本及全部数据
+    StrCmp $InstallMode "1" 0 skip_clean_reinstall
+        IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_clean
+            ExecWait '"$DetectedInstallDir\uninstall.exe" /S'
+            Goto clean_done
+        manual_clean:
+            nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
+            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
+            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
+            nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
+            nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
+            RMDir /r "$APPDATA\BtUnlock"
+            RMDir /r "$DetectedInstallDir"
+        clean_done:
+        StrCpy $INSTDIR "$PROGRAMFILES64\BtUnlock"
+    skip_clean_reinstall:
 
     ; 1. 停止正在运行的旧实例
     nsExec::Exec 'taskkill /IM BtUnlock.exe /F'
@@ -161,6 +242,7 @@ Section "Uninstall"
     nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
     nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BluetoothLockWindow"
 
     ; 2. 调用客户端卸载例程：移除凭据提供程序、恢复锁屏壁纸、清除加密凭据/配置
     IfFileExists "$INSTDIR\BtUnlock.exe" 0 skip_app_uninstall

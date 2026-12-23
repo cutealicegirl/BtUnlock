@@ -3,8 +3,8 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
-        <SolidColorBrush x:Key="Accent" Color="#2563EB"/>
-        <SolidColorBrush x:Key="AccentDark" Color="#1D4ED8"/>
+        <SolidColorBrush x:Key="Accent" Color="#16A34A"/>
+        <SolidColorBrush x:Key="AccentDark" Color="#15803D"/>
         <SolidColorBrush x:Key="Bg" Color="#F4F6FA"/>
         <SolidColorBrush x:Key="Card" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="Border" Color="#E2E8F0"/>
@@ -13,15 +13,38 @@
         <SolidColorBrush x:Key="Green" Color="#16A34A"/>
         <SolidColorBrush x:Key="Red" Color="#DC2626"/>
         <SolidColorBrush x:Key="Amber" Color="#D97706"/>
+        <!-- 以下画刷在图片背景模式下由代码切换为透明，实现文字与按钮直接浮现在图片上 -->
+        <SolidColorBrush x:Key="SidebarBg" Color="#0F172A"/>
+        <SolidColorBrush x:Key="SideChipBg" Color="#1E293B"/>
+        <SolidColorBrush x:Key="SideText" Color="#CBD5E1"/>
+        <SolidColorBrush x:Key="SideTextSub" Color="#94A3B8"/>
+        <SolidColorBrush x:Key="SideTipSub" Color="#CBD5E1"/>
+        <SolidColorBrush x:Key="SideTipAccent" Color="#60A5FA"/>
+        <SolidColorBrush x:Key="ChipBg" Color="#F1F5F9"/>
+        <SolidColorBrush x:Key="RowBg" Color="#F8FAFC"/>
+        <SolidColorBrush x:Key="TypeBadgeBg" Color="#E0F2FE"/>
+        <SolidColorBrush x:Key="TypeBadgeFg" Color="#0369A1"/>
+        <SolidColorBrush x:Key="WarnBg" Color="#FFF7ED"/>
+        <SolidColorBrush x:Key="WarnBorder" Color="#FED7AA"/>
+        <SolidColorBrush x:Key="WarnFg" Color="#9A3412"/>
+        <SolidColorBrush x:Key="WarnText" Color="#7C2D12"/>
+        <SolidColorBrush x:Key="DisclaimBg" Color="#FEF2F2"/>
+        <SolidColorBrush x:Key="DisclaimBorder" Color="#FECACA"/>
+        <SolidColorBrush x:Key="DisclaimFg" Color="#991B1B"/>
+        <SolidColorBrush x:Key="DisclaimText" Color="#7F1D1D"/>
+        <SolidColorBrush x:Key="InputBg" Color="#FFFFFF"/>
+        <SolidColorBrush x:Key="TrackOff" Color="#CBD5E1"/>
+        <Thickness x:Key="CardBorderThickness">1</Thickness>
 
         <Style x:Key="CardStyle" TargetType="Border">
-            <Setter Property="Background" Value="{StaticResource Card}"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
-            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Background" Value="{DynamicResource Card}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+            <Setter Property="BorderThickness" Value="{DynamicResource CardBorderThickness}"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="18"/>
         </Style>
 
+        <!-- 绿色 = 安装 / 启用 / 授权 / 保存，颜色与功能语义一一对应 -->
         <Style x:Key="PrimaryBtn" TargetType="Button">
             <Setter Property="Background" Value="{StaticResource Accent}"/>
             <Setter Property="Foreground" Value="White"/>
@@ -49,6 +72,29 @@
             </Setter>
         </Style>
 
+        <!-- 琥珀色 = 锁屏等即时生效但需要留意的操作 -->
+        <Style x:Key="WarningBtn" TargetType="Button" BasedOn="{StaticResource PrimaryBtn}">
+            <Setter Property="Background" Value="{StaticResource Amber}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="b" Property="Background" Value="#B45309"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="b" Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 灰蓝色 = 中性操作（扫描、选择、验证、清空记录） -->
         <Style x:Key="SecondaryBtn" TargetType="Button" BasedOn="{StaticResource PrimaryBtn}">
             <Setter Property="Background" Value="#EEF2F9"/>
             <Setter Property="Foreground" Value="#1E293B"/>
@@ -72,6 +118,7 @@
             </Setter>
         </Style>
 
+        <!-- 红色 = 删除 / 取消授权 / 卸载 -->
         <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource SecondaryBtn}">
             <Setter Property="Background" Value="#FEF2F2"/>
             <Setter Property="Foreground" Value="{StaticResource Red}"/>
@@ -81,7 +128,8 @@
         <Style x:Key="Input" TargetType="TextBox">
             <Setter Property="Padding" Value="9,7"/>
             <Setter Property="FontSize" Value="13"/>
-            <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+            <Setter Property="Background" Value="{DynamicResource InputBg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
@@ -89,27 +137,27 @@
         <Style x:Key="SectionTitle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="15"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
         </Style>
 
         <Style x:Key="Label" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSub}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
-        <!-- 明确开/关状态的切换开关，避免勾选框歧义 -->
+        <!-- 图形化滑动开关：绿色=开启，灰色=关闭，圆点左右滑动 -->
         <Style x:Key="Switch" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Foreground" Value="{StaticResource TextMain}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Grid Width="38" Height="21" VerticalAlignment="Center">
-                                <Border x:Name="Track" CornerRadius="10.5" Background="#CBD5E1"/>
-                                <Ellipse x:Name="Thumb" Width="15" Height="15" Fill="White"
+                            <Grid Width="40" Height="22" VerticalAlignment="Center">
+                                <Border x:Name="Track" CornerRadius="11" Background="{DynamicResource TrackOff}"/>
+                                <Ellipse x:Name="Thumb" Width="16" Height="16" Fill="White"
                                          HorizontalAlignment="Left" Margin="3,0,0,0" VerticalAlignment="Center"/>
                             </Grid>
                             <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center" RecognizesAccessKey="True"/>
@@ -121,7 +169,7 @@
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0"/>
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Track" Property="Opacity" Value="0.88"/>
+                                <Setter TargetName="Track" Property="Opacity" Value="0.86"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.45"/>
@@ -134,11 +182,11 @@
 
         <Style x:Key="SwitchSmall" TargetType="CheckBox" BasedOn="{StaticResource Switch}">
             <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="Foreground" Value="{StaticResource TextSub}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
         <Style x:Key="NavBtn" TargetType="Button">
-            <Setter Property="Foreground" Value="#CBD5E1"/>
+            <Setter Property="Foreground" Value="{DynamicResource SideText}"/>
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
             <Setter Property="Padding" Value="14,10"/>

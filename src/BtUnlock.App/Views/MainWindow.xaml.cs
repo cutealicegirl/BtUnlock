@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BtUnlock.Models;
@@ -20,12 +21,19 @@ public partial class MainWindow : Window
     private bool _uiReady;
     private DateTime _lastInstallCheck = DateTime.MinValue;
     private bool _installCheckBusy;
-    private bool _cachedBgOk, _cachedCpOk;
+    private InstallState _cachedInstall = new(false, "", false, false, false, false);
     private bool _loadingAppearance;
     private string _lastDevicesSig = "";
     private BitmapImage? _bgBitmap;
     private string _bgBitmapPath = "";
     private bool _lastVisible = true;
+    private static readonly DropShadowEffect TextHalo = new()
+    {
+        Color = Colors.White,
+        BlurRadius = 4,
+        ShadowDepth = 0,
+        Opacity = 0.92
+    };
 
     public MainWindow()
     {
@@ -50,6 +58,13 @@ public partial class MainWindow : Window
         App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
         App.Monitor.DevicesUpdated += () => Dispatcher.BeginInvoke(RefreshDevices);
         L.Changed += () => Dispatcher.BeginInvoke(ApplyLanguage);
+        // 切换标签时新生成的 TextBlock 需要同步文字与图片背景柔光，避免未翻译或看不清
+        Tabs.SelectionChanged += (_, _) =>
+        {
+            if (!_uiReady) return;
+            ApplyStaticTexts();
+            ApplySkin();
+        };
         Loaded += (_, _) =>
         {
             _uiReady = true;
@@ -84,6 +99,7 @@ public partial class MainWindow : Window
         var c = App.Config;
         ChkAutoUnlock.IsChecked = c.AutoUnlock;
         ChkAutoLock.IsChecked = c.AutoLock;
+        ChkDetection.IsChecked = !App.Monitor.Paused;
         ChkOnlyPhoneWearable.IsChecked = c.OnlyShowPhonesAndWearables;
         ChkStartup.IsChecked = InstallationService.IsStartWithWindows();
         NavOverview.IsDefault = true;
@@ -159,25 +175,81 @@ public partial class MainWindow : Window
         }
         brush.Opacity = Math.Clamp(c.BackgroundOpacity, 0.1, 1.0);
         BgLayer.Background = brush;
+        ApplySkin();
     }
 
-    private void ApplyLanguage()
+    /// <summary>图片背景模式下去除全部分区框与底色，让文字与按钮直接浮现在图片上。</summary>
+    private void ApplySkin()
     {
-        foreach (var el in Descendants<FrameworkElement>(this))
+        bool floating = App.Config.BackgroundMode == "image" &&
+                        !string.IsNullOrWhiteSpace(App.Config.BackgroundImagePath) &&
+                        File.Exists(App.Config.BackgroundImagePath);
+        var res = Application.Current.Resources;
+        res["Card"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
+        res["Border"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0));
+        res["TextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+        res["CardBorderThickness"] = floating ? new Thickness(0) : new Thickness(1);
+        res["SidebarBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A));
+        res["SideChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0x1E, 0x29, 0x3B));
+        res["SideText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Colors.White);
+        res["SideTextSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8));
+        res["SideTipSub"] = floating ? new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)) : new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+        res["SideTipAccent"] = floating ? new SolidColorBrush(Color.FromRgb(0x15, 0x80, 0x3D)) : new SolidColorBrush(Color.FromRgb(0x60, 0xA5, 0xFA));
+        res["ChipBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF1, 0xF5, 0xF9));
+        res["RowBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF8, 0xFA, 0xFC));
+        res["TypeBadgeBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE0, 0xF2, 0xFE));
+        res["TypeBadgeFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x03, 0x69, 0xA1));
+        res["WarnBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFF, 0xF7, 0xED));
+        res["WarnBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xD7, 0xAA));
+        res["WarnFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12)) : new SolidColorBrush(Color.FromRgb(0x9A, 0x34, 0x12));
+        res["WarnText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x7C, 0x2D, 0x12));
+        res["DisclaimBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xF2, 0xF2));
+        res["DisclaimBorder"] = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA));
+        res["DisclaimFg"] = floating ? new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B)) : new SolidColorBrush(Color.FromRgb(0x99, 0x1B, 0x1B));
+        res["DisclaimText"] = floating ? new SolidColorBrush(Color.FromRgb(0x0F, 0x17, 0x2A)) : new SolidColorBrush(Color.FromRgb(0x7F, 0x1D, 0x1D));
+        res["InputBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
+        res["TrackOff"] = floating ? new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)) : new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+
+        // 深色文字加白色柔光描边，保证在任意图片明暗区域都清晰可读，无需任何底色框
+        foreach (var tb in Descendants<TextBlock>(this))
+            tb.Effect = floating ? TextHalo : null;
+        _lastDevicesSig = "";
+    }
+
+    /// <summary>按逻辑树遍历全部标签页的静态文案（未选中的 TabItem 不在可视化树中）。</summary>
+    private static IEnumerable<T> LogicalDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        foreach (var child in LogicalTreeHelper.GetChildren(root))
+        {
+            if (child is DependencyObject d)
+            {
+                if (d is T t) yield return t;
+                foreach (var sub in LogicalDescendants<T>(d)) yield return sub;
+            }
+        }
+    }
+
+    private void ApplyStaticTexts()
+    {
+        foreach (var el in LogicalDescendants<FrameworkElement>(this))
         {
             if (string.IsNullOrEmpty(el.Uid)) continue;
             if (el is TextBlock tb) tb.Text = L.Get(el.Uid);
             else if (el is Button btn) btn.Content = L.Get(el.Uid);
             else if (el is CheckBox cb) cb.Content = L.Get(el.Uid);
         }
+    }
+
+    private void ApplyLanguage()
+    {
+        ApplyStaticTexts();
         Title = L.Get("app_name") + " · " + L.Get("app_subtitle");
         if (CmbBgMode.Items.Count >= 2)
         {
             ((ComboBoxItem)CmbBgMode.Items[0]).Content = L.Get("bg_solid");
             ((ComboBoxItem)CmbBgMode.Items[1]).Content = L.Get("bg_image");
         }
-        BtnPause.Content = L.Get(App.Monitor.Paused ? "btn_resume" : "btn_pause");
-        BtnPause.ToolTip = L.Get("tip_pause");
+        ChkDetection.ToolTip = L.Get("tip_detection");
         BtnLockNow.ToolTip = L.Get("tip_lock");
         BtnRescan.ToolTip = L.Get("tip_rescan");
         ChkAutoUnlock.ToolTip = L.Get("tip_auto_unlock");
@@ -191,12 +263,11 @@ public partial class MainWindow : Window
         BtnDeleteCred.ToolTip = L.Get("tip_delete_pwd");
         BtnInstallAll.ToolTip = L.Get("tip_install_all");
         BtnUninstallAll.ToolTip = L.Get("tip_uninstall_all");
-        BtnInstallCp.ToolTip = L.Get("tip_install_cp");
-        BtnUninstallCp.ToolTip = L.Get("tip_uninstall_cp");
-        TipActions.Text = "• " + L.Get("tip_pause") + "\n• " + L.Get("tip_lock") + "\n• " + L.Get("tip_rescan");
+        TipActions.Text = "• " + L.Get("tip_lock") + "\n• " + L.Get("tip_rescan");
         TipStartup.Text = L.Get("tip_startup");
         CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
         UpdateManualHints();
+        ApplySkin();
         _lastDevicesSig = "";
         RefreshStatus(true);
         RefreshDevices();
@@ -317,11 +388,11 @@ public partial class MainWindow : Window
         RefreshStatus(true);
     }
 
-    private void BtnPause_Click(object sender, RoutedEventArgs e)
+    private void ChkDetection_Click(object sender, RoutedEventArgs e)
     {
-        var next = !App.Monitor.Paused;
-        App.Monitor.SetPaused(next);
-        BtnPause.Content = L.Get(next ? "btn_resume" : "btn_pause");
+        bool paused = ChkDetection.IsChecked != true;
+        App.Monitor.SetPaused(paused);
+        RefreshStatus(true);
     }
 
     private void BtnLockNow_Click(object sender, RoutedEventArgs e)
@@ -420,7 +491,7 @@ public partial class MainWindow : Window
     private void BtnSaveCred_Click(object sender, RoutedEventArgs e)
     {
         TxtUser.BorderBrush = TxtPassword.BorderBrush = TxtPasswordPlain.BorderBrush =
-            (System.Windows.Media.Brush)FindResource("Border");
+            (Brush)FindResource("Border");
         var pwd = CurrentPassword;
         var (ok, err) = CredentialService.Validate(TxtUser.Text, pwd, "");
         if (!ok)
@@ -495,31 +566,17 @@ public partial class MainWindow : Window
         if (MessageBox.Show(L.Get("msg_need_admin"), L.Get("app_name"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {
-            InstallationService.RunElevated(arg);
-            App.Log.Info("已请求管理员权限，请在弹出的窗口中完成确认");
+            try
+            {
+                InstallationService.RunElevated(arg);
+                App.Log.Info("已请求管理员权限，请在弹出的窗口中完成确认");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(ex.Message, L.Get("app_name"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
         return false;
-    }
-
-    private void BtnInstallCp_Click(object sender, RoutedEventArgs e)
-    {
-        if (!EnsureAdminOrElevate("--elevate-install")) return;
-        var r = InstallationService.InstallCredentialProvider();
-        MessageBox.Show(r.Message, L.Get("cp_title"), MessageBoxButton.OK,
-            r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-        App.Log.Info((r.Ok ? "✔ " : "✘ ") + r.Message);
-        RefreshStatus(true);
-    }
-
-    private void BtnUninstallCp_Click(object sender, RoutedEventArgs e)
-    {
-        if (MessageBox.Show(L.Get("msg_uninstall_cp"), L.Get("app_name"),
-                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-        if (!EnsureAdminOrElevate("--elevate-uninstall")) return;
-        var r = InstallationService.UninstallCredentialProvider();
-        MessageBox.Show(r.Message, L.Get("cp_title"), MessageBoxButton.OK, MessageBoxImage.Information);
-        App.Log.Info(r.Message);
-        RefreshStatus(true);
     }
 
     private void BtnInstallAll_Click(object sender, RoutedEventArgs e)
@@ -529,21 +586,29 @@ public partial class MainWindow : Window
         MessageBox.Show(r.Message, L.Get("install_title"), MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info("安装/修复：" + r.Message.Replace("\n", " | "));
-        RefreshAll();
+        RefreshStatus(true);
     }
 
     private void BtnUninstallAll_Click(object sender, RoutedEventArgs e)
     {
-        var choice = MessageBox.Show(L.Get("msg_uninstall_all"), L.Get("app_name"),
-            MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
-        if (choice == MessageBoxResult.Cancel) return;
-        bool keepConfig = choice == MessageBoxResult.No;
-        if (!EnsureAdminOrElevate("--uninstall" + (keepConfig ? " --keep-config" : ""))) return;
-        var r = InstallationService.FullUninstall(keepConfig);
-        MessageBox.Show(r.Message, L.Get("install_title"), MessageBoxButton.OK,
-            r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-        App.Log.Info("卸载：" + r.Message.Replace("\n", " | "));
-        RefreshAll();
+        if (MessageBox.Show(L.Get("msg_uninstall_all"), L.Get("app_name"),
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (!InstallationService.IsAdmin())
+        {
+            if (!EnsureAdminOrElevate("--uninstall-full")) return;
+            // 提权进程将完成彻底卸载并关闭本程序
+            return;
+        }
+        var r = InstallationService.FullUninstall(false);
+        App.Log.Info("彻底卸载：" + r.Message.Replace("\n", " | "));
+        InstallationService.RunNsUninstaller();
+        // 退出以释放安装目录占用，让卸载器删除所有程序文件
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            App.Monitor.Dispose();
+            App.Tray?.Dispose();
+            Application.Current.Shutdown();
+        }), DispatcherPriority.ApplicationIdle);
     }
 
     private void RefreshAll()
@@ -570,19 +635,18 @@ public partial class MainWindow : Window
             _lastInstallCheck = DateTime.Now;
             _ = Task.Run(() =>
             {
-                bool cp = InstallationService.IsCpRegistered();
-                bool bg = InstallationService.IsBackgroundMonitorActive();
+                var state = InstallationService.GetInstallState();
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _cachedCpOk = cp;
-                    _cachedBgOk = bg;
+                    _cachedInstall = state;
                     _installCheckBusy = false;
                     if (_uiReady) RefreshStatus();
                 }));
             });
         }
-        bool cpOk = _cachedCpOk;
-        bool bgOk = _cachedBgOk;
+        var inst = _cachedInstall;
+        bool cpOk = inst.CpRegistered;
+        bool bgOk = inst.BackgroundActive;
         bool credOk = CredentialService.HasCredential;
         bool ready = cpOk && bgOk && credOk && authCount > 0;
 
@@ -599,9 +663,7 @@ public partial class MainWindow : Window
             ? L.Fmt("detect_last", App.Monitor.LastDetectionSeconds) : L.Get("detect_none");
         TxtAvgDetect.Text = App.Monitor.AverageDetectionSeconds >= 0
             ? L.Fmt("detect_avg", App.Monitor.AverageDetectionSeconds) : L.Get("detect_none");
-        BtnPause.Content = L.Get(paused ? "btn_resume" : "btn_pause");
-
-        CpStatusText.Text = L.Get(cpOk ? "cp_ok" : "cp_no");
+        ChkDetection.IsChecked = !paused;
 
         var missing = new List<string>();
         if (!cpOk) missing.Add(L.Get("install_missing_item"));
@@ -611,6 +673,11 @@ public partial class MainWindow : Window
         InstallSummary.Text = ready
             ? "✔ " + L.Get("install_summary_ok")
             : L.Fmt("install_summary_missing", missing.Count, string.Join("、", missing));
+        InstallDetected.Text = !inst.Installed
+            ? L.Get("install_detect_none")
+            : L.Fmt(inst.Incomplete ? "install_detect_incomplete" : "install_detect_ok", inst.Version);
+        BtnInstallAll.Content = L.Get(!inst.Installed ? "btn_install_fresh"
+            : inst.Incomplete ? "btn_install_repair" : "btn_install_reinstall");
         InstallStatus.Text =
             L.Fmt("install_line_cp", (cpOk ? "✔ " + L.Get("yes_done") : "✘ " + L.Get("no_done"))) + "\n" +
             L.Fmt("install_line_bg", (bgOk ? "✔ " + L.Get("yes_on") : "✘ " + L.Get("no_on"))) + "\n" +
@@ -625,26 +692,36 @@ public partial class MainWindow : Window
         var authMacs = authDevices.Select(d => d.NormalizedMac).ToHashSet();
         bool onlyPhones = App.Config.OnlyShowPhonesAndWearables;
         // 修复：已授权设备仍显示在附近与已配对列表中，并标注「已授权」与 MAC，方便核对
+        // 排序稳定（不随信号强度波动反复换位），消除列表跳动
         var list = App.Monitor.Devices
             .Where(d => !onlyPhones || d.IsPhoneOrWearable)
             .OrderByDescending(d => authMacs.Contains(d.NormalizedMacKey()))
-            .ThenByDescending(d => d.Connected).ThenByDescending(d => d.Paired)
-            .ThenByDescending(d => d.Rssi).ToList();
+            .ThenByDescending(d => d.Connected)
+            .ThenByDescending(d => d.Paired)
+            .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Mac, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
         // 只有列表内容真正变化时才重建 ItemsSource，避免每秒触发 WPF 全表重绘
         var sig = string.Join("|", authDevices.Select(d => d.NormalizedMac)) + "#" +
                   (onlyPhones ? "1" : "0") + "#" +
                   string.Join("|", list.Select(d =>
-                      $"{d.NormalizedMacKey()}:{d.Name}:{(d.Connected ? 1 : 0)}{(d.Paired ? 1 : 0)}:{d.Rssi}:{(authMacs.Contains(d.NormalizedMacKey()) ? 1 : 0)}"));
+                      $"{d.NormalizedMacKey()}:{d.Name}:{(d.Connected ? 1 : 0)}{(d.Paired ? 1 : 0)}:{d.TypeText}:{(authMacs.Contains(d.NormalizedMacKey()) ? 1 : 0)}"));
         if (sig == _lastDevicesSig) return;
         _lastDevicesSig = sig;
 
         AuthorizedList.ItemsSource = authDevices;
         EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool floating = App.Config.BackgroundMode == "image";
+        var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xDC, 0xFC, 0xE7));
+        var unauthFg = floating ? new SolidColorBrush(Color.FromRgb(0x47, 0x55, 0x69)) : Brushes.SlateGray;
+        var okFg = new SolidColorBrush(Color.FromRgb(0x15, 0x80, 0x3D));
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());
-            d.AuthMarkText = isAuth ? L.Get("btn_granted") : "";
+            d.AuthMarkText = isAuth ? L.Get("btn_granted") : L.Get("mark_unauth");
+            d.AuthBadgeBg = isAuth ? badgeBg : Brushes.Transparent;
+            d.AuthMarkFg = isAuth ? okFg : unauthFg;
             d.CanGrant = !isAuth;
         }
         DiscoveredList.ItemsSource = list;

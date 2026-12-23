@@ -23,8 +23,11 @@ public partial class App : System.Windows.Application
         {
             Entries_Insert(entry);
         });
-        _mutex = new Mutex(true, "Global\\BtUnlockSingleInstance", out bool createdNew);
-        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Global\\BtUnlockShowWindow");
+        // 按数据目录隔离单实例标识：正常使用同一目录仍是单实例，隔离测试不会误唤真实客户端
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(AppConfig.DataDir)))[..12];
+        _mutex = new Mutex(true, "Global\\BtUnlockSingleInstance_" + key, out bool createdNew);
+        _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Global\\BtUnlockShowWindow_" + key);
         if (!createdNew)
         {
             // 上一进程异常退出可能留下废弃互斥体，尝试接管；若确实有活实例则仍按单实例唤起
@@ -52,10 +55,12 @@ public partial class App : System.Windows.Application
             Shutdown();
             return;
         }
-        if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall"))
+        if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall") || args.Contains("--uninstall-full"))
         {
             bool keepConfig = args.Contains("--keep-config");
             var r = InstallationService.FullUninstall(keepConfig);
+            if (args.Contains("--uninstall-full"))
+                InstallationService.RunNsUninstaller();
             if (!silent)
                 MessageBox.Show(r.Message, "BtUnlock 卸载", MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);

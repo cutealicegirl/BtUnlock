@@ -163,7 +163,10 @@ public sealed class DiscoveredDevice
     /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
     public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
     public string GrantText => L.Get("btn_grant");
+    /// <summary>固定槽位显示授权状态，避免扫描刷新时布局跳动。</summary>
     public string AuthMarkText { get; set; } = "";
+    public System.Windows.Media.Brush AuthBadgeBg { get; set; } = System.Windows.Media.Brushes.Transparent;
+    public System.Windows.Media.Brush AuthMarkFg { get; set; } = System.Windows.Media.Brushes.SlateGray;
     public bool CanGrant { get; set; } = true;
 }
 

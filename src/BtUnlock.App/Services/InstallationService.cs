@@ -5,6 +5,20 @@ using BtUnlock.Models;
 
 namespace BtUnlock.Services;
 
+public sealed record InstallState(
+    bool Installed,
+    string Version,
+    bool FilesComplete,
+    bool CpRegistered,
+    bool BackgroundActive,
+    bool DataPresent)
+{
+    /// <summary>已安装且组件、服务齐全。</summary>
+    public bool Healthy => Installed && FilesComplete && CpRegistered && BackgroundActive;
+    /// <summary>已安装但组件缺失或服务未启用，需要修复。</summary>
+    public bool Incomplete => Installed && !Healthy;
+}
+
 public static class InstallationService
 {
     public const string TaskName = "BtUnlockAutoStart";
@@ -297,10 +311,85 @@ public static class InstallationService
         return (true, "已停止后台服务");
     }
 
+    /// <summary>检测当前安装状态，供安装包与客户端决定全新安装 / 修复 / 卸载重装。</summary>
+    public static InstallState GetInstallState()
+    {
+        string version = "";
+        string installDir = AppConfig.InstallDir;
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock");
+            version = k?.GetValue("DisplayVersion") as string ?? "";
+            var loc = k?.GetValue("InstallLocation") as string;
+            if (!string.IsNullOrWhiteSpace(loc)) installDir = loc;
+        }
+        catch { }
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"Software\BtUnlock");
+            var dir = k?.GetValue("InstallDir") as string;
+            if (!string.IsNullOrWhiteSpace(dir) && string.IsNullOrEmpty(version)) installDir = dir;
+        }
+        catch { }
+
+        bool installed = !string.IsNullOrEmpty(version) || File.Exists(Path.Combine(installDir, "BtUnlock.exe"));
+        string[] required = { "BtUnlock.exe", "BtUnlock.dll", "BtUnlockAgent.exe", "BtUnlockCp.dll", "uninstall.exe" };
+        bool filesComplete = required.All(f => File.Exists(Path.Combine(installDir, f)));
+        bool cp = IsCpRegistered();
+        bool bg = IsBackgroundMonitorActive();
+        return new InstallState(installed, version, filesComplete, cp, bg, File.Exists(AppConfig.ConfigPath));
+    }
+
+    /// <summary>调用 NSIS 卸载器彻底删除安装目录、快捷方式与安装登记；无卸载器时逐文件清理。</summary>
+    public static void RunNsUninstaller()
+    {
+        var exe = Path.Combine(AppConfig.InstallDir, "uninstall.exe");
+        try
+        {
+            if (File.Exists(exe))
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = exe,
+                    Arguments = "/S",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                });
+                return;
+            }
+        }
+        catch { }
+        RemoveProgramFiles();
+    }
+
+    private static void RemoveProgramFiles()
+    {
+        try
+        {
+            var dir = AppConfig.InstallDir;
+            if (!Directory.Exists(dir)) return;
+            var self = Environment.ProcessPath;
+            foreach (var file in Directory.GetFiles(dir))
+            {
+                if (!string.IsNullOrEmpty(self) && file.Equals(self, StringComparison.OrdinalIgnoreCase)) continue;
+                try { File.Delete(file); } catch { }
+            }
+            foreach (var sub in Directory.GetDirectories(dir))
+            {
+                try { Directory.Delete(sub, true); } catch { }
+            }
+            if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+        }
+        catch { }
+    }
+
     public static (bool Ok, string Message) FullUninstall(bool keepAuthorizedDevices = false)
     {
         if (!IsAdmin()) return (false, "请以管理员身份运行卸载");
         var messages = new List<string>();
+        SetStartWithWindows(false);
         DisableAutoStart();
         messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + "已停止自动解锁与离开自动锁屏");
         messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + "已移除锁屏解锁组件");
@@ -309,15 +398,48 @@ public static class InstallationService
         CredentialService.Delete();
         PresenceStore.Clear();
         messages.Add("✔ 已删除保存的 Windows 登录密码");
-        if (!keepAuthorizedDevices && File.Exists(AppConfig.ConfigPath))
+        if (!keepAuthorizedDevices)
         {
-            File.Delete(AppConfig.ConfigPath);
-            messages.Add("✔ 已删除授权手机列表与设置");
+            try
+            {
+                if (Directory.Exists(AppConfig.DataDir))
+                {
+                    foreach (var file in Directory.GetFiles(AppConfig.DataDir))
+                    {
+                        try { File.Delete(file); } catch { }
+                    }
+                    if (!Directory.EnumerateFileSystemEntries(AppConfig.DataDir).Any())
+                        Directory.Delete(AppConfig.DataDir);
+                }
+                messages.Add("✔ 已删除授权设备列表、设置与日志");
+            }
+            catch (Exception ex) { messages.Add("⚠ 数据清理未完成：" + ex.Message); }
         }
-        else if (keepAuthorizedDevices)
+        else if (File.Exists(AppConfig.ConfigPath))
         {
-            messages.Add("✔ 已保留授权手机列表，方便以后重新安装");
+            messages.Add("✔ 已保留授权设备列表，方便以后重新安装");
         }
+
+        // 清理快捷方式、启动项与安装登记，确保彻底卸载
+        try
+        {
+            var programs = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "BtUnlock");
+            if (Directory.Exists(programs)) Directory.Delete(programs, true);
+            var desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "BtUnlock.lnk");
+            if (File.Exists(desktop)) File.Delete(desktop);
+            using var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", true);
+            run?.DeleteValue("BluetoothLockWindow", false);
+            run?.DeleteValue("BtUnlock", false);
+            Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock", false);
+            Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(@"Software\BtUnlock", false);
+            messages.Add("✔ 已清除快捷方式、启动项与安装登记");
+        }
+        catch (Exception ex) { messages.Add("⚠ 清理安装登记失败：" + ex.Message); }
+
+        var uninstaller = Path.Combine(AppConfig.InstallDir, "uninstall.exe");
+        if (!File.Exists(uninstaller)) RemoveProgramFiles();
         return (true, string.Join("\n", messages));
     }
 
