@@ -15,6 +15,7 @@ public sealed class AppConfig
     public bool AutoLock { get; set; } = true;
     public bool AutoUnlock { get; set; } = true;
     public bool Paused { get; set; } = false;
+    public bool OnlyShowPhonesAndWearables { get; set; } = false;
 
     // 以下为内部运行参数，界面不展示、不需用户修改
     public bool Enabled { get; set; } = true;
@@ -134,6 +135,90 @@ public sealed class DiscoveredDevice
     public uint ClassOfDevice { get; set; }
     public ulong BluetoothAddress { get; set; }
     public string StatusText => Connected ? "已连接" : (Paired ? "已配对" : "附近设备");
+    /// <summary>根据蓝牙设备类别、名称或厂商地址推断的可能类型，供列表展示。</summary>
+    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
+    /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
+    public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
+}
+
+/// <summary>根据蓝牙 Class of Device、设备名称与 OUI 推断设备类型（不依赖任何外部数据库）。</summary>
+public static class BluetoothDeviceKind
+{
+    public static string Describe(uint cod, string name, string mac)
+    {
+        var major = (int)((cod >> 8) & 0x1F);
+        switch (major)
+        {
+            case 0x01: return "电脑";
+            case 0x02: return "手机";
+            case 0x03: return "网络设备";
+            case 0x04: return "耳机 / 音箱";
+            case 0x05: return "键鼠 / 外设";
+            case 0x06: return "影像设备";
+            case 0x07: return "智能手表 / 手环";
+        }
+        var byName = FromName(name ?? "");
+        if (!string.IsNullOrEmpty(byName)) return byName;
+        var vendor = FromOui(mac ?? "");
+        if (!string.IsNullOrEmpty(vendor)) return "疑似 " + vendor + " 设备";
+        return "蓝牙设备";
+    }
+
+    public static bool IsPhoneOrWearable(uint cod, string name)
+    {
+        var major = (int)((cod >> 8) & 0x1F);
+        if (major == 0x02 || major == 0x07) return true;
+        var byName = FromName(name ?? "");
+        return byName == "手机" || byName == "平板" || byName == "智能手表 / 手环";
+    }
+
+    private static string FromName(string name)
+    {
+        var n = name.ToLowerInvariant();
+        if (n.Contains("watch") || n.Contains("手环") || n.Contains("手表") || n.Contains("穿戴") ||
+            n.Contains("fitbit") || n.Contains("garmin") || n.Contains("amazfit") || n.Contains("wristband"))
+            return "智能手表 / 手环";
+        if (n.Contains("ipad") || n.Contains("tablet") || n.Contains("平板"))
+            return "平板";
+        if (n.Contains("iphone") || n.Contains("redmi") || n.Contains("huawei") || n.Contains("mate") ||
+            n.Contains("poco") || n.Contains("oneplus") || n.Contains("samsung") || n.Contains("galaxy") ||
+            n.Contains("pixel") || n.Contains("xiaomi") || n.Contains("oppo") || n.Contains("vivo") ||
+            n.Contains("honor") || n.Contains("realme") || n.Contains("nokia") || n.Contains("手机") ||
+            n.Contains("phone") || n.Contains("android"))
+            return "手机";
+        if (n.Contains("airpods") || n.Contains("buds") || n.Contains("headphone") || n.Contains("headset") ||
+            n.Contains("earphone") || n.Contains("earbuds") || n.Contains("speaker") || n.Contains("jbl") ||
+            n.Contains("bose") || n.Contains("耳机") || n.Contains("音箱"))
+            return "耳机 / 音箱";
+        if (n.Contains("laptop") || n.Contains("notebook") || n.Contains("surface") || n.Contains("thinkpad") ||
+            n.Contains("电脑") || n.Contains("笔记本"))
+            return "电脑";
+        if (n.Contains("keyboard") || n.Contains("mouse") || n.Contains("logitech") ||
+            n.Contains("键盘") || n.Contains("鼠标"))
+            return "键鼠 / 外设";
+        return "";
+    }
+
+    private static string FromOui(string mac)
+    {
+        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        if (hex.Length < 6) return "";
+        var oui = hex[..6];
+        return oui switch
+        {
+            "F0D179" or "F4F5D8" or "3C22FB" or "A4C361" or "D0A037" or "70DEA0" or "B4D35B" => "Apple",
+            "001A8A" or "004C3F" or "0C3E9F" or "94DB2E" or "E4E0F8" or "5CF8DF" => "Samsung",
+            "64B420" or "A086C8" or "CC8E71" or "509B9D" or "F8A45C" or "BC9A6C" => "Xiaomi / Redmi",
+            "001E10" or "ACFA6B" or "E468A4" or "C85018" or "F4EC1C" => "Huawei",
+            "101D6E" or "54E153" or "A8B652" or "CC1DDB" => "OPPO / OnePlus",
+            "0C1B45" or "B4595E" or "D4F4C8" => "vivo",
+            "3C5A37" or "94E96B" or "B0E1E5" => "Google",
+            "001B10" or "D8B30C" or "0030D1" => "Garmin",
+            "001DF6" or "FC4882" => "Fitbit",
+            "0010AE" or "0014AB" or "0030DB" => "Logitech",
+            _ => ""
+        };
+    }
 }
 
 public sealed class LogEntry
