@@ -51,7 +51,8 @@ public static class L
         ["nav_security"] = "解锁设置",
         ["nav_install"] = "安装与卸载",
         ["nav_help"] = "使用说明",
-        ["sidebar_tip"] = "手机不用装 App",
+        ["sidebar_slogan"] = "手机靠近即解锁",
+        ["sidebar_slogan_sub"] = "手机端无需安装 App",
 
         ["overview_title"] = "当前状态",
         ["status_detecting"] = "正在检测…",
@@ -243,7 +244,8 @@ public static class L
         ["nav_security"] = "Unlock Setup",
         ["nav_install"] = "Install / Uninstall",
         ["nav_help"] = "Guide",
-        ["sidebar_tip"] = "No phone app needed",
+        ["sidebar_slogan"] = "Approach to unlock",
+        ["sidebar_slogan_sub"] = "No phone app needed",
 
         ["overview_title"] = "Status",
         ["status_detecting"] = "Detecting…",
@@ -435,7 +437,8 @@ public static class L
         ["nav_security"] = "ロック解除設定",
         ["nav_install"] = "インストール / 削除",
         ["nav_help"] = "使い方",
-        ["sidebar_tip"] = "スマホにアプリ不要",
+        ["sidebar_slogan"] = "スマホが近づくと解除",
+        ["sidebar_slogan_sub"] = "スマホにアプリ不要",
 
         ["overview_title"] = "ステータス",
         ["status_detecting"] = "検出中…",

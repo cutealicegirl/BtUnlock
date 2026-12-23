@@ -37,8 +37,23 @@
                 <Button x:Name="NavAppearance" Uid="nav_appearance" Content="外观与语言" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavHelp" Uid="nav_help" Content="使用说明" Tag="5" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
 
-                <Border Margin="5,22,5,0" Padding="10" Background="{DynamicResource SideChipBg}" CornerRadius="9">
-                    <TextBlock Uid="sidebar_tip" Text="手机不用装 App" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SideTipAccent}"/>
+                <!-- 侧栏宣传语：左侧强调竖条 + 主副字号层级，轻量不喧宾夺主 -->
+                <Border Margin="5,22,5,0" Padding="10,10,9,10" Background="{DynamicResource SideChipBg}" CornerRadius="8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="3" CornerRadius="1.5" VerticalAlignment="Stretch" Margin="0,1,9,1"
+                                Background="{DynamicResource SideTipAccent}"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Uid="sidebar_slogan" Text="手机靠近即解锁" FontSize="12.5" FontWeight="SemiBold"
+                                       LineHeight="19" TextWrapping="Wrap" Foreground="{DynamicResource SideTipAccent}"/>
+                            <TextBlock Uid="sidebar_slogan_sub" Text="手机端无需安装 App" FontSize="9.5"
+                                       LineHeight="14" TextWrapping="Wrap" Foreground="{DynamicResource SideTipSub}"
+                                       Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
