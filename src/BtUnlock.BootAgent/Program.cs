@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Security.Principal;
 using BtUnlock.Models;
 using BtUnlock.Services;
 
@@ -24,12 +22,7 @@ internal static class Program
             return 0; // 已有实例在运行
 
         var log = new Logger(BootLog);
-        try
-        {
-            string who = WindowsIdentity.GetCurrent().Name;
-            log.Info($"后台蓝牙监控启动（pid={Environment.ProcessId}，身份={who}，force={force}）");
-        }
-        catch { }
+        log.Info("自动解锁后台服务已启动");
 
         BluetoothMonitor? monitor = null;
 
@@ -39,14 +32,14 @@ internal static class Program
             {
                 if (monitor == null)
                 {
-                    log.Info("启动蓝牙监控（后台常驻，无需客户端）");
+                    log.Info("正在检测授权手机…");
                     monitor = new BluetoothMonitor(AppConfig.Load(), log);
                     monitor.Start();
                 }
                 else if (ShouldReloadConfig())
                 {
-                    // 配置（授权设备/开关）被客户端修改后热重载，无需等待重启
-                    log.Info("检测到配置变更，重新加载蓝牙监控");
+                    // 配置（授权设备/开关）被客户端修改后立即生效
+                    log.Info("设置已更新，已重新加载");
                     monitor.Dispose();
                     monitor = new BluetoothMonitor(AppConfig.Load(), log);
                     monitor.Start();
