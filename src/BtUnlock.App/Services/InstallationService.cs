@@ -11,6 +11,41 @@ public static class InstallationService
     public const string BootTaskName = "BtUnlockBootMonitor";
     public const string CpClsid = "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}";
 
+    private const string BootMonitorXml = """
+        <?xml version="1.0" encoding="UTF-16"?>
+        <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+          <RegistrationInfo>
+            <Description>BtUnlock 后台蓝牙监控：开机即运行，无需客户端</Description>
+          </RegistrationInfo>
+          <Triggers>
+            <BootTrigger><Enabled>true</Enabled><Delay>PT8S</Delay></BootTrigger>
+          </Triggers>
+          <Principals>
+            <Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal>
+          </Principals>
+          <Settings>
+            <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+            <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+            <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+            <AllowHardTerminate>true</AllowHardTerminate>
+            <StartWhenAvailable>true</StartWhenAvailable>
+            <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+            <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+            <AllowStartOnDemand>true</AllowStartOnDemand>
+            <Enabled>true</Enabled>
+            <Hidden>false</Hidden>
+            <RunOnlyIfIdle>false</RunOnlyIfIdle>
+            <WakeToRun>false</WakeToRun>
+            <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+            <Priority>7</Priority>
+            <RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
+          </Settings>
+          <Actions Context="Author">
+            <Exec><Command>C:\Program Files\BtUnlock\BtUnlockAgent.exe</Command></Exec>
+          </Actions>
+        </Task>
+        """;
+
     public static bool IsAdmin()
     {
         using var id = WindowsIdentity.GetCurrent();
@@ -102,7 +137,7 @@ public static class InstallationService
     {
         if (!IsAdmin()) return (false, "需要管理员权限，请点击「以管理员身份安装」");
         if (!IsCpDllBuilt)
-            return (false, "尚未编译 BtUnlockCp.dll：请安装 Visual Studio Build Tools(C++ 桌面开发 + Windows SDK) 后运行 scripts\\build-cp.cmd");
+            return (false, "解锁组件文件缺失，请重新运行 BtUnlock 安装包修复安装");
 
         Directory.CreateDirectory(AppConfig.InstallDir);
         var target = AppConfig.CpDllPath;
@@ -118,7 +153,7 @@ public static class InstallationService
             $@"add ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /ve /t REG_SZ /d ""BtUnlock"" /f", 8000);
         if (cp.ExitCode != 0) return (false, "注册凭据提供程序失败：" + cp.Error);
 
-        return (true, "凭据提供程序已安装并注册，下次锁屏生效");
+        return (true, "锁屏解锁组件已安装，下次锁屏生效");
     }
 
     public static (bool Ok, string Message) UninstallCredentialProvider()
@@ -128,7 +163,7 @@ public static class InstallationService
         RunCmd("reg",
             $@"delete ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /f", 8000);
         try { if (File.Exists(AppConfig.CpDllPath)) File.Delete(AppConfig.CpDllPath); } catch { }
-        return (true, "凭据提供程序已卸载，下次锁屏生效");
+        return (true, "锁屏解锁组件已移除，下次锁屏生效");
     }
 
     /// <summary>重启蓝牙 PAN 网卡以恢复手机蓝牙网络共享链路（需管理员）。</summary>
@@ -159,17 +194,49 @@ public static class InstallationService
         Directory.CreateDirectory(AppConfig.DataDir);
         SecureAcl.ProtectDirectory(AppConfig.DataDir);
         var messages = new List<string>();
-        // 自动解锁由开机后台监控（BtUnlockBootMonitor / BtUnlockAgent.exe）承担，客户端不再开机自启
+        // 自动解锁由开机后台服务承担，本设置窗口不需要开机自启
         DisableAutoStart();
-        messages.Add("✔ 已取消客户端开机自启（自动解锁由后台监控完成，无需客户端运行）");
+        var (b, mb) = EnsureBootMonitor();
+        messages.Add((b ? "✔ " : "✘ ") + mb);
         if (IsCpDllBuilt)
         {
-            var (c, mc) = InstallCredentialProvider(); messages.Add((c ? "✔ " : "✘ ") + mc);
+            var (c, mc) = InstallCredentialProvider();
+            messages.Add((c ? "✔ " : "✘ ") + (c ? "锁屏解锁组件已安装" : mc));
         }
-        else messages.Add("⚠ 凭据提供程序 DLL 未编译，自动解锁暂不可用；请先运行 scripts\\build-cp.cmd");
+        else messages.Add("✘ 解锁组件缺失，自动解锁暂不可用");
         var h = LockScreenHintService.Restore();
-        messages.Add((h.Ok ? "✔ " : "⚠ ") + "锁屏壁纸：不叠加提示背景，保持/恢复系统默认（" + h.Message + "）");
+        if (!h.Ok) messages.Add("⚠ " + h.Message);
         return (true, string.Join("\n", messages));
+    }
+
+    /// <summary>后台自动解锁服务是否已启用且正在运行（不依赖当前客户端）。</summary>
+    public static bool IsBackgroundMonitorActive()
+    {
+        try
+        {
+            var r = RunCmd("schtasks", $"/Query /TN \"{BootTaskName}\" /FO LIST", 5000);
+            if (r.ExitCode == 0 && r.Output.Contains(BootTaskName)) return true;
+        }
+        catch { }
+        try { if (Process.GetProcessesByName("BtUnlockAgent").Length > 0) return true; } catch { }
+        return false;
+    }
+
+    public static (bool Ok, string Message) EnsureBootMonitor()
+    {
+        if (!IsAdmin()) return (false, "需要管理员权限");
+        var xmlPath = Path.Combine(Path.GetTempPath(), "btunlock-boot-monitor.xml");
+        try
+        {
+            var xml = BootMonitorXml.Replace(@"C:\Program Files\BtUnlock", AppConfig.InstallDir);
+            File.WriteAllText(xmlPath, xml, Encoding.Unicode);
+            var r = RunCmd("schtasks", $"/Create /TN \"{BootTaskName}\" /XML \"{xmlPath}\" /F", 10000);
+            if (r.ExitCode != 0) return (false, "设置后台服务失败：" + r.Error);
+            RunCmd("schtasks", $"/Run /TN \"{BootTaskName}\"", 8000);
+            return (true, "后台服务已就绪，开机自动运行");
+        }
+        catch (Exception ex) { return (false, "设置后台服务失败：" + ex.Message); }
+        finally { try { File.Delete(xmlPath); } catch { } }
     }
 
     public static (bool Ok, string Message) DisableBootMonitor()
@@ -184,25 +251,29 @@ public static class InstallationService
             }
         }
         catch { }
-        return (true, "已停止并移除开机后台监控");
+        return (true, "已停止后台服务");
     }
 
     public static (bool Ok, string Message) FullUninstall(bool keepAuthorizedDevices = false)
     {
         if (!IsAdmin()) return (false, "请以管理员身份运行卸载");
         var messages = new List<string>();
-        messages.Add((DisableAutoStart().Ok ? "✔ " : "✘ ") + "已移除开机自启");
-        messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + "已停止并移除后台监控");
-        messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + "已卸载凭据提供程序");
+        DisableAutoStart();
+        messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + "已停止自动解锁与离开自动锁屏");
+        messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + "已移除锁屏解锁组件");
         var h = LockScreenHintService.Restore();
         messages.Add((h.Ok ? "✔ " : "⚠ ") + h.Message);
         CredentialService.Delete();
         PresenceStore.Clear();
-        messages.Add("✔ 已清除加密凭据与实时在场状态");
+        messages.Add("✔ 已删除保存的 Windows 登录密码");
         if (!keepAuthorizedDevices && File.Exists(AppConfig.ConfigPath))
         {
             File.Delete(AppConfig.ConfigPath);
-            messages.Add("✔ 已清除授权设备与配置");
+            messages.Add("✔ 已删除授权手机列表与设置");
+        }
+        else if (keepAuthorizedDevices)
+        {
+            messages.Add("✔ 已保留授权手机列表，方便以后重新安装");
         }
         return (true, string.Join("\n", messages));
     }
