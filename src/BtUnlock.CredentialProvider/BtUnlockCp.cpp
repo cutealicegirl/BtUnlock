@@ -588,7 +588,8 @@ public:
                                CREDENTIAL_PROVIDER_FIELD_INTERACTIVE_STATE* pcpfis) override
     {
         if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
-        *pcpfs = CPFS_DISPLAY_IN_BOTH;
+        // 提交按钮仅在选中 BtUnlock 磁贴时显示，避免干扰其他登录方式
+        *pcpfs = (dwFieldID == 3) ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_DISPLAY_IN_BOTH;
         *pcpfis = CPFIS_NONE;
         return S_OK;
     }
@@ -610,7 +611,13 @@ public:
         return *phbmp ? S_OK : E_FAIL;
     }
     STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
-    STDMETHODIMP GetSubmitButtonValue(DWORD, DWORD*) override { return E_NOTIMPL; }
+    STDMETHODIMP GetSubmitButtonValue(DWORD dwFieldID, DWORD* pdwAdjacentTo) override
+    {
+        if (!pdwAdjacentTo) return E_POINTER;
+        if (dwFieldID != 3) return E_INVALIDARG;
+        *pdwAdjacentTo = 2; // 按钮紧邻状态行下方
+        return S_OK;
+    }
     STDMETHODIMP GetComboBoxValueCount(DWORD, DWORD*, DWORD*) override { return E_NOTIMPL; }
     STDMETHODIMP GetComboBoxValueAt(DWORD, DWORD, PWSTR*) override { return E_NOTIMPL; }
     STDMETHODIMP SetStringValue(DWORD, PCWSTR) override { return E_NOTIMPL; }
@@ -788,12 +795,12 @@ public:
     {
         if (!ppcpfd || dwIndex >= 4) return E_INVALIDARG;
         struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; const wchar_t* label; };
-        // 0: 磁贴图标（原绿色挂锁 + 蓝牙符文），1: 标题，2: 状态行，3: 「立即解锁」命令链接
+        // 0: 磁贴图标（绿色挂锁 + 蓝牙符文），1: 标题，2: 状态行，3: 「立即解锁」提交按钮
         static const FieldDef fields[4] = {
             { CPFT_TILE_IMAGE, L"BtUnlock 蓝牙解锁" },
             { CPFT_LARGE_TEXT, L"BtUnlock 蓝牙解锁" },
             { CPFT_SMALL_TEXT, L"等待已授权手机靠近…" },
-            { CPFT_COMMAND_LINK, L"立即解锁" }
+            { CPFT_SUBMIT_BUTTON, L"立即解锁" }
         };
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
