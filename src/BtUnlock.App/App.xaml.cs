@@ -8,7 +8,7 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "3.1.0";
+    public const string Version = "3.1.2";
 
     public static AppConfig Config { get; } = AppConfig.Load();
     public static Logger Log { get; } = new();

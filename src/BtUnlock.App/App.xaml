@@ -37,6 +37,13 @@
         <SolidColorBrush x:Key="DisclaimText" Color="#991B1B"/>
         <SolidColorBrush x:Key="InputBg" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="TrackOff" Color="#D1D9E4"/>
+        <!-- 动态状态文字的通用语义色：正常/就绪=绿、待完成/提示=琥珀、错误/失败=红、进行中=蓝、暂停/关闭=灰。
+             图片背景模式下由 ApplySkin 按明暗自动调整，保证任意背景上都可辨认 -->
+        <SolidColorBrush x:Key="StateOk" Color="#059669"/>
+        <SolidColorBrush x:Key="StateWarn" Color="#B45309"/>
+        <SolidColorBrush x:Key="StateError" Color="#DC2626"/>
+        <SolidColorBrush x:Key="StateInfo" Color="#0369A1"/>
+        <SolidColorBrush x:Key="StateMuted" Color="#64748B"/>
         <Thickness x:Key="CardBorderThickness">1</Thickness>
 
         <Style x:Key="CardStyle" TargetType="Border">
@@ -170,6 +177,28 @@
         <Style x:Key="Label" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
+        </Style>
+
+        <!-- 设备列表固定状态徽标文字：关闭/未达成=中性灰，已达成=语义绿；使用 DynamicResource 随图片明暗自适应 -->
+        <Style x:Key="PairChipText" TargetType="TextBlock">
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PairOk}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource StateOk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="LinkChipText" TargetType="TextBlock">
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding LinkOk}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource StateOk}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- 小巧轻量的下拉选择框：细边框、小箭头、紧凑行高（语言 / 背景方式 / 背景颜色共用） -->

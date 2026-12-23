@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using BtUnlock.Models;
 using BtUnlock.Services;
@@ -252,6 +254,22 @@ public partial class MainWindow : Window
         res["InputBg"] = floating ? Brushes.Transparent : new SolidColorBrush(Colors.White);
         res["TrackOff"] = floating ? new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)) : new SolidColorBrush(Color.FromRgb(0xD1, 0xD9, 0xE4));
 
+        // 动态状态文字的语义色：浅色主题用高对比实色，图片背景按明暗微调，
+        // 所有状态文字通过 SetResourceReference / DynamicResource 绑定，切换背景后自动跟随
+        res["StateOk"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0))
+            : Color.FromRgb(0x05, 0x96, 0x69));
+        res["StateWarn"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x8A, 0x2B, 0x0B) : Color.FromRgb(0xFF, 0xE0, 0x9B))
+            : Color.FromRgb(0xB4, 0x53, 0x09));
+        res["StateError"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x8F, 0x14, 0x14) : Color.FromRgb(0xFF, 0xCD, 0xCD))
+            : Color.FromRgb(0xDC, 0x26, 0x26));
+        res["StateInfo"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x07, 0x59, 0x85) : Color.FromRgb(0x93, 0xC5, 0xFD))
+            : Color.FromRgb(0x03, 0x69, 0xA1));
+        res["StateMuted"] = new SolidColorBrush(floating ? sub : Color.FromRgb(0x64, 0x74, 0x8B));
+
         // 中间调图片对比最差：叠加稍强的统一明暗层并加强柔光；极端明暗图片只做极淡处理
         double mid = floating ? Math.Clamp(1.0 - Math.Abs(lum - 0.5) / 0.5, 0, 1) : 0;
         if (floating)
@@ -277,6 +295,19 @@ public partial class MainWindow : Window
         }
         ApplyTextHalo(floating);
         _lastDevicesSig = "";
+        _lastTodoSig = "";
+        if (_uiReady)
+        {
+            RefreshStatus();
+            RefreshDevices();
+        }
+    }
+
+    /// <summary>把动态状态文字/指示点绑定到语义色资源，切换图片背景时自动跟随明暗变化。</summary>
+    private static void SetStateBrush(FrameworkElement element, string resourceKey)
+    {
+        element.SetResourceReference(element is Ellipse
+            ? Ellipse.FillProperty : TextBlock.ForegroundProperty, resourceKey);
     }
 
     /// <summary>给文字加自适应柔光描边；支持对动态生成的列表单独补光。</summary>
@@ -338,8 +369,6 @@ public partial class MainWindow : Window
         BtnUninstallAll.ToolTip = L.Get("tip_uninstall_all");
         UpdateManualHints();
         ApplySkin();
-        _lastDevicesSig = "";
-        _lastTodoSig = "";
         RefreshStatus(true);
         RefreshDevices();
     }
@@ -590,6 +619,7 @@ public partial class MainWindow : Window
                     ? (System.Windows.Controls.Control)TxtPasswordPlain : TxtPassword).Focus();
             }
             CredStatus.Text = "✘ " + err;
+            SetStateBrush(CredStatus, "StateError");
             MessageBox.Show(err, L.Get("security_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
@@ -598,6 +628,7 @@ public partial class MainWindow : Window
         TxtPasswordPlain.Clear();
         App.Log.Info("Windows 登录密码已验证并加密保存");
         CredStatus.Text = "✔ " + L.Get("cred_saved");
+        SetStateBrush(CredStatus, "StateOk");
         RefreshStatus(true);
     }
 
@@ -697,8 +728,9 @@ public partial class MainWindow : Window
         if (!_uiReady) return;
         RefreshStatus(true);
         RefreshDevices();
-        CredStatus.Text = CredentialService.HasCredential
-            ? "✔ " + L.Get("cred_saved") : L.Get("cred_not_saved");
+        bool hasCred = CredentialService.HasCredential;
+        CredStatus.Text = hasCred ? "✔ " + L.Get("cred_saved") : L.Get("cred_not_saved");
+        SetStateBrush(CredStatus, hasCred ? "StateOk" : "StateWarn");
     }
 
     private void RefreshStatus(bool forceInstallCheck = false)
@@ -731,31 +763,47 @@ public partial class MainWindow : Window
         bool credOk = CredentialService.HasCredential;
         bool ready = cpOk && bgOk && credOk && authCount > 0;
 
-        StatusDot.Fill = paused ? Brushes.SlateGray
-            : st == PresenceState.Present ? Brushes.Green
-            : authCount == 0 ? Brushes.DodgerBlue : Brushes.OrangeRed;
+        // 状态圆点与状态文字共用同一套语义色：在场=绿、暂停/关闭=灰、无授权=蓝、离开=琥珀
+        string stateKey = paused ? "StateMuted"
+            : st == PresenceState.Present ? "StateOk"
+            : authCount == 0 ? "StateInfo" : "StateWarn";
+        SetStateBrush(StatusDot, stateKey);
+        SetStateBrush(StatusTitle, stateKey);
+        SetStateBrush(StatusDetail, stateKey);
         StatusTitle.Text = paused ? L.Get("status_paused")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", ready ? L.Get("ready_yes") : L.Get("ready_no"));
+        SetStateBrush(StatusDevices, authCount > 0 ? "StateOk" : "StateWarn");
+        SetStateBrush(StatusReady, ready ? "StateOk" : "StateWarn");
         ChkDetection.IsChecked = !paused;
 
-        // 识别耗时备注：检测中显示实时计时，完成靠近确认或一次解锁后立即显示本次 / 平均值
+        // 识别耗时备注：检测中显示实时计时（蓝色提示），完成靠近确认或一次解锁后立即显示本次 / 平均值
         var mon = App.Monitor;
         if (paused)
+        {
             DetectNote.Text = L.Get("detect_note_paused");
-        else if (st != PresenceState.Present && authCount > 0 && mon.LastDetectionSeconds >= 0)
-            DetectNote.Text = L.Fmt("detect_note_live", mon.CurrentDetectionSeconds,
-                mon.LastDetectionSeconds);
+            SetStateBrush(DetectNote, "StateMuted");
+        }
         else if (st != PresenceState.Present && authCount > 0)
-            DetectNote.Text = L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
+        {
+            DetectNote.Text = mon.LastDetectionSeconds >= 0
+                ? L.Fmt("detect_note_live", mon.CurrentDetectionSeconds, mon.LastDetectionSeconds)
+                : L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
+            SetStateBrush(DetectNote, "StateInfo");
+        }
         else if (mon.LastDetectionSeconds >= 0)
-            DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds,
-                mon.AverageDetectionSeconds);
+        {
+            DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds, mon.AverageDetectionSeconds);
+            SetStateBrush(DetectNote, "StateMuted");
+        }
         else
+        {
             DetectNote.Text = L.Get("detect_note_none");
+            SetStateBrush(DetectNote, "StateMuted");
+        }
 
         var missing = new List<string>();
         if (!cpOk) missing.Add(L.Get("install_missing_item"));
@@ -765,16 +813,32 @@ public partial class MainWindow : Window
         InstallSummary.Text = ready
             ? "✔ " + L.Get("install_summary_ok")
             : L.Fmt("install_summary_missing", missing.Count, string.Join("、", missing));
+        SetStateBrush(InstallSummary, ready ? "StateOk" : "StateWarn");
         InstallDetected.Text = !inst.Installed
             ? L.Get("install_detect_none")
             : L.Fmt(inst.Incomplete ? "install_detect_incomplete" : "install_detect_ok", inst.Version);
+        SetStateBrush(InstallDetected, !inst.Installed ? "StateError"
+            : inst.Incomplete ? "StateWarn" : "StateOk");
         BtnInstallAll.Content = L.Get(!inst.Installed ? "btn_install_fresh"
             : inst.Incomplete ? "btn_install_repair" : "btn_install_reinstall");
-        InstallStatus.Text =
-            L.Fmt("install_line_cp", (cpOk ? "✔ " + L.Get("yes_done") : "✘ " + L.Get("no_done"))) + "\n" +
-            L.Fmt("install_line_bg", (bgOk ? "✔ " + L.Get("yes_on") : "✘ " + L.Get("no_on"))) + "\n" +
-            L.Fmt("install_line_cred", (credOk ? "✔ " + L.Get("yes_saved") : "✘ " + L.Get("no_saved"))) + "\n" +
-            L.Fmt("install_line_auth", (authCount > 0 ? $"✔ {authCount}" : "✘ " + L.Get("no_done")));
+
+        // 安装明细逐行按 ✔ / ✘ 上语义色，而不是整块同一颜色
+        var installLines = new (string Key, string Value, bool Ok)[]
+        {
+            ("install_line_cp", cpOk ? "✔ " + L.Get("yes_done") : "✘ " + L.Get("no_done"), cpOk),
+            ("install_line_bg", bgOk ? "✔ " + L.Get("yes_on") : "✘ " + L.Get("no_on"), bgOk),
+            ("install_line_cred", credOk ? "✔ " + L.Get("yes_saved") : "✘ " + L.Get("no_saved"), credOk),
+            ("install_line_auth", authCount > 0 ? $"✔ {authCount}" : "✘ " + L.Get("no_done"), authCount > 0)
+        };
+        InstallStatus.Inlines.Clear();
+        for (int i = 0; i < installLines.Length; i++)
+        {
+            var line = installLines[i];
+            var run = new Run(L.Fmt(line.Key, line.Value));
+            run.SetResourceReference(Run.ForegroundProperty, line.Ok ? "StateOk" : "StateError");
+            InstallStatus.Inlines.Add(run);
+            if (i < installLines.Length - 1) InstallStatus.Inlines.Add(new LineBreak());
+        }
         RefreshTodo(cpOk, bgOk, credOk, authCount, paused);
     }
 
@@ -799,8 +863,10 @@ public partial class MainWindow : Window
         _lastTodoSig = sig;
         int left = rows.Count(r => !r.Done);
         TodoCount.Text = left == 0 ? "✔ " + L.Get("todo_done") : L.Fmt("todo_remaining", left);
-        var doneBrush = new SolidColorBrush(Color.FromRgb(0x16, 0xA3, 0x4A));
-        var todoBrush = new SolidColorBrush(Color.FromRgb(0xD9, 0x77, 0x06));
+        SetStateBrush(TodoCount, left == 0 ? "StateOk" : "StateWarn");
+        var res = Application.Current.Resources;
+        var doneBrush = res["StateOk"] as Brush ?? Brushes.Green;
+        var todoBrush = res["StateWarn"] as Brush ?? Brushes.OrangeRed;
         TodoList.ItemsSource = rows.OrderBy(r => r.Done).Select(r => new TodoItem
         {
             Mark = r.Done ? "✔" : "○",
@@ -844,13 +910,10 @@ public partial class MainWindow : Window
         AuthorizedList.ItemsSource = authDevices;
         EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool floating = App.Config.BackgroundMode == "image";
+        var res = Application.Current.Resources;
         var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
-        var unauthFg = floating
-            ? new SolidColorBrush(_darkText ? Color.FromRgb(0x2B, 0x3A, 0x50) : Color.FromRgb(0xEE, 0xF3, 0xFA))
-            : Brushes.SlateGray;
-        var okFg = new SolidColorBrush(floating
-            ? (_darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0))
-            : Color.FromRgb(0x05, 0x96, 0x69));
+        var unauthFg = res["StateMuted"] as Brush ?? Brushes.SlateGray;
+        var okFg = res["StateOk"] as Brush ?? Brushes.Green;
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());

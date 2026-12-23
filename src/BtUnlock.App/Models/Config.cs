@@ -160,7 +160,9 @@ public sealed class AuthorizedDevice
 
     /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
     public string PairStatusText => IsPaired ? L.Get("status_paired") : L.Get("status_unpaired");
-    public string LinkStatusText => LastRssi > -127 ? L.Get("status_connected") : L.Get("status_not_connected");
+    public string LinkStatusText => LinkOk ? L.Get("status_connected") : L.Get("status_not_connected");
+    public bool PairOk => IsPaired;
+    public bool LinkOk => LastRssi > -127;
     public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
     public string RevokeText => L.Get("btn_revoke");
 
@@ -191,6 +193,8 @@ public sealed class DiscoveredDevice
     /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
     public string PairStatusText => Paired ? L.Get("status_paired") : L.Get("status_unpaired");
     public string LinkStatusText => Connected ? L.Get("status_connected") : L.Get("status_not_connected");
+    public bool PairOk => Paired;
+    public bool LinkOk => Connected;
     /// <summary>根据蓝牙设备类别、名称或厂商地址推断的最可能具体类型（始终给出一个类型）。</summary>
     public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
     /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
