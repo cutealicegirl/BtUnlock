@@ -824,35 +824,52 @@ public partial class MainWindow : Window
         bool credOk = CredentialService.HasCredential;
         bool ready = cpOk && bgOk && credOk && authCount > 0;
 
-        // 检测关闭是当前状态页最优先的重点提示：置顶横幅 + 琥珀状态文字 + 黄色状态图标
-        PausedBanner.Visibility = paused ? Visibility.Visible : Visibility.Collapsed;
-        string stateKey = paused ? "StateWarn"
+        // 能力不可用时给出最高优先级重点提示：检测关闭=琥珀，电脑蓝牙未开启=红色
+        bool radioOff = !App.Monitor.RadioAvailable;
+        bool alert = paused || radioOff;
+        PausedBanner.Visibility = alert ? Visibility.Visible : Visibility.Collapsed;
+        if (alert)
+        {
+            BannerTitle.Text = radioOff ? L.Get("radio_banner_title") : L.Get("paused_banner_title");
+            BannerText.Text = radioOff ? L.Get("radio_banner_text") : L.Get("paused_banner_text");
+            // 蓝牙未开启不是软件开关能恢复的，隐藏「立即开启检测」避免误导用户
+            BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
+        }
+        string stateKey = radioOff ? "StateError"
+            : paused ? "StateWarn"
             : !ready ? "StateError"
-            : st == PresenceState.Present ? "StateOk"
-            : "StateWarn";
+            : st == PresenceState.Present ? "StateOk" : "StateWarn";
         // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/缺失
-        string iconKey = paused ? "IconPaused"
+        string iconKey = radioOff ? "IconError"
+            : paused ? "IconPaused"
             : !ready ? "IconError"
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
         // 同一状态卡片内按功能分层：状态标题随状态变色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
-        SetStateBrush(StatusDetail, paused ? "StateWarn"
+        SetStateBrush(StatusDetail, radioOff ? "StateError" : paused ? "StateWarn"
             : st == PresenceState.Absent ? "StateMuted" : "StateInfo");
-        StatusTitle.Text = paused ? L.Get("status_paused_alert")
+        StatusTitle.Text = radioOff ? L.Get("status_radio_off")
+            : paused ? L.Get("status_paused_alert")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
-        StatusReady.Text = L.Fmt("status_ready", paused ? L.Get("ready_off")
+        StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_off")
             : ready ? L.Get("ready_yes") : L.Get("ready_no"));
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
-        SetStateBrush(StatusReady, paused ? "StateWarn" : ready ? "StateOk" : "StateWarn");
+        SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn")
+            : ready ? "StateOk" : "StateWarn");
         ChkDetection.IsChecked = !paused;
 
         // 识别耗时备注：检测中显示实时计时（蓝色提示），完成靠近确认或一次解锁后立即显示本次 / 平均值
         var mon = App.Monitor;
-        if (paused)
+        if (radioOff)
+        {
+            DetectNote.Text = L.Get("detect_note_radio_off");
+            SetStateBrush(DetectNote, "StateError");
+        }
+        else if (paused)
         {
             DetectNote.Text = L.Get("detect_note_paused");
             SetStateBrush(DetectNote, "StateWarn");

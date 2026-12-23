@@ -126,6 +126,8 @@ public sealed class TrayIconService : IDisposable
     private IconState ResolveIconState()
     {
         if (_monitor.Paused) return IconState.Paused;
+        // 电脑蓝牙未开启属于异常而非普通等待：静态红色图标 + 明确状态文字
+        if (!_monitor.RadioAvailable) return IconState.Error;
         if (BtUnlock.App.Config.AuthorizedDevices.Count == 0 || !CredentialService.HasCredential)
             return IconState.Error;
         return _monitor.State == PresenceState.Present ? IconState.Ok : IconState.Info;
@@ -147,11 +149,11 @@ public sealed class TrayIconService : IDisposable
         _ => _dotBlue
     };
 
-    private static string StateTextFor(IconState s) => s switch
+    private string StateTextFor(IconState s) => s switch
     {
         IconState.Ok => L.Get("status_present"),
         IconState.Paused => L.Get("status_paused_alert"),
-        IconState.Error => L.Get("ready_no"),
+        IconState.Error => !_monitor.RadioAvailable ? L.Get("status_radio_off") : L.Get("ready_no"),
         _ => L.Get("status_detecting")
     };
 

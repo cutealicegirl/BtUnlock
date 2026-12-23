@@ -200,12 +200,15 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     JsonGetString(json, "State", info.state);
     JsonGetBool(json, "AutoSubmit", info.autoSubmit);
     JsonGetBool(json, "Enabled", info.enabled);
+    JsonGetBool(json, "RadioOk", info.radioOk);
     JsonGetLongLong(json, "Timestamp", info.timestamp);
     long long now = (long long)time(nullptr);
     long long age = now - info.timestamp;
     // 注意：AutoSubmit=false 不是“凭据无效”，而是“手机在场、显示磁贴但等待用户点击解锁”。
     // 是否自动提交由 GetCredentialCount 的 pbAutoLogonWithDefault 决定，这里只校验 Enabled。
-    if (!info.enabled) return false;
+    // RadioOk 由写入方实测蓝牙无线电后给出；缺失（旧格式快照）或 false 一律拒绝，
+    // 防止系统蓝牙关闭时凭缓存的「在场」快照放行解锁。
+    if (!info.enabled || !info.radioOk) return false;
     if (info.state != L"Present" || info.mac.empty()) return false;
     if (info.timestamp <= 0 || age > maxAgeSec || age < -30) return false;
     return true;
@@ -253,6 +256,32 @@ bool IsDetectionPaused()
     return JsonGetBool(json, "Paused", paused) && paused;
 }
 
+// 配置闸门：即使存在一份「在场」快照，也必须由 config.json 明确允许才可能解锁。
+// 检测关闭、未启用自动解锁或后台检测被禁用时一律拒绝；配置不可读时保守拒绝。
+bool ReadConfigGate()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    if (json.empty()) return false;
+    bool paused = false, autoUnlock = false, enabled = false;
+    if (!JsonGetBool(json, "AutoUnlock", autoUnlock)) return false;
+    if (!JsonGetBool(json, "Enabled", enabled)) return false;
+    JsonGetBool(json, "Paused", paused); // 旧配置可能没有该字段，默认视为未暂停
+    return !paused && autoUnlock && enabled;
+}
+
+// 读取快照中的 RadioOk（不校验时效），用于把「蓝牙适配器不可用」与普通等待区分开并重点提示。
+// 旧格式快照没有该字段时返回 false，避免误报蓝牙未开启。
+bool LoadRadioOff(bool& radioOff)
+{
+    radioOff = false;
+    std::string json;
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) return false;
+    bool radioOk = false;
+    if (!JsonGetBool(json, "RadioOk", radioOk)) return false;
+    radioOff = !radioOk;
+    return true;
+}
+
 // 锁屏界面多语言文案（与客户端语言设置同步：zh / en / ja）
 struct CpStrings
 {
@@ -272,6 +301,10 @@ struct CpStrings
     const wchar_t* pausedTitle;
     const wchar_t* pausedStatus;
     const wchar_t* pausedFail;
+    // 电脑蓝牙未开启 / 适配器不可用时的重点提示：磁贴标题、状态行与提交反馈
+    const wchar_t* radioOffTitle;
+    const wchar_t* radioOffStatus;
+    const wchar_t* radioOffFail;
 };
 
 static const CpStrings kCpZh = {
@@ -284,7 +317,10 @@ static const CpStrings kCpZh = {
     L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录",
     L"蓝牙锁 · 蓝牙检测已关闭",
     L"⚠ 蓝牙检测已关闭：现在无法用蓝牙解锁，也不会自动锁屏。请用密码登录，进入桌面后开启「蓝牙检测」",
-    L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」"
+    L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"蓝牙锁 · 电脑蓝牙未开启",
+    L"⚠ 电脑蓝牙未开启：无法检测设备，也无法用蓝牙解锁或自动锁屏。请用密码登录，进入桌面后开启电脑蓝牙",
+    L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙"
 };
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
@@ -298,7 +334,10 @@ static const CpStrings kCpEn = {
     L"Automatic unlock failed. Please use your password",
     L"Bluetooth Lock · Detection OFF",
     L"⚠ Detection is OFF: Bluetooth unlock and auto-lock are unavailable. Use your password, then turn detection back on.",
-    L"Detection is OFF. Use your password, then turn Bluetooth detection back on."
+    L"Detection is OFF. Use your password, then turn Bluetooth detection back on.",
+    L"Bluetooth Lock · PC Bluetooth is off",
+    L"⚠ PC Bluetooth is off: devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
+    L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth."
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
@@ -313,7 +352,10 @@ static const CpStrings kCpJa = {
     L"自動ロック解除に失敗しました。パスワードでログインしてください",
     L"Bluetooth Lock · 検出オフ",
     L"⚠ Bluetooth 検出はオフです：Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、検出を再度オンにしてください",
-    L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください"
+    L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください",
+    L"Bluetooth Lock · PC の Bluetooth がオフ",
+    L"⚠ PC の Bluetooth がオフです：デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください"
 };
 
 static const CpStrings& GetCpStrings()
@@ -751,6 +793,7 @@ public:
         return m_ready.load() && (GetTickCount64() - m_lastFailTick.load() >= kFailCooldownMs);
     }
     bool IsDetectionPausedNow() const { return m_detectionPaused.load(); }
+    bool IsRadioOffNow() const { return m_radioOff.load(); }
     bool CanAutoSubmit() const { return IsPresenceReady() && m_autoSubmit.load(); }
     // 自动提交 = （手机靠近 且 配置开启全自动提交）或 用户刚点了「立即解锁」
     bool ShouldAutoLogonNow() const { return CanAutoSubmit() || m_submitRequested.load(); }
@@ -787,8 +830,9 @@ public:
     std::wstring ComputeStatusText() const
     {
         const auto& s = GetCpStrings();
-        // 检测关闭属于用户主动停用，必须优先于失败冷却、拒绝提示与等待文案醒目常驻
+        // 检测关闭与电脑蓝牙未开启都属于能力不可用，必须优先于失败冷却、拒绝提示与等待文案醒目常驻
         if (m_detectionPaused.load()) return s.pausedStatus;
+        if (m_radioOff.load()) return s.radioOffStatus;
         ULONGLONG now = GetTickCount64();
         if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
             return s.fail;
@@ -898,7 +942,8 @@ public:
         };
         const auto& s = GetCpStrings();
         // 检测关闭时磁贴标题本身也换成醒目标题，锁屏与解锁界面在磁贴列表中即可看到
-        const wchar_t* normalTitle = m_detectionPaused.load() ? s.pausedTitle : s.title;
+        const wchar_t* normalTitle = m_detectionPaused.load() ? s.pausedTitle
+            : (m_radioOff.load() ? s.radioOffTitle : s.title);
         const wchar_t* label = fields[dwIndex].isWaiting ? s.waiting
             : (fields[dwIndex].isSubmit ? s.submit : normalTitle);
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
@@ -920,13 +965,17 @@ private:
     void Evaluate()
     {
         if (m_cpus != CPUS_LOGON && m_cpus != CPUS_UNLOCK_WORKSTATION) return;
-        // 每 400ms 复检检测开关；关闭时立即屏蔽解锁并显示重点提示，无需等待在场快照过期
+        // 每 400ms 复检检测开关、配置闸门与蓝牙无线电状态；任一不满足时立即屏蔽解锁并显示重点提示
         bool paused = IsDetectionPaused();
         m_detectionPaused.store(paused);
+        bool gateOk = ReadConfigGate();
+        bool radioOff = false;
+        LoadRadioOff(radioOff);
+        m_radioOff.store(radioOff);
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
-        bool ready = presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
-        if (paused) ready = false;
+        bool ready = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
+        if (paused || radioOff) ready = false;
         m_autoSubmit.store(pr.autoSubmit);
         ULONGLONG now = GetTickCount64();
         bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
@@ -939,12 +988,13 @@ private:
         }
         m_ready.store(ready);
         uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
-                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u);
+                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u) |
+                       (radioOff ? 32u : 0u) | (gateOk ? 0u : 64u);
         if (sig != m_lastSig.exchange(sig))
         {
-            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d mac=%s",
+            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d mac=%s",
                   sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
-                  (int)paused, ToUtf8(pr.mac).c_str());
+                  (int)paused, (int)radioOff, (int)gateOk, ToUtf8(pr.mac).c_str());
             if (presenceOk && !IsMacAuthorized(pr.mac))
                 CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
             if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
@@ -989,6 +1039,7 @@ private:
     std::atomic<bool> m_visible{ false };
     std::atomic<bool> m_ready{ false };
     std::atomic<bool> m_detectionPaused{ false };
+    std::atomic<bool> m_radioOff{ false };
     std::atomic<bool> m_autoSubmit{ true };
     std::atomic<bool> m_submitRequested{ false };
     std::atomic<ULONGLONG> m_deniedTick{ 0 };
@@ -1026,8 +1077,9 @@ STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
     if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
     const auto& s = GetCpStrings();
     std::wstring text;
-    // 标题与状态行同步呈现检测关闭的重点提示
-    const wchar_t* title = m_pProvider->IsDetectionPausedNow() ? s.pausedTitle : s.title;
+    // 标题与状态行同步呈现检测关闭 / 蓝牙未开启的重点提示
+    const wchar_t* title = m_pProvider->IsDetectionPausedNow() ? s.pausedTitle
+        : (m_pProvider->IsRadioOffNow() ? s.radioOffTitle : s.title);
     if (dwFieldID == 0) text = title;
     else if (dwFieldID == 1) text = title;
     else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
@@ -1048,12 +1100,19 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     bool submitReq = m_pProvider->ConsumeSubmitRequest();
     CpLog("GetSerialization called (userClick=%d)", (int)submitReq);
 
-    // 检测关闭时即使有人尝试提交，也明确告知无法解锁并给出恢复方式，避免「点了没反应」
-    if (m_pProvider->IsDetectionPausedNow())
+    // 提交瞬间直接复核配置闸门与无线电状态，不依赖 worker 的 400ms 更新：
+    // 检测关闭、未启用自动解锁或电脑蓝牙未开启时一律拒绝，并给出对应的恢复方式
+    bool gateNow = ReadConfigGate();
+    bool pausedNow = m_pProvider->IsDetectionPausedNow();
+    bool radioOffNow = m_pProvider->IsRadioOffNow();
+    if (!gateNow || pausedNow || radioOffNow)
     {
-        CpLog("GetSerialization blocked: detection paused");
+        CpLog("GetSerialization blocked: gate=%d paused=%d radioOff=%d",
+              (int)gateNow, (int)pausedNow, (int)radioOffNow);
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(GetCpStrings().pausedFail, ppszOptionalStatusText);
+        const wchar_t* msg = pausedNow ? GetCpStrings().pausedFail
+            : (radioOffNow ? GetCpStrings().radioOffFail : GetCpStrings().errNoDevice);
+        SHStrDupW(msg, ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_WARNING;
         return S_OK;
     }

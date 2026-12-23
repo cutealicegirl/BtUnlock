@@ -38,6 +38,7 @@ struct PresenceInfo
     long long    timestamp = 0;
     bool         autoSubmit = false;
     bool         enabled = false;
+    bool         radioOk = false;
 };
 
 struct CredInfo

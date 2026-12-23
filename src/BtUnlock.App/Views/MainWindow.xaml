@@ -58,7 +58,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v3.1.3" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v3.1.4" FontSize="9.5" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -92,9 +92,9 @@
                                 <TextBlock Grid.Column="0" Text="⚠" FontSize="19" FontWeight="SemiBold"
                                            Foreground="{DynamicResource WarnFg}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                    <TextBlock Uid="paused_banner_title" Text="蓝牙检测已关闭" FontSize="13.5"
+                                    <TextBlock x:Name="BannerTitle" Uid="paused_banner_title" Text="蓝牙检测已关闭" FontSize="13.5"
                                                FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}"/>
-                                    <TextBlock Uid="paused_banner_text" FontSize="11.5" TextWrapping="Wrap"
+                                    <TextBlock x:Name="BannerText" Uid="paused_banner_text" FontSize="11.5" TextWrapping="Wrap"
                                                Foreground="{DynamicResource WarnText}" Margin="0,4,0,0"
                                                Text="检测关闭期间不会自动锁屏，锁屏界面也无法用蓝牙解锁。请重新开启「蓝牙检测」。"/>
                                 </StackPanel>

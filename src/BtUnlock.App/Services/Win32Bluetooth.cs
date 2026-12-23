@@ -191,6 +191,20 @@ public static class Win32Bluetooth
         return hRadio;
     }
 
+    /// <summary>
+    /// 本机蓝牙无线电是否真实可用（适配器存在且已开启）。
+    /// 关闭蓝牙、飞行模式或无适配器时 BluetoothFindFirstRadio 返回 NULL；此时 Windows 蓝牙栈
+    /// 仍可能从注册表缓存返回「已配对 / 已连接」的设备信息与 WinRT 缓存服务列表，
+    /// 这些缓存绝不能被当作手机在场的证据。
+    /// </summary>
+    public static bool IsRadioAvailable()
+    {
+        var hRadio = OpenFirstRadio();
+        if (hRadio == IntPtr.Zero) return false;
+        CloseHandle(hRadio);
+        return true;
+    }
+
     public static string FormatMac(ulong address)
     {
         var b = BitConverter.GetBytes(address);

@@ -52,6 +52,8 @@ public sealed class AppConfig
     public int AbsentConfirmCount { get; set; } = 4;
     public int LockGraceSec { get; set; } = 5;
     public int SignalLossTimeoutSec { get; set; } = 15;
+    /// <summary>缓存型链路状态（fConnected / SDP 探测）必须配合该窗口内的一手信号才可作为在场证据。</summary>
+    public int FreshEvidenceWindowSec { get; set; } = 10;
     public int AutoLockCooldownSec { get; set; } = 10;
     public List<AuthorizedDevice> AuthorizedDevices { get; set; } = new();
 
