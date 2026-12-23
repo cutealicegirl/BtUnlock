@@ -22,6 +22,7 @@ internal static class Program
             return 0; // 已有实例在运行
 
         var log = new Logger(BootLog);
+        L.SetLanguage(AppConfig.Load().Language);
         log.Info("自动解锁后台服务已启动");
 
         BluetoothMonitor? monitor = null;

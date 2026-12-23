@@ -4,21 +4,21 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "2.0"
+!define APPVER "2.1"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
 
-Name "BtUnlock 手机蓝牙解锁电脑"
+Name "蓝牙锁 BtUnlock"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
 InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "2.0.0.0"
-VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock 手机蓝牙解锁电脑"
-VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
+VIProductVersion "2.1.0.0"
+VIAddVersionKey /LANG=2052 "ProductName" "蓝牙锁 BtUnlock"
+VIAddVersionKey /LANG=2052 "FileDescription" "蓝牙锁安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
 VIAddVersionKey /LANG=2052 "FileVersion" "${APPVER}"
 VIAddVersionKey /LANG=2052 "ProductVersion" "${APPVER}"
@@ -28,7 +28,8 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_UNICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock 完成初次设置"
+!define MUI_FINISHPAGE_RUN_TEXT "打开蓝牙锁完成初次设置"
+!define MUI_WELCOMEPAGE_TEXT "蓝牙锁通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
 !define MUI_FINISHPAGE_LINK "开源项目：https://github.com/cutealicegirl/BtUnlock"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/cutealicegirl/BtUnlock"
 

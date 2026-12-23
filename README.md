@@ -1,78 +1,59 @@
-# BtUnlock · 手机蓝牙解锁电脑
+# 蓝牙锁 · Bluetooth Lock
 
-让手机代替钥匙：**手机不用安装任何 App**，只要蓝牙开着并靠近电脑，锁屏或开机登录界面就会出现 BtUnlock 解锁选项，点一下进入桌面；手机离开或关闭蓝牙后，电脑会在几秒内自动锁屏。
+> **免责声明 / Disclaimer**  
+> **中文**：本软件**不可用于生产环境、公用电脑或安全要求高的环境**。蓝牙近接认证只凭「授权设备在附近」判断，无法识别持设备的人，不能替代密码、PIN 或双因素认证。仅限个人电脑使用，风险自负。  
+> **English**: **NOT FOR PRODUCTION OR HIGH-SECURITY ENVIRONMENTS.** Bluetooth proximity cannot verify who holds the device and is no substitute for passwords, PINs or 2FA. Personal PCs only; use at your own risk.
+
+手机**无需安装 App**：蓝牙靠近后，锁屏界面点「提交解锁」（鼠标左键 / Enter / 空格）进入桌面；设备离开约 5～10 秒自动锁屏。后台常驻，设置一次即可，无需一直开着窗口。
 
 ![icon](docs/icon-preview.png)
 
-## 它能做什么
+## 快速开始
 
-- **靠近点一下就解锁**：锁屏 / 登录界面左下角始终有「BtUnlock 蓝牙解锁」选项。手机在身边时点「立即解锁」按钮即可进入桌面；不模拟键盘鼠标操作，不会在你没确认时直接跳进桌面。
-- **离开自动锁屏**：手机离开或关闭蓝牙约 5～10 秒后，电脑自动锁屏，不用手动按 `Win+L`。
-- **开机登录也能用**：开机停在登录界面时，只要授权手机在旁边，同样可以点一下解锁。
-- **不用一直开着设置窗口**：安装配置一次即可，之后可以关闭 BtUnlock 窗口；自动解锁和离开锁屏都在后台运行，与窗口是否打开无关。
-- **保持系统默认锁屏壁纸**：不替换、不叠加 Windows 锁屏背景，只在左下角显示解锁选项。
-- **手机端零 App、零账号**：不需要在手机上安装软件或登录账号。
+1. Windows「设置 → 蓝牙和设备」配对手机 / 智能手表 / 手环。
+2. 打开「蓝牙锁」→「授权设备」→ 点「授权」（列表中显示类型与 MAC）。
+3. 「解锁设置」填写 Windows 登录密码（**不是 Hello PIN**）并保存。
+4. 按 `Win+L`，保持设备靠近，点「提交解锁」进入桌面。
 
-## 安装
+Android 可在手机与 Windows 间连接一次「蓝牙网络共享 (PAN)」，识别更快更稳；iPhone 保持蓝牙开启即可。
 
-1. 从 [Releases](../../releases) 下载最新的 `BtUnlock-Setup-x.y.z.exe`。
-2. 双击运行，在弹出的权限确认中点击「是」。
-3. 安装完成后打开 BtUnlock，按下面的「第一次使用」设置一次即可。
+## 主要功能
 
-## 第一次使用（约 3 分钟）
-
-1. **配对手机**：Windows「设置 → 蓝牙和设备 → 添加设备」，按提示配对你的手机。
-2. **授权手机**：打开 BtUnlock →「授权手机」，在设备列表中找到自己的手机点「授权」（若列表没显示，可在「手动添加手机」里填写手机蓝牙地址）。
-3. **保存 Windows 密码**：到「解锁设置」，填写平时开机登录电脑的密码（**不是 Windows Hello PIN**），点「保存密码」。密码会加密保存在这台电脑上，卸载软件时会一并删除。
-4. **确认安装状态**：到「安装与卸载」查看，显示「✔ 已安装完成」即可；否则点「安装 / 修复」或「安装解锁组件」并按提示确认。
-5. **试一次**：按 `Win+L` 锁屏，保持手机蓝牙开启并靠近电脑，点锁屏左下角「立即解锁」按钮进入桌面。
-
-设置完成后就可以关闭 BtUnlock 窗口了。以后开机、锁屏、离开自动锁屏都会自动工作，不需要把它设为开机启动。
-
-### 让识别更快更稳（推荐，Android）
-
-Android 手机可在「设置 → 连接 → 网络共享」中开启「蓝牙网络共享」，然后在 Windows 的手机设备详情里点「个人局域网 (PAN) → 加入 → 接入点 → 连接」一次。这样电脑和手机之间会保持稳定连接，靠近解锁更快、离开判断更准。
-
-iPhone 不支持蓝牙网络共享，保持蓝牙开启并靠近电脑即可正常使用，响应会稍慢一些。开启蓝牙网络共享会增加手机耗电。
-
-## 日常使用
-
-| 场景 | 会发生什么 |
-| --- | --- |
-| 开机登录界面 / `Win+L` 锁屏 | 左下角始终显示「BtUnlock 蓝牙解锁」，手机不在旁边时也保留，只是状态文字不同 |
-| 授权手机靠近 | 显示「手机已靠近，点击下方解锁按钮进入桌面」，点「立即解锁」按钮进入桌面 |
-| 手机离开或关闭蓝牙 | 约 5～10 秒后自动锁屏，无需手动操作 |
-| 临时带手机离开、不想电脑锁屏 | 在「当前状态」点「暂停检测」，回来后点「恢复检测」 |
-| 不想自动锁屏 / 不想自动解锁 | 在「当前状态」取消勾选「手机离开时自动锁屏」或「手机靠近时自动解锁」，设置立即生效 |
-
-打开 BtUnlock 后，「当前状态」会显示手机是否在附近、自动解锁是否已就绪，以及最近发生了什么；「安装与卸载」会逐项显示还差哪几步没有设置好。
+- **点击才进桌面**：锁屏左下角常驻「蓝牙锁」，不模拟按键，不自动无感登录；支持左键 / Enter / 空格提交。
+- **离开自动锁屏**：后台 SYSTEM 服务持续检测，锁屏前二次复核以防误锁。
+- **识别耗时**：「当前状态」显示本次与历史平均检测耗时（仅统计检测到授权设备在场，不含等待点击提交的时间）。
+- **界面可定制**：中 / 英 / 日三语切换、纯色或自定义图片背景、透明度调节、可选开机启动本窗口。
+- **保持系统默认锁屏壁纸**，不替换 Windows 背景。
 
 ## 常见问题
 
-- **锁屏界面没有 BtUnlock 选项？** 到「安装与卸载」点「安装 / 修复」，确认解锁组件显示「已安装」；如仍不显示，重新运行安装包一次。
-- **手机在旁边，但点「立即解锁」没反应？** 依次确认：手机蓝牙已开启、这部手机已在「授权手机」列表中、已保存 Windows 登录密码、「当前状态」显示「手机在附近」。可以点「重新检测」后再试。
-- **没有自动锁屏？** 确认「手机离开时自动锁屏」已勾选且没有点「暂停检测」；关闭手机蓝牙或带手机离开房间几秒后应自动锁屏。
-- **开机第一次登录要手动输密码？** 电脑刚开机时蓝牙可能还没准备好，输入一次密码进入桌面后就恢复正常。
-- **换了新手机？** 到「授权手机」移除旧手机并授权新手机即可，不需要重装。
-- **卸载后想保留授权手机列表？** 卸载时选择「否」即可保留，以后重新安装不用再添加一次。
-
-## 安全提醒
-
-自动解锁是用「已授权手机在附近」代替密码输入，无法分辨拿着手机的人是不是你。请只在自己一个人使用的电脑上开启，不要在公用电脑或存放敏感资料的办公电脑上使用；离开时带走手机。需要临时关闭时，点「暂停检测」或取消「手机靠近时自动解锁」。
-
-## 卸载
-
-打开 Windows「设置 → 应用 → 已安装的应用 → BtUnlock → 卸载」，或运行开始菜单中的「卸载 BtUnlock」。卸载会停止自动解锁与自动锁屏，移除解锁组件，并删除保存的 Windows 登录密码；授权手机列表可选择一并删除或保留。
+| 问题 | 处理 |
+| --- | --- |
+| 锁屏没有「蓝牙锁」 | 「安装与卸载」→「安装 / 修复」 |
+| 点提交没反应 | 确认蓝牙开启、设备已授权、Windows 密码已保存、状态显示「设备在附近」 |
+| 没有自动锁屏 | 确认「设备离开时自动锁屏」已勾选，且未「暂停自动检测」 |
+| 换设备 / 卸载 | 「授权设备」移除旧设备即可；卸载可选保留授权列表 |
 
 ---
 
-## 技术说明（开发者）
+## English
 
-项目为 Windows x64 上的 .NET 8 WPF 客户端 + C++ 原生凭据提供程序（COM），手机在场状态由开机启动的后台服务持续检测并加密写入，锁屏界面只接受短时间内的有效状态。
+**Bluetooth Lock** lets a paired phone or wearable unlock Windows without any phone app. When a trusted device is nearby, the lock screen shows a persistent **Bluetooth Lock** tile; left-click, press **Enter** or **Space** to submit unlock. When the device moves away or turns off Bluetooth, the PC auto-locks in ~5–10 seconds. A SYSTEM background service handles detection, so the settings window does not need to stay open.
 
-- 目录结构：`src/BtUnlock.App`（设置界面与共享检测逻辑）、`src/BtUnlock.BootAgent`（后台常驻服务）、`src/BtUnlock.CredentialProvider`（登录界面解锁组件）、`installer`（NSIS 安装包与计划任务定义）、`scripts`（图标与构建脚本）。
-- 从源码构建：`scripts\build-app.cmd` → `scripts\build-cp.cmd` → `scripts\build-installer.cmd`（或直接 `scripts\build-installer.cmd`）；需要 .NET 8 SDK、Visual Studio Build Tools（C++ 桌面开发 + Windows 11 SDK）与 NSIS 3.x。
-- 日志：客户端「当前状态 → 最近记录」；后台服务 `C:\Users\Public\btunlock-boot.log`；解锁组件 `C:\Users\Public\btunlock-cp.log`（不含密码）。
+**Quick start:** pair the device in Windows Bluetooth settings → authorize it in **Trusted Devices** → save your Windows sign-in password (not a Hello PIN) in **Unlock Setup** → press `Win+L` and submit unlock.
+
+**Highlights:** click-to-unlock only (no injected input), auto-lock with pre-lock recheck, last & average detection time on the Status page (excluding the wait for your click), zh/en/ja languages, custom background color/image with opacity, optional startup launch, default Windows lock-screen wallpaper preserved.
+
+**Disclaimer:** NOT FOR PRODUCTION OR HIGH-SECURITY ENVIRONMENTS. Proximity is a convenience signal, not identity verification. Personal PCs only.
+
+---
+
+## 开发说明 / Development
+
+- 结构：`src/BtUnlock.App`（WPF 客户端与检测逻辑）、`src/BtUnlock.BootAgent`（SYSTEM 后台服务）、`src/BtUnlock.CredentialProvider`（C++ COM 凭据提供程序）、`installer`（NSIS 安装包）。
+- 构建：`scripts\build-app.cmd` → `scripts\build-cp.cmd` → `scripts\build-installer.cmd`（.NET 8 SDK + C++ 桌面工具 + NSIS 3）。
+- **2.1 更新**：锁屏提示改为「提交解锁」并支持左键 / Enter / 空格；修复已授权设备不显示在附近列表；新增识别耗时统计；中文名「蓝牙锁」、中英日三语与自定义背景；明确非生产环境免责声明；降低日志与轮询资源占用。
+- 日志：`C:\ProgramData\BtUnlock\btunlock.log`、`C:\Users\Public\btunlock-cp.log`（不含密码）。
 
 ## 许可证
 

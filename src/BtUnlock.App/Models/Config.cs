@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -16,6 +16,13 @@ public sealed class AppConfig
     public bool AutoUnlock { get; set; } = true;
     public bool Paused { get; set; } = false;
     public bool OnlyShowPhonesAndWearables { get; set; } = false;
+    public string Language { get; set; } = "zh";
+    public string BackgroundMode { get; set; } = "solid";
+    public string BackgroundColor { get; set; } = "#F4F6FA";
+    public string BackgroundImagePath { get; set; } = "";
+    public double BackgroundOpacity { get; set; } = 1.0;
+    public List<double> DetectionDurations { get; set; } = new();
+    public double LastDetectionSeconds { get; set; } = -1;
 
     // 以下为内部运行参数，界面不展示、不需用户修改
     public bool Enabled { get; set; } = true;
@@ -83,6 +90,12 @@ public sealed class AppConfig
                         cfg.SignalLossTimeoutSec = 15;
                         try { cfg.Save(); } catch { }
                     }
+                    else if (cfg.SchemaVersion < CurrentSchemaVersion)
+                    {
+                        // 2 -> 3：仅升级配置版本，保留用户已有授权设备、开关与界面设置
+                        cfg.SchemaVersion = CurrentSchemaVersion;
+                        try { cfg.Save(); } catch { }
+                    }
                     return cfg;
                 }
             }
@@ -107,8 +120,12 @@ public sealed class AuthorizedDevice
     public int LastRssi { get; set; } = -127;
     public DateTime LastSeen { get; set; } = DateTime.MinValue;
     public bool IsPaired { get; set; }
+    public uint ClassOfDevice { get; set; }
 
-    public string StatusText => LastRssi > -127 ? "在附近" : (IsPaired ? "已配对" : "等待配对");
+    public string StatusText => LastRssi > -127 ? L.Get("status_connected")
+        : (IsPaired ? L.Get("status_paired") : L.Get("status_nearby"));
+    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
+    public string RevokeText => L.Get("btn_revoke");
 
     public string NormalizedMac => Mac.Replace(":", "").Replace("-", "").ToUpperInvariant();
 
@@ -134,11 +151,15 @@ public sealed class DiscoveredDevice
     public DateTime InquirySeen { get; set; } = DateTime.MinValue; // 仅经典蓝牙查询实际扫到时更新
     public uint ClassOfDevice { get; set; }
     public ulong BluetoothAddress { get; set; }
-    public string StatusText => Connected ? "已连接" : (Paired ? "已配对" : "附近设备");
+    public string StatusText => Connected ? L.Get("status_connected")
+        : (Paired ? L.Get("status_paired") : L.Get("status_nearby"));
     /// <summary>根据蓝牙设备类别、名称或厂商地址推断的可能类型，供列表展示。</summary>
     public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
     /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
     public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
+    public string GrantText => L.Get("btn_grant");
+    public string AuthMarkText { get; set; } = "";
+    public bool CanGrant { get; set; } = true;
 }
 
 /// <summary>根据蓝牙 Class of Device、设备名称与 OUI 推断设备类型（不依赖任何外部数据库）。</summary>
@@ -149,19 +170,19 @@ public static class BluetoothDeviceKind
         var major = (int)((cod >> 8) & 0x1F);
         switch (major)
         {
-            case 0x01: return "电脑";
-            case 0x02: return "手机";
-            case 0x03: return "网络设备";
-            case 0x04: return "耳机 / 音箱";
-            case 0x05: return "键鼠 / 外设";
-            case 0x06: return "影像设备";
-            case 0x07: return "智能手表 / 手环";
+            case 0x01: return L.Get("kind_pc");
+            case 0x02: return L.Get("kind_phone");
+            case 0x03: return L.Get("kind_network");
+            case 0x04: return L.Get("kind_audio");
+            case 0x05: return L.Get("kind_input");
+            case 0x06: return L.Get("kind_camera");
+            case 0x07: return L.Get("kind_watch");
         }
         var byName = FromName(name ?? "");
-        if (!string.IsNullOrEmpty(byName)) return byName;
+        if (!string.IsNullOrEmpty(byName)) return L.Get(byName);
         var vendor = FromOui(mac ?? "");
-        if (!string.IsNullOrEmpty(vendor)) return "疑似 " + vendor + " 设备";
-        return "蓝牙设备";
+        if (!string.IsNullOrEmpty(vendor)) return L.Fmt("kind_guess", vendor);
+        return L.Get("kind_generic");
     }
 
     public static bool IsPhoneOrWearable(uint cod, string name)
@@ -169,7 +190,7 @@ public static class BluetoothDeviceKind
         var major = (int)((cod >> 8) & 0x1F);
         if (major == 0x02 || major == 0x07) return true;
         var byName = FromName(name ?? "");
-        return byName == "手机" || byName == "平板" || byName == "智能手表 / 手环";
+        return byName == "kind_phone" || byName == "kind_tablet" || byName == "kind_watch";
     }
 
     private static string FromName(string name)
@@ -177,25 +198,25 @@ public static class BluetoothDeviceKind
         var n = name.ToLowerInvariant();
         if (n.Contains("watch") || n.Contains("手环") || n.Contains("手表") || n.Contains("穿戴") ||
             n.Contains("fitbit") || n.Contains("garmin") || n.Contains("amazfit") || n.Contains("wristband"))
-            return "智能手表 / 手环";
+            return "kind_watch";
         if (n.Contains("ipad") || n.Contains("tablet") || n.Contains("平板"))
-            return "平板";
+            return "kind_tablet";
         if (n.Contains("iphone") || n.Contains("redmi") || n.Contains("huawei") || n.Contains("mate") ||
             n.Contains("poco") || n.Contains("oneplus") || n.Contains("samsung") || n.Contains("galaxy") ||
             n.Contains("pixel") || n.Contains("xiaomi") || n.Contains("oppo") || n.Contains("vivo") ||
             n.Contains("honor") || n.Contains("realme") || n.Contains("nokia") || n.Contains("手机") ||
             n.Contains("phone") || n.Contains("android"))
-            return "手机";
+            return "kind_phone";
         if (n.Contains("airpods") || n.Contains("buds") || n.Contains("headphone") || n.Contains("headset") ||
             n.Contains("earphone") || n.Contains("earbuds") || n.Contains("speaker") || n.Contains("jbl") ||
             n.Contains("bose") || n.Contains("耳机") || n.Contains("音箱"))
-            return "耳机 / 音箱";
+            return "kind_audio";
         if (n.Contains("laptop") || n.Contains("notebook") || n.Contains("surface") || n.Contains("thinkpad") ||
             n.Contains("电脑") || n.Contains("笔记本"))
-            return "电脑";
+            return "kind_pc";
         if (n.Contains("keyboard") || n.Contains("mouse") || n.Contains("logitech") ||
             n.Contains("键盘") || n.Contains("鼠标"))
-            return "键鼠 / 外设";
+            return "kind_input";
         return "";
     }
 

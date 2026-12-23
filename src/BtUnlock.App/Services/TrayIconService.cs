@@ -22,33 +22,50 @@ public sealed class TrayIconService : IDisposable
 
         _icon = new NotifyIcon
         {
-            Text = "BtUnlock · 手机蓝牙解锁",
+            Text = L.Get("app_name") + " · " + L.Get("app_subtitle"),
             Icon = LoadTrayIcon("tray-blue.ico"),
             Visible = true
         };
         _icon.DoubleClick += (_, _) => _showWindow();
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开 BtUnlock", null, (_, _) => _showWindow());
-        menu.Items.Add("立即锁屏", null, (_, _) => { _log.Info("已手动锁屏"); BluetoothMonitor.LockWorkStation(); });
-        var pause = new ToolStripMenuItem("暂停检测");
+        var open = menu.Items.Add(L.Get("tray_open"), null, (_, _) => _showWindow());
+        var lockNow = menu.Items.Add(L.Get("btn_lock_now"), null, (_, _) =>
+        {
+            _log.Info(L.Get("log_locked"));
+            BluetoothMonitor.LockWorkStation();
+        });
+        var pause = new ToolStripMenuItem(L.Get("btn_pause"));
         pause.Click += (_, _) =>
         {
             pause.Checked = !pause.Checked;
-            pause.Text = pause.Checked ? "恢复检测" : "暂停检测";
+            pause.Text = L.Get(pause.Checked ? "btn_resume" : "btn_pause");
             _monitor.SetPaused(pause.Checked);
         };
         menu.Items.Add(pause);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("退出", null, (_, _) => _exitApp());
+        var exit = menu.Items.Add(L.Get("tray_exit"), null, (_, _) => _exitApp());
         _icon.ContextMenuStrip = menu;
+
+        L.Changed += () =>
+        {
+            open.Text = L.Get("tray_open");
+            lockNow.Text = L.Get("btn_lock_now");
+            pause.Text = L.Get(pause.Checked ? "btn_resume" : "btn_pause");
+            exit.Text = L.Get("tray_exit");
+            UpdateTrayText(_monitor.State);
+        };
 
         _monitor.PresenceChanged += (state, _) =>
         {
             _icon.Icon = LoadTrayIcon(state == PresenceState.Present ? "tray-green.ico" : "tray-gray.ico");
-            _icon.Text = state == PresenceState.Present
-                ? "BtUnlock · 手机在附近，可以解锁"
-                : "BtUnlock · 手机不在附近";
+            UpdateTrayText(state);
         };
+    }
+
+    private void UpdateTrayText(PresenceState state)
+    {
+        _icon.Text = L.Get("app_name") + " · " + (state == PresenceState.Present
+            ? L.Get("status_present") : L.Get("status_absent"));
     }
 
     public void Notify(string title, string text)

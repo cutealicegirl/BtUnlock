@@ -2,18 +2,25 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using BtUnlock.Models;
 using BtUnlock.Services;
+using Brush = System.Windows.Media.Brush;
+using Color = System.Windows.Media.Color;
+using ColorConverter = System.Windows.Media.ColorConverter;
+using CheckBox = System.Windows.Controls.CheckBox;
 
 namespace BtUnlock.Views;
 
 public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _timer;
+    private readonly DispatcherTimer _bgSaveTimer;
     private bool _uiReady;
     private DateTime _lastInstallCheck = DateTime.MinValue;
     private bool _cachedBgOk, _cachedCpOk;
+    private bool _loadingAppearance;
 
     public MainWindow()
     {
@@ -24,9 +31,17 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
 
+        _bgSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _bgSaveTimer.Tick += (_, _) =>
+        {
+            _bgSaveTimer.Stop();
+            try { App.Config.Save(); } catch { }
+        };
+
         App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
         App.Monitor.DevicesUpdated += () => Dispatcher.BeginInvoke(RefreshDevices);
-        Loaded += (_, _) => { _uiReady = true; LoadConfigToUi(); RefreshAll(); };
+        L.Changed += () => Dispatcher.BeginInvoke(ApplyLanguage);
+        Loaded += (_, _) => { _uiReady = true; LoadConfigToUi(); ApplyLanguage(); RefreshAll(); };
         Closing += (_, e) =>
         {
             if (App.Config.MinimizeToTray && App.Tray != null)
@@ -44,8 +59,13 @@ public partial class MainWindow : Window
         ChkAutoUnlock.IsChecked = c.AutoUnlock;
         ChkAutoLock.IsChecked = c.AutoLock;
         ChkOnlyPhoneWearable.IsChecked = c.OnlyShowPhonesAndWearables;
-        BtnPause.Content = App.Monitor.Paused ? "恢复检测" : "暂停检测";
+        ChkStartup.IsChecked = InstallationService.IsStartWithWindows();
+        NavOverview.IsDefault = true;
+        foreach (ComboBoxItem item in CmbLanguage.Items)
+            if (item.Tag?.ToString() == L.Language) CmbLanguage.SelectedItem = item;
+        LoadAppearanceToUi();
         UpdateManualHints();
+
         var cred = CredentialService.Load();
         if (cred != null)
         {
@@ -53,13 +73,180 @@ public partial class MainWindow : Window
         }
         else
         {
-            // 自动预填当前 Windows 账户名，减少填错/漏填
             var identity = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
             var slash = identity.IndexOf('\\');
             TxtUser.Text = slash >= 0 ? identity[(slash + 1)..] : identity;
         }
-        CurrentAccountHint.Text = "当前登录账户：" + System.Security.Principal.WindowsIdentity.GetCurrent().Name +
-                                  "（Microsoft 账户请填写邮箱及对应登录密码）";
+        CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
+    }
+
+    private void LoadAppearanceToUi()
+    {
+        _loadingAppearance = true;
+        var c = App.Config;
+        foreach (ComboBoxItem item in CmbBgMode.Items)
+            if (item.Tag?.ToString() == c.BackgroundMode) CmbBgMode.SelectedItem = item;
+        if (CmbBgMode.SelectedItem == null) CmbBgMode.SelectedIndex = 0;
+        CmbBgColor.Text = c.BackgroundColor;
+        TxtBgImage.Text = c.BackgroundImagePath;
+        SldBgOpacity.Value = Math.Clamp(c.BackgroundOpacity, 0.1, 1.0);
+        TxtBgOpacity.Text = $"{(int)(SldBgOpacity.Value * 100)}%";
+        RowBgColor.Visibility = c.BackgroundMode == "image" ? Visibility.Collapsed : Visibility.Visible;
+        RowBgImage.Visibility = c.BackgroundMode == "image" ? Visibility.Visible : Visibility.Collapsed;
+        ApplyBackground();
+        _loadingAppearance = false;
+    }
+
+    private void ApplyBackground()
+    {
+        var c = App.Config;
+        Brush brush;
+        if (c.BackgroundMode == "image" && !string.IsNullOrWhiteSpace(c.BackgroundImagePath) &&
+            File.Exists(c.BackgroundImagePath))
+        {
+            try
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.UriSource = new Uri(c.BackgroundImagePath, UriKind.Absolute);
+                bi.EndInit();
+                bi.Freeze();
+                brush = new ImageBrush(bi) { Stretch = Stretch.UniformToFill };
+            }
+            catch { brush = new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xFA)); }
+        }
+        else
+        {
+            Color color;
+            try { color = (Color)ColorConverter.ConvertFromString(c.BackgroundColor); }
+            catch { color = Color.FromRgb(0xF4, 0xF6, 0xFA); }
+            brush = new SolidColorBrush(color);
+        }
+        brush.Opacity = Math.Clamp(c.BackgroundOpacity, 0.1, 1.0);
+        if (brush.CanFreeze) brush.Freeze();
+        BgLayer.Background = brush;
+    }
+
+    private void ApplyLanguage()
+    {
+        foreach (var el in Descendants<FrameworkElement>(this))
+        {
+            if (string.IsNullOrEmpty(el.Uid)) continue;
+            if (el is TextBlock tb) tb.Text = L.Get(el.Uid);
+            else if (el is Button btn) btn.Content = L.Get(el.Uid);
+            else if (el is CheckBox cb) cb.Content = L.Get(el.Uid);
+        }
+        Title = L.Get("app_name") + " · " + L.Get("app_subtitle");
+        if (CmbBgMode.Items.Count >= 2)
+        {
+            ((ComboBoxItem)CmbBgMode.Items[0]).Content = L.Get("bg_solid");
+            ((ComboBoxItem)CmbBgMode.Items[1]).Content = L.Get("bg_image");
+        }
+        BtnPause.Content = L.Get(App.Monitor.Paused ? "btn_resume" : "btn_pause");
+        BtnPause.ToolTip = L.Get("tip_pause");
+        BtnLockNow.ToolTip = L.Get("tip_lock");
+        BtnRescan.ToolTip = L.Get("tip_rescan");
+        TipActions.Text = L.Get("tip_pause") + "\n" + L.Get("tip_lock") + "\n" + L.Get("tip_rescan");
+        TipStartup.Text = L.Get("tip_startup");
+        CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
+        UpdateManualHints();
+        RefreshStatus(true);
+        RefreshDevices();
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T t) yield return t;
+            foreach (var sub in Descendants<T>(child)) yield return sub;
+        }
+    }
+
+    private void CmbLanguage_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady || CmbLanguage.SelectedItem is not ComboBoxItem item) return;
+        var lang = item.Tag?.ToString() ?? "zh";
+        L.SetLanguage(lang);
+        App.Config.Language = lang;
+        App.Config.Save();
+        App.Log.Info(L.Get("log_lang_changed"));
+    }
+
+    private void CmbBgMode_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady || _loadingAppearance || CmbBgMode.SelectedItem is not ComboBoxItem item) return;
+        App.Config.BackgroundMode = item.Tag?.ToString() ?? "solid";
+        RowBgColor.Visibility = App.Config.BackgroundMode == "image" ? Visibility.Collapsed : Visibility.Visible;
+        RowBgImage.Visibility = App.Config.BackgroundMode == "image" ? Visibility.Visible : Visibility.Collapsed;
+        ApplyBackground();
+        App.Config.Save();
+    }
+
+    private void CmbBgColor_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_uiReady || _loadingAppearance) return;
+        var text = CmbBgColor.Text;
+        int hash = text.IndexOf('#');
+        if (hash >= 0) text = text[hash..];
+        App.Config.BackgroundColor = text.Trim();
+        ApplyBackground();
+        _bgSaveTimer.Stop();
+        _bgSaveTimer.Start();
+    }
+
+    private void BtnPickImage_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = L.Get("bg_pick"),
+            Filter = "Image (*.png;*.jpg;*.jpeg;*.bmp;*.webp)|*.png;*.jpg;*.jpeg;*.bmp;*.webp|All files (*.*)|*.*"
+        };
+        if (dlg.ShowDialog() != true) return;
+        App.Config.BackgroundImagePath = dlg.FileName;
+        App.Config.BackgroundMode = "image";
+        TxtBgImage.Text = dlg.FileName;
+        foreach (ComboBoxItem item in CmbBgMode.Items)
+            if (item.Tag?.ToString() == "image") CmbBgMode.SelectedItem = item;
+        ApplyBackground();
+        App.Config.Save();
+        App.Log.Info(L.Get("log_bg_changed"));
+    }
+
+    private void BtnClearImage_Click(object sender, RoutedEventArgs e)
+    {
+        App.Config.BackgroundImagePath = "";
+        TxtBgImage.Text = "";
+        App.Config.Save();
+        ApplyBackground();
+    }
+
+    private void SldBgOpacity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_uiReady || _loadingAppearance) return;
+        App.Config.BackgroundOpacity = SldBgOpacity.Value;
+        TxtBgOpacity.Text = $"{(int)(SldBgOpacity.Value * 100)}%";
+        ApplyBackground();
+        _bgSaveTimer.Stop();
+        _bgSaveTimer.Start();
+    }
+
+    private void ChkStartup_Click(object sender, RoutedEventArgs e)
+    {
+        var enable = ChkStartup.IsChecked == true;
+        var r = InstallationService.SetStartWithWindows(enable);
+        if (!r.Ok)
+        {
+            ChkStartup.IsChecked = !enable;
+            MessageBox.Show(r.Message, L.Get("chk_startup"));
+            return;
+        }
+        App.Config.StartWithWindows = enable;
+        App.Config.Save();
+        App.Log.Info(L.Get(enable ? "log_startup_on" : "log_startup_off"));
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -79,7 +266,7 @@ public partial class MainWindow : Window
         App.Config.AutoUnlock = ChkAutoUnlock.IsChecked == true;
         App.Config.AutoLock = ChkAutoLock.IsChecked == true;
         App.Config.Save();
-        App.Log.Info("自动解锁设置已更新，立即生效");
+        App.Log.Info(L.Get("log_setting"));
         RefreshStatus(true);
     }
 
@@ -87,19 +274,21 @@ public partial class MainWindow : Window
     {
         var next = !App.Monitor.Paused;
         App.Monitor.SetPaused(next);
-        BtnPause.Content = next ? "恢复检测" : "暂停检测";
+        BtnPause.Content = L.Get(next ? "btn_resume" : "btn_pause");
     }
 
     private void BtnLockNow_Click(object sender, RoutedEventArgs e)
     {
-        App.Log.Info("已手动锁屏");
+        App.Log.Info(L.Get("log_locked"));
         BluetoothMonitor.LockWorkStation();
     }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
-        App.Log.Info("正在重新检测手机…");
+        App.Monitor.ResetDetectionClock();
+        App.Log.Info(L.Get("log_detecting"));
         RefreshDevices();
+        RefreshStatus();
     }
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) => App.Log.Clear();
@@ -134,7 +323,7 @@ public partial class MainWindow : Window
         if (dev == null) return;
         App.Config.AuthorizedDevices.Remove(dev);
         App.Config.Save();
-        App.Log.Info($"已移除授权手机：{dev.Name}");
+        App.Log.Info(L.Fmt("msg_revoked", dev.Name));
         RefreshAll();
     }
 
@@ -142,7 +331,7 @@ public partial class MainWindow : Window
     {
         if (!AuthorizedDevice.TryNormalize(TxtManualMac.Text, out var mac))
         {
-            MessageBox.Show("请输入 12 位十六进制手机蓝牙地址，例如 AA:BB:CC:DD:EE:FF", "地址格式不正确");
+            MessageBox.Show(L.Get("msg_mac_format"), L.Get("app_name"));
             return;
         }
         GrantDevice(mac, string.IsNullOrWhiteSpace(TxtManualName.Text) ? mac : TxtManualName.Text.Trim());
@@ -155,7 +344,7 @@ public partial class MainWindow : Window
         if (!AuthorizedDevice.TryNormalize(mac, out var norm)) return;
         if (App.Config.AuthorizedDevices.Any(d => d.NormalizedMac == norm))
         {
-            MessageBox.Show("这部手机已经授权过了", "提示");
+            MessageBox.Show(L.Get("msg_already_auth"), L.Get("app_name"));
             return;
         }
         var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray());
@@ -165,11 +354,12 @@ public partial class MainWindow : Window
             Mac = norm,
             Name = string.IsNullOrWhiteSpace(name) ? (paired?.Name ?? norm) : name,
             IsPaired = paired?.Paired ?? false,
+            ClassOfDevice = paired?.ClassOfDevice ?? 0,
             LastRssi = paired?.Rssi ?? -127
         };
         App.Config.AuthorizedDevices.Add(dev);
         App.Config.Save();
-        App.Log.Info($"已授权手机：{dev.Name}");
+        App.Log.Info(L.Fmt("msg_granted", dev.Name));
         RefreshAll();
     }
 
@@ -200,25 +390,22 @@ public partial class MainWindow : Window
                     ? (System.Windows.Controls.Control)TxtPasswordPlain : TxtPassword).Focus();
             }
             CredStatus.Text = "✘ " + err;
-            MessageBox.Show(err, "密码验证失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(err, L.Get("security_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
         CredentialService.Save(TxtUser.Text, pwd, "");
         TxtPassword.Clear();
         TxtPasswordPlain.Clear();
         App.Log.Info("Windows 登录密码已验证并加密保存");
-        CredStatus.Text = "✔ 已保存密码，可以自动解锁";
+        CredStatus.Text = "✔ " + L.Get("cred_saved");
         RefreshStatus(true);
     }
 
-    /// <summary>当前实际输入的密码（明文显示与普通模式共用同一份内容）。</summary>
     private string CurrentPassword => ChkShowPassword.IsChecked == true
         ? TxtPasswordPlain.Text : TxtPassword.Password;
 
     private void ChkShowPassword_Changed(object sender, RoutedEventArgs e)
     {
-        // WPF PasswordBox 无法通过 PasswordChar='\0' 显示明文（会变成空白），
-        // 因此切换为独立的明文 TextBox 并保持内容同步。
         if (ChkShowPassword.IsChecked == true)
         {
             TxtPasswordPlain.Text = TxtPassword.Password;
@@ -240,25 +427,24 @@ public partial class MainWindow : Window
     private void BtnTestCred_Click(object sender, RoutedEventArgs e)
     {
         var cred = CredentialService.Load();
-        if (cred == null) { MessageBox.Show("尚未保存 Windows 登录密码", "提示"); return; }
+        if (cred == null) { MessageBox.Show(L.Get("msg_pwd_missing"), L.Get("app_name")); return; }
         var (ok, err) = CredentialService.Validate(cred.User, cred.Password, cred.Domain);
-        MessageBox.Show(ok ? "✔ 密码正确，可以正常自动解锁" : "✘ " + err, "测试登录密码");
+        MessageBox.Show(ok ? "✔ " + L.Get("msg_pwd_ok") : "✘ " + err, L.Get("btn_test_pwd"));
     }
 
     private void BtnDeleteCred_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show("清除后手机靠近将无法自动解锁，确定清除已保存的 Windows 登录密码？", "确认",
+        if (MessageBox.Show(L.Get("msg_delete_pwd"), L.Get("app_name"),
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         CredentialService.Delete();
         App.Log.Info("已清除 Windows 登录密码");
         RefreshAll();
     }
 
-    /// <summary>返回 true 表示当前进程已具备权限可以继续执行；false 表示已启动提权进程，当前调用应中止。</summary>
     private bool EnsureAdminOrElevate(string arg)
     {
         if (InstallationService.IsAdmin()) return true;
-        if (MessageBox.Show("此操作需要管理员权限，是否继续？", "需要管理员确认",
+        if (MessageBox.Show(L.Get("msg_need_admin"), L.Get("app_name"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {
             InstallationService.RunElevated(arg);
@@ -271,7 +457,7 @@ public partial class MainWindow : Window
     {
         if (!EnsureAdminOrElevate("--elevate-install")) return;
         var r = InstallationService.InstallCredentialProvider();
-        MessageBox.Show(r.Message, "解锁组件", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, L.Get("cp_title"), MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info((r.Ok ? "✔ " : "✘ ") + r.Message);
         RefreshStatus(true);
@@ -279,11 +465,11 @@ public partial class MainWindow : Window
 
     private void BtnUninstallCp_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show("移除后锁屏界面将不再显示 BtUnlock 解锁选项，手机靠近也不能自动解锁。确定移除？",
-                "确认移除解锁组件", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(L.Get("msg_uninstall_cp"), L.Get("app_name"),
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (!EnsureAdminOrElevate("--elevate-uninstall")) return;
         var r = InstallationService.UninstallCredentialProvider();
-        MessageBox.Show(r.Message, "解锁组件", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(r.Message, L.Get("cp_title"), MessageBoxButton.OK, MessageBoxImage.Information);
         App.Log.Info(r.Message);
         RefreshStatus(true);
     }
@@ -292,7 +478,7 @@ public partial class MainWindow : Window
     {
         if (!EnsureAdminOrElevate("--install")) return;
         var r = InstallationService.FullInstall();
-        MessageBox.Show(r.Message, "安装与修复结果", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, L.Get("install_title"), MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info("安装/修复：" + r.Message.Replace("\n", " | "));
         RefreshAll();
@@ -300,16 +486,13 @@ public partial class MainWindow : Window
 
     private void BtnUninstallAll_Click(object sender, RoutedEventArgs e)
     {
-        var choice = MessageBox.Show(
-            "卸载后将停止自动解锁与离开自动锁屏，并删除已保存的 Windows 登录密码。\n\n" +
-            "是否同时删除已授权的手机列表？\n" +
-            "「是」= 全部删除    「否」= 保留手机列表，方便以后重装    「取消」= 不卸载",
-            "卸载 BtUnlock", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        var choice = MessageBox.Show(L.Get("msg_uninstall_all"), L.Get("app_name"),
+            MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
         if (choice == MessageBoxResult.Cancel) return;
         bool keepConfig = choice == MessageBoxResult.No;
         if (!EnsureAdminOrElevate("--uninstall" + (keepConfig ? " --keep-config" : ""))) return;
         var r = InstallationService.FullUninstall(keepConfig);
-        MessageBox.Show(r.Message, "卸载完成", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, L.Get("install_title"), MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info("卸载：" + r.Message.Replace("\n", " | "));
         RefreshAll();
@@ -321,7 +504,7 @@ public partial class MainWindow : Window
         RefreshStatus(true);
         RefreshDevices();
         CredStatus.Text = CredentialService.HasCredential
-            ? "✔ 已保存密码，可以自动解锁" : "尚未保存密码，暂时无法自动解锁";
+            ? "✔ " + L.Get("cred_saved") : L.Get("cred_not_saved");
     }
 
     private void RefreshStatus(bool forceInstallCheck = false)
@@ -344,31 +527,33 @@ public partial class MainWindow : Window
         StatusDot.Fill = paused ? Brushes.SlateGray
             : st == PresenceState.Present ? Brushes.Green
             : authCount == 0 ? Brushes.DodgerBlue : Brushes.OrangeRed;
-        StatusTitle.Text = paused ? "已暂停检测"
-            : st == PresenceState.Present ? "手机在附近 · 可以解锁"
-            : authCount == 0 ? "还没有授权手机"
-            : "手机不在附近 · 已保护";
+        StatusTitle.Text = paused ? L.Get("status_paused")
+            : st == PresenceState.Present ? L.Get("status_present")
+            : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;
-        StatusDevices.Text = $"已授权手机：{authCount} 台";
-        StatusReady.Text = "自动解锁：" + (ready ? "已就绪" : "还需完成设置");
+        StatusDevices.Text = L.Fmt("status_auth_count", authCount);
+        StatusReady.Text = L.Fmt("status_ready", ready ? L.Get("ready_yes") : L.Get("ready_no"));
+        TxtLastDetect.Text = App.Monitor.LastDetectionSeconds >= 0
+            ? L.Fmt("detect_last", App.Monitor.LastDetectionSeconds) : L.Get("detect_none");
+        TxtAvgDetect.Text = App.Monitor.AverageDetectionSeconds >= 0
+            ? L.Fmt("detect_avg", App.Monitor.AverageDetectionSeconds) : L.Get("detect_none");
+        BtnPause.Content = L.Get(paused ? "btn_resume" : "btn_pause");
 
-        CpStatusText.Text = cpOk
-            ? "✔ 已安装。锁屏或开机登录界面会显示 BtUnlock 选项，手机靠近后点「立即解锁」按钮即可进入桌面。"
-            : "⚠ 尚未安装。点击「安装解锁组件」并按提示确认，下次锁屏即可生效。";
+        CpStatusText.Text = L.Get(cpOk ? "cp_ok" : "cp_no");
 
         var missing = new List<string>();
-        if (!cpOk) missing.Add("安装解锁组件");
-        if (!bgOk) missing.Add("启用后台服务");
-        if (!credOk) missing.Add("保存 Windows 密码");
-        if (authCount == 0) missing.Add("授权手机");
+        if (!cpOk) missing.Add(L.Get("install_missing_item"));
+        if (!bgOk) missing.Add(L.Get("install_missing_bg"));
+        if (!credOk) missing.Add(L.Get("install_missing_cred"));
+        if (authCount == 0) missing.Add(L.Get("install_missing_auth"));
         InstallSummary.Text = ready
-            ? "✔ 已安装完成，可以关闭本窗口，无需保持运行"
-            : "还差 " + missing.Count + " 步：" + string.Join("、", missing);
+            ? "✔ " + L.Get("install_summary_ok")
+            : L.Fmt("install_summary_missing", missing.Count, string.Join("、", missing));
         InstallStatus.Text =
-            $"• 锁屏解锁组件：{(cpOk ? "✔ 已安装" : "✘ 未安装")}\n" +
-            $"• 后台自动服务：{(bgOk ? "✔ 已启用" : "✘ 未启用")}\n" +
-            $"• Windows 登录密码：{(credOk ? "✔ 已保存" : "✘ 未保存")}\n" +
-            $"• 授权手机：{(authCount > 0 ? $"✔ {authCount} 台" : "✘ 尚未添加")}";
+            L.Fmt("install_line_cp", (cpOk ? "✔ " + L.Get("yes_done") : "✘ " + L.Get("no_done"))) + "\n" +
+            L.Fmt("install_line_bg", (bgOk ? "✔ " + L.Get("yes_on") : "✘ " + L.Get("no_on"))) + "\n" +
+            L.Fmt("install_line_cred", (credOk ? "✔ " + L.Get("yes_saved") : "✘ " + L.Get("no_saved"))) + "\n" +
+            L.Fmt("install_line_auth", (authCount > 0 ? $"✔ {authCount}" : "✘ " + L.Get("no_done")));
     }
 
     private void RefreshDevices()
@@ -378,11 +563,18 @@ public partial class MainWindow : Window
         EmptyAuthHint.Visibility = App.Config.AuthorizedDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var authMacs = App.Config.AuthorizedDevices.Select(d => d.NormalizedMac).ToHashSet();
         bool onlyPhones = App.Config.OnlyShowPhonesAndWearables;
+        // 修复：已授权设备仍显示在附近与已配对列表中，并标注「已授权」与 MAC，方便核对
         var list = App.Monitor.Devices
-            .Where(d => !authMacs.Contains(d.NormalizedMacKey()))
             .Where(d => !onlyPhones || d.IsPhoneOrWearable)
-            .OrderByDescending(d => d.Connected).ThenByDescending(d => d.Paired)
+            .OrderByDescending(d => authMacs.Contains(d.NormalizedMacKey()))
+            .ThenByDescending(d => d.Connected).ThenByDescending(d => d.Paired)
             .ThenByDescending(d => d.Rssi).ToList();
+        foreach (var d in list)
+        {
+            bool isAuth = authMacs.Contains(d.NormalizedMacKey());
+            d.AuthMarkText = isAuth ? L.Get("btn_granted") : "";
+            d.CanGrant = !isAuth;
+        }
         DiscoveredList.ItemsSource = list;
     }
 }

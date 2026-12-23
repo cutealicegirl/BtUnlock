@@ -20,5 +20,6 @@
     <Compile Include="..\BtUnlock.App\Services\Dpapi.cs" Link="Shared\Services\Dpapi.cs" />
     <Compile Include="..\BtUnlock.App\Services\SecureAcl.cs" Link="Shared\Services\SecureAcl.cs" />
     <Compile Include="..\BtUnlock.App\Services\Logger.cs" Link="Shared\Services\Logger.cs" />
+    <Compile Include="..\BtUnlock.App\Services\Localization.cs" Link="Shared\Services\Localization.cs" />
   </ItemGroup>
 </Project>

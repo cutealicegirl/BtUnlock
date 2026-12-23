@@ -244,6 +244,68 @@ bool GetHintText(std::wstring& hint)
     return JsonGetString(json, "LockScreenHintText", hint);
 }
 
+// 锁屏界面多语言文案（与客户端语言设置同步：zh / en / ja）
+struct CpStrings
+{
+    const wchar_t* title;
+    const wchar_t* waiting;
+    const wchar_t* ready;
+    const wchar_t* autoUnlocking;
+    const wchar_t* submit;
+    const wchar_t* fail;
+    const wchar_t* denied;
+    const wchar_t* waitDevice;
+    const wchar_t* errNoDevice;
+    const wchar_t* errNoPwd;
+    const wchar_t* errPkg;
+    const wchar_t* errReport;
+};
+
+static const CpStrings kCpZh = {
+    L"蓝牙锁 · 蓝牙解锁", L"等待已授权设备靠近…", L"设备已靠近 · 提交解锁（左键 / Enter / 空格）",
+    L"设备已靠近 · 正在解锁…", L"提交解锁",
+    L"验证失败，请直接用密码登录，或稍后重试", L"未检测到已授权设备靠近，暂时无法解锁",
+    L"等待设备靠近…（也可直接用密码登录）",
+    L"设备不在附近或尚未保存密码，请使用密码或 PIN 登录",
+    L"尚未保存 Windows 登录密码，请打开蓝牙锁完成设置",
+    L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录"
+};
+static const CpStrings kCpEn = {
+    L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
+    L"Trusted device nearby · Unlocking…", L"Submit Unlock",
+    L"Verification failed. Use your password or try again later",
+    L"No trusted device nearby, unlock unavailable",
+    L"Waiting for a device… (you can still use your password)",
+    L"Device not nearby or no password saved. Use your password or PIN",
+    L"No Windows password saved. Open Bluetooth Lock to finish setup",
+    L"Automatic unlock unavailable. Please use your password",
+    L"Automatic unlock failed. Please use your password"
+};
+static const CpStrings kCpJa = {
+    L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
+    L"デバイスが近くにあります · 送信して解除（クリック / Enter / Space）",
+    L"デバイスが近くにあります · 解除中…", L"ロック解除を送信",
+    L"認証に失敗しました。パスワードでログインするか、後でもう一度お試しください",
+    L"登録済みデバイスが近くにないため、解除できません",
+    L"デバイスを待機中…（パスワードでもログインできます）",
+    L"デバイスが近くにない、またはパスワードが未保存です。パスワードまたは PIN をご利用ください",
+    L"Windows パスワードが未保存です。Bluetooth Lock で設定を完了してください",
+    L"自動ロック解除を利用できません。パスワードでログインしてください",
+    L"自動ロック解除に失敗しました。パスワードでログインしてください"
+};
+
+static const CpStrings& GetCpStrings()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    std::wstring lang;
+    if (JsonGetString(json, "Language", lang))
+    {
+        if (lang == L"en" || lang.substr(0, 2) == L"en") return kCpEn;
+        if (lang == L"ja" || lang.substr(0, 2) == L"ja") return kCpJa;
+    }
+    return kCpZh;
+}
+
 static HBITMAP CreateDibSection32(HDC ref, int w, int h, void** bits)
 {
     BITMAPINFO bi{};
@@ -697,17 +759,18 @@ public:
     }
     std::wstring ComputeStatusText() const
     {
+        const auto& s = GetCpStrings();
         ULONGLONG now = GetTickCount64();
         if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
-            return L"验证失败，请直接用密码登录，或稍后重试";
+            return s.fail;
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
-            return L"未检测到已授权手机靠近，暂时无法解锁";
+            return s.denied;
         if (!m_ready.load())
-            return L"等待手机靠近…（也可直接用密码登录）";
+            return s.waitDevice;
         if (m_autoSubmit.load())
-            return L"手机已靠近 · 正在解锁…";
-        // 「立即解锁」现在是提交按钮，不是文字链接；提示只说明点击下方按钮即可
-        return L"手机已靠近 · 点击下方解锁按钮进入桌面";
+            return s.autoUnlocking;
+        // 提交按钮支持鼠标左键、Enter 与空格三种方式，文案统一为「提交解锁」
+        return s.ready;
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -795,21 +858,25 @@ public:
     STDMETHODIMP GetFieldDescriptorAt(DWORD dwIndex, CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR** ppcpfd) override
     {
         if (!ppcpfd || dwIndex >= 4) return E_INVALIDARG;
-        struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; const wchar_t* label; };
-        // 0: 磁贴图标（绿色挂锁 + 蓝牙符文），1: 标题，2: 状态行，3: 「立即解锁」提交按钮
+        struct FieldDef { CREDENTIAL_PROVIDER_FIELD_TYPE type; bool isWaiting; bool isSubmit; };
+        // 0: 磁贴图标（绿色挂锁 + 蓝牙符文），1: 标题，2: 状态行，3: 「提交解锁」提交按钮
+        // CPFT_SUBMIT_BUTTON 由 WinLogon 渲染为标准按钮，鼠标左键点击、Enter、空格均可触发提交
         static const FieldDef fields[4] = {
-            { CPFT_TILE_IMAGE, L"BtUnlock 蓝牙解锁" },
-            { CPFT_LARGE_TEXT, L"BtUnlock 蓝牙解锁" },
-            { CPFT_SMALL_TEXT, L"等待已授权手机靠近…" },
-            { CPFT_SUBMIT_BUTTON, L"立即解锁" }
+            { CPFT_TILE_IMAGE, false, false },
+            { CPFT_LARGE_TEXT, false, false },
+            { CPFT_SMALL_TEXT, true, false },
+            { CPFT_SUBMIT_BUTTON, false, true }
         };
+        const auto& s = GetCpStrings();
+        const wchar_t* label = fields[dwIndex].isWaiting ? s.waiting
+            : (fields[dwIndex].isSubmit ? s.submit : s.title);
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
         ZeroMemory(fd, sizeof(*fd));
         fd->dwFieldID = dwIndex;
         fd->cpft = fields[dwIndex].type;
         fd->guidFieldType = GUID_NULL;
-        if (FAILED(SHStrDupW(fields[dwIndex].label, &fd->pszLabel)))
+        if (FAILED(SHStrDupW(label, &fd->pszLabel)))
         {
             CoTaskMemFree(fd);
             return E_OUTOFMEMORY;
@@ -857,7 +924,7 @@ private:
             CpLog("worker thread started");
             while (!m_stop.load())
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
                 Evaluate();
             }
             CpLog("worker thread exited");
@@ -917,11 +984,12 @@ STDMETHODIMP CBtUnlockCredential::CommandLinkClicked(DWORD dwFieldID)
 STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
 {
     if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
+    const auto& s = GetCpStrings();
     std::wstring text;
-    if (dwFieldID == 0) text = L"BtUnlock 蓝牙解锁";
-    else if (dwFieldID == 1) text = L"BtUnlock 蓝牙解锁";
+    if (dwFieldID == 0) text = s.title;
+    else if (dwFieldID == 1) text = s.title;
     else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
-    else text = L"立即解锁";
+    else text = s.submit;
     return SHStrDupW(text.c_str(), ppwsz);
 }
 
@@ -948,7 +1016,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     if (!presOk || !authOk || !credOk)
     {
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"手机不在附近或尚未保存密码，请使用密码或 PIN 登录", ppszOptionalStatusText);
+        SHStrDupW(GetCpStrings().errNoDevice, ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_WARNING;
         m_pProvider->OnAuthFailed();
         return S_OK;
@@ -962,7 +1030,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     {
         CpLog("GetSerialization ABORT: PackInteractiveLogon hr=0x%08lX", (unsigned long)hr);
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"尚未保存 Windows 登录密码，请打开 BtUnlock 完成设置", ppszOptionalStatusText);
+        SHStrDupW(GetCpStrings().errNoPwd, ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         m_pProvider->OnAuthFailed();
         return hr;
@@ -975,7 +1043,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
         pcpcs->rgbSerialization = nullptr;
         pcpcs->cbSerialization = 0;
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"暂时无法自动解锁，请使用密码登录", ppszOptionalStatusText);
+        SHStrDupW(GetCpStrings().errPkg, ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         m_pProvider->OnAuthFailed();
         return S_OK;
@@ -1002,7 +1070,7 @@ STDMETHODIMP CBtUnlockCredential::ReportResult(
     {
         m_pProvider->OnAuthFailed();
         if (ppszOptionalStatusText)
-            SHStrDupW(L"自动解锁未成功，请使用密码登录", ppszOptionalStatusText);
+            SHStrDupW(GetCpStrings().errReport, ppszOptionalStatusText);
         if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_ERROR;
     }
     else

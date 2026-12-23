@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Text;
 using BtUnlock.Models;
 
 namespace BtUnlock.Services;
@@ -9,8 +10,9 @@ public sealed class Logger
     /// <summary>每条日志产生时触发（可能来自后台线程）。UI 层订阅后在 Dispatcher 上追加到 Entries。</summary>
     public event Action<LogEntry>? EntryLogged;
     private readonly object _lock = new();
-    private const int MaxEntries = 400;
     private readonly string _logPath;
+    private StreamWriter? _writer;
+    private bool _dirReady;
 
     public Logger(string? logPath = null)
     {
@@ -25,10 +27,22 @@ public sealed class Logger
             try { EntryLogged?.Invoke(e); } catch { }
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
-                File.AppendAllText(_logPath, $"{e.Time:yyyy-MM-dd HH:mm:ss} [{level}] {message}\r\n");
+                if (!_dirReady)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(_logPath)!);
+                    _dirReady = true;
+                }
+                // 常开追加流，避免每条日志都打开/关闭文件，降低磁盘与句柄开销
+                _writer ??= new StreamWriter(
+                    new FileStream(_logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite),
+                    new UTF8Encoding(false)) { AutoFlush = true };
+                _writer.WriteLine($"{e.Time:yyyy-MM-dd HH:mm:ss} [{level}] {message}");
             }
-            catch { }
+            catch
+            {
+                try { _writer?.Dispose(); } catch { }
+                _writer = null;
+            }
         }
     }
 
@@ -42,6 +56,8 @@ public sealed class Logger
         lock (_lock)
         {
             try { Entries.Clear(); } catch { }
+            try { _writer?.Dispose(); } catch { }
+            _writer = null;
             try { if (File.Exists(_logPath)) File.Delete(_logPath); } catch { }
         }
     }

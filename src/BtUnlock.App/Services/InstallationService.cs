@@ -74,6 +74,35 @@ public static class InstallationService
         }
     }
 
+    private const string WindowRunName = "BluetoothLockWindow";
+
+    /// <summary>当前用户级别的「开机启动本窗口」开关（与 SYSTEM 后台服务独立）。</summary>
+    public static bool IsStartWithWindows()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run");
+            var v = key?.GetValue(WindowRunName) as string;
+            return !string.IsNullOrWhiteSpace(v) && v.Contains("BtUnlock.exe", StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    public static (bool Ok, string Message) SetStartWithWindows(bool enable)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", true);
+            if (key == null) return (false, "无法打开启动项");
+            if (enable) key.SetValue(WindowRunName, $"\"{ExePath}\"");
+            else key.DeleteValue(WindowRunName, false);
+            return (true, "");
+        }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
     public static bool IsAutoStartEnabled()
     {
         try
