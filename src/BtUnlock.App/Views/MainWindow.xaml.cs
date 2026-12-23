@@ -45,9 +45,6 @@ public partial class MainWindow : Window
         ChkWatchdog.IsChecked = c.PanWatchdog;
         ChkStrictPaired.IsChecked = c.StrictPairedOnly;
         ChkAutoSubmit.IsChecked = c.AutoSubmitCredential;
-        ChkHintEnabled.IsChecked = c.ShowLockScreenHint;
-        TxtHintTitle.Text = c.LockScreenHintText;
-        TxtHintSub.Text = c.LockScreenHintSubText;
         TxtPollMs.Text = c.PollIntervalMs.ToString();
         TxtReconnectSec.Text = c.ReconnectIntervalSec.ToString();
         TxtUnlockRssi.Text = c.UnlockRssiThreshold.ToString();
@@ -67,7 +64,6 @@ public partial class MainWindow : Window
         }
         CurrentAccountHint.Text = "当前登录账户：" + System.Security.Principal.WindowsIdentity.GetCurrent().Name +
                                   "（如使用 Microsoft 账户，请填写邮箱及该账户的登录密码）";
-        RefreshPreview();
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -256,23 +252,9 @@ public partial class MainWindow : Window
         RefreshStatus();
     }
 
-    private void ChkHintEnabled_Checked(object sender, RoutedEventArgs e) { }
-
-    private void BtnApplyHint_Click(object sender, RoutedEventArgs e)
-    {
-        App.Config.ShowLockScreenHint = ChkHintEnabled.IsChecked == true;
-        App.Config.LockScreenHintText = TxtHintTitle.Text;
-        App.Config.LockScreenHintSubText = TxtHintSub.Text;
-        App.Config.Save();
-        RefreshPreview();
-        var r = LockScreenHintService.Apply();
-        HintStatus.Text = (r.Ok ? "✔ " : "⚠ ") + r.Message;
-        App.Log.Info(HintStatus.Text);
-    }
-
     private void BtnRestoreHint_Click(object sender, RoutedEventArgs e)
     {
-        var r = LockScreenHintService.Restore();
+        var r = LockScreenHintService.RestoreDefault();
         HintStatus.Text = (r.Ok ? "✔ " : "⚠ ") + r.Message;
         App.Log.Info(HintStatus.Text);
     }
@@ -346,22 +328,11 @@ public partial class MainWindow : Window
         MessageBox.Show("已保存高级参数", "提示");
     }
 
-    private void RefreshPreview()
-    {
-        try
-        {
-            var path = LockScreenHintService.GeneratePreview(TxtHintTitle.Text, TxtHintSub.Text);
-            HintPreview.Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(path));
-        }
-        catch { }
-    }
-
     private void RefreshAll()
     {
         if (!_uiReady) return;
         RefreshStatus();
         RefreshDevices();
-        RefreshPreview();
         CredStatus.Text = CredentialService.HasCredential
             ? "✔ 已保存加密凭据（DPAPI 机器范围）" : "尚未保存 Windows 解锁凭据";
         CpPathText.Text = "目标路径：" + AppConfig.CpDllPath;
@@ -397,7 +368,7 @@ public partial class MainWindow : Window
             $"• 凭据提供程序 DLL：{(InstallationService.IsCpDllBuilt ? "✔ 已编译" : "✘ 未编译（运行 scripts\\build-cp.cmd）")}\n" +
             $"• 凭据提供程序注册：{(cpOk ? "✔ 已注册" : "✘ 未注册")}\n" +
             $"• Windows 登录凭据：{(CredentialService.HasCredential ? "✔ 已加密保存" : "✘ 未保存")}\n" +
-            $"• 锁屏功能提示：{(App.Config.ShowLockScreenHint ? "✔ 已启用" : "✘ 未启用")}（壁纸备份：{(LockScreenHintService.HasBackup ? "有" : "无")}）";
+            $"• 锁屏壁纸：系统默认（BtUnlock 不替换锁屏背景；旧提示背景备份：{(LockScreenHintService.HasBackup ? "有" : "无")}）";
     }
 
     private void RefreshDevices()
