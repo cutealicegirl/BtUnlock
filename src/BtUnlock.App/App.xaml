@@ -37,9 +37,12 @@
         <SolidColorBrush x:Key="DisclaimText" Color="#991B1B"/>
         <SolidColorBrush x:Key="InputBg" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="TrackOff" Color="#D1D9E4"/>
-        <!-- 动态状态文字的通用语义色：正常/就绪=绿、待完成/提示=琥珀、错误/失败=红、进行中=蓝、暂停/关闭=灰。
+        <!-- 动态状态文字的通用语义色：同一分区内按「功能维度」而非单纯的成败区分——
+             就绪/连接/完成=绿、配对=青、授权/凭据=紫、检测中/信息=蓝、待完成/离开=琥珀、错误/失败=红、暂停/关闭/备注=灰。
              图片背景模式下由 ApplySkin 按明暗自动调整，保证任意背景上都可辨认 -->
         <SolidColorBrush x:Key="StateOk" Color="#059669"/>
+        <SolidColorBrush x:Key="StatePaired" Color="#0891B2"/>
+        <SolidColorBrush x:Key="StateAuth" Color="#7C3AED"/>
         <SolidColorBrush x:Key="StateWarn" Color="#B45309"/>
         <SolidColorBrush x:Key="StateError" Color="#DC2626"/>
         <SolidColorBrush x:Key="StateInfo" Color="#0369A1"/>
@@ -179,14 +182,15 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
-        <!-- 设备列表固定状态徽标文字：关闭/未达成=中性灰，已达成=语义绿；使用 DynamicResource 随图片明暗自适应 -->
+        <!-- 设备列表固定状态徽标：配对=青、连接=绿、授权=紫，未达成统一中性灰；
+             三列同类信息用不同色区分，DynamicResource 随图片明暗自适应 -->
         <Style x:Key="PairChipText" TargetType="TextBlock">
             <Setter Property="TextAlignment" Value="Center"/>
             <Setter Property="FontSize" Value="10.5"/>
             <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding PairOk}" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource StateOk}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource StatePaired}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -197,6 +201,22 @@
             <Style.Triggers>
                 <DataTrigger Binding="{Binding LinkOk}" Value="True">
                     <Setter Property="Foreground" Value="{DynamicResource StateOk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 最近记录按日志级别着色：错误=红、警告=琥珀、调试=灰、普通=主色 -->
+        <Style x:Key="LogItemText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="ERROR">
+                    <Setter Property="Foreground" Value="{DynamicResource StateError}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="WARN">
+                    <Setter Property="Foreground" Value="{DynamicResource StateWarn}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="DEBUG">
+                    <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
                 </DataTrigger>
             </Style.Triggers>
         </Style>

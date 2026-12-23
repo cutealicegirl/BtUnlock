@@ -259,6 +259,12 @@ public partial class MainWindow : Window
         res["StateOk"] = new SolidColorBrush(floating
             ? (_darkText ? Color.FromRgb(0x04, 0x6C, 0x52) : Color.FromRgb(0x7D, 0xEE, 0xC0))
             : Color.FromRgb(0x05, 0x96, 0x69));
+        res["StatePaired"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x0E, 0x74, 0x90) : Color.FromRgb(0x67, 0xE8, 0xF9))
+            : Color.FromRgb(0x08, 0x91, 0xB2));
+        res["StateAuth"] = new SolidColorBrush(floating
+            ? (_darkText ? Color.FromRgb(0x6D, 0x28, 0xD9) : Color.FromRgb(0xDD, 0xD6, 0xFE))
+            : Color.FromRgb(0x7C, 0x3A, 0xED));
         res["StateWarn"] = new SolidColorBrush(floating
             ? (_darkText ? Color.FromRgb(0x8A, 0x2B, 0x0B) : Color.FromRgb(0xFF, 0xE0, 0x9B))
             : Color.FromRgb(0xB4, 0x53, 0x09));
@@ -769,14 +775,15 @@ public partial class MainWindow : Window
             : authCount == 0 ? "StateInfo" : "StateWarn";
         SetStateBrush(StatusDot, stateKey);
         SetStateBrush(StatusTitle, stateKey);
-        SetStateBrush(StatusDetail, stateKey);
+        // 同一状态卡片内按功能分层：状态标题随状态变色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
+        SetStateBrush(StatusDetail, paused || st == PresenceState.Absent ? "StateMuted" : "StateInfo");
         StatusTitle.Text = paused ? L.Get("status_paused")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", ready ? L.Get("ready_yes") : L.Get("ready_no"));
-        SetStateBrush(StatusDevices, authCount > 0 ? "StateOk" : "StateWarn");
+        SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
         SetStateBrush(StatusReady, ready ? "StateOk" : "StateWarn");
         ChkDetection.IsChecked = !paused;
 
@@ -817,8 +824,9 @@ public partial class MainWindow : Window
         InstallDetected.Text = !inst.Installed
             ? L.Get("install_detect_none")
             : L.Fmt(inst.Incomplete ? "install_detect_incomplete" : "install_detect_ok", inst.Version);
+        // 「安装检测结果」用蓝/琥珀/红，与上方「功能就绪结论」的绿/琥珀区分开
         SetStateBrush(InstallDetected, !inst.Installed ? "StateError"
-            : inst.Incomplete ? "StateWarn" : "StateOk");
+            : inst.Incomplete ? "StateWarn" : "StateInfo");
         BtnInstallAll.Content = L.Get(!inst.Installed ? "btn_install_fresh"
             : inst.Incomplete ? "btn_install_repair" : "btn_install_reinstall");
 
@@ -867,10 +875,13 @@ public partial class MainWindow : Window
         var res = Application.Current.Resources;
         var doneBrush = res["StateOk"] as Brush ?? Brushes.Green;
         var todoBrush = res["StateWarn"] as Brush ?? Brushes.OrangeRed;
+        var doneTextBrush = res["StateMuted"] as Brush ?? Brushes.SlateGray;
+        var todoTextBrush = res["TextMain"] as Brush ?? Brushes.Black;
         TodoList.ItemsSource = rows.OrderBy(r => r.Done).Select(r => new TodoItem
         {
             Mark = r.Done ? "✔" : "○",
             MarkBrush = r.Done ? doneBrush : todoBrush,
+            TextBrush = r.Done ? doneTextBrush : todoTextBrush,
             Text = L.Get(r.Key),
             GoText = L.Get("todo_go"),
             TabIndex = r.Tab,
@@ -911,9 +922,9 @@ public partial class MainWindow : Window
         EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool floating = App.Config.BackgroundMode == "image";
         var res = Application.Current.Resources;
-        var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xE7, 0xF8, 0xF1));
+        var badgeBg = floating ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(0xF3, 0xE8, 0xFF));
         var unauthFg = res["StateMuted"] as Brush ?? Brushes.SlateGray;
-        var okFg = res["StateOk"] as Brush ?? Brushes.Green;
+        var okFg = res["StateAuth"] as Brush ?? Brushes.Purple;
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());
@@ -938,6 +949,7 @@ public sealed class TodoItem
 {
     public string Mark { get; set; } = "";
     public Brush MarkBrush { get; set; } = Brushes.Gray;
+    public Brush TextBrush { get; set; } = Brushes.Black;
     public string Text { get; set; } = "";
     public string GoText { get; set; } = "";
     public int TabIndex { get; set; }
