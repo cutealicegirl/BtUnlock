@@ -26,7 +26,7 @@
                 <Button x:Name="NavOverview" Content="概览与状态" Tag="0" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavDevices" Content="授权设备" Tag="1" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavSecurity" Content="解锁与安全" Tag="2" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
-                <Button x:Name="NavHint" Content="锁屏提示" Tag="3" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavHint" Content="锁屏壁纸" Tag="3" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavInstall" Content="安装与管理" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavHelp" Content="使用说明" Tag="5" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
 
@@ -298,34 +298,22 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- 3 锁屏提示 -->
+            <!-- 3 锁屏壁纸 -->
             <TabItem>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="26,22">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Text="锁屏界面提示" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
-                        <TextBlock Text="在 Windows 锁屏背景与凭据磁贴上显示应用图标与功能说明" Style="{StaticResource Label}" Margin="0,0,0,18"/>
+                        <TextBlock Text="锁屏壁纸" FontSize="22" FontWeight="Bold" Margin="0,0,0,4"/>
+                        <TextBlock Text="锁屏与解锁界面使用 Windows 系统默认壁纸；BtUnlock 不替换、不叠加锁屏背景。" Style="{StaticResource Label}" Margin="0,0,0,18"/>
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <CheckBox x:Name="ChkHintEnabled" Content="启用锁屏功能提示背景" Margin="0,0,0,14"/>
-                                <TextBlock Text="主提示文字" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                <TextBox x:Name="TxtHintTitle" Style="{StaticResource Input}" Margin="0,0,0,10"/>
-                                <TextBlock Text="副标题 / 功能指示" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                <TextBox x:Name="TxtHintSub" Style="{StaticResource Input}" Margin="0,0,0,14"/>
+                                <TextBlock Text="说明" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Text="• 解锁选项以系统原生凭据提供程序磁贴形式显示在锁屏 / 登录界面左下角，始终常驻，不改变系统壁纸。&#10;• 若旧版本曾把锁屏背景替换为 BtUnlock 提示图，可点击下方按钮一键恢复 Windows 系统默认锁屏壁纸。&#10;• 恢复后仍可照常使用靠近解锁与离开自动锁屏，功能不受影响。"
+                                           FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155" Margin="0,0,0,14"/>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Content="应用锁屏提示" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnApplyHint_Click"/>
-                                    <Button Content="恢复原锁屏壁纸" Style="{StaticResource SecondaryBtn}" Click="BtnRestoreHint_Click"/>
+                                    <Button Content="恢复系统默认壁纸" Style="{StaticResource PrimaryBtn}" Click="BtnRestoreHint_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="HintStatus" Style="{StaticResource Label}" Margin="0,10,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <TextBlock Text="效果预览" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
-                                <Border BorderBrush="{StaticResource Border}" BorderThickness="1" CornerRadius="6">
-                                    <Image x:Name="HintPreview" Stretch="Uniform" MaxHeight="280"/>
-                                </Border>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -421,7 +409,7 @@
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="④ 已知限制" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
-                                <TextBlock Text="• 重启后首次登录、注销、切换用户、BitLocker 预启动阶段：LogonUI 可能尚未加载蓝牙栈，需要手动输入一次密码。&#10;• 仅支持本地账户与 Microsoft 账户；Entra ID / 域智能卡等场景未覆盖。&#10;• 输出到 Windows 锁屏的提示背景依赖 WinRT LockScreen API，若企业组策略强制指定锁屏壁纸将被覆盖。&#10;• 手机端需保持蓝牙开启并允许后台连接；开启蓝牙网络共享会增加手机耗电。&#10;• 离开锁屏有宽限时间（默认 4 秒 + 3 次确认，冷却 10 秒），用于避免因信号抖动误锁。"
+                                <TextBlock Text="• 重启后首次登录、注销、切换用户、BitLocker 预启动阶段：LogonUI 可能尚未加载蓝牙栈，需要手动输入一次密码。&#10;• 仅支持本地账户与 Microsoft 账户；Entra ID / 域智能卡等场景未覆盖。&#10;• 锁屏 / 解锁界面始终使用 Windows 系统默认锁屏壁纸，本软件不替换、不叠加锁屏背景。&#10;• 手机端需保持蓝牙开启并允许后台连接；开启蓝牙网络共享会增加手机耗电。&#10;• 离开锁屏有宽限时间（默认 4 秒 + 3 次确认，冷却 10 秒），用于避免因信号抖动误锁。"
                                            FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="#334155"/>
                             </StackPanel>
                         </Border>
