@@ -146,7 +146,6 @@ public partial class MainWindow : Window
             var slash = identity.IndexOf('\\');
             TxtUser.Text = slash >= 0 ? identity[(slash + 1)..] : identity;
         }
-        CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
     }
 
     private void LoadAppearanceToUi()
@@ -337,9 +336,6 @@ public partial class MainWindow : Window
         BtnDeleteCred.ToolTip = L.Get("tip_delete_pwd");
         BtnInstallAll.ToolTip = L.Get("tip_install_all");
         BtnUninstallAll.ToolTip = L.Get("tip_uninstall_all");
-        TipActions.Text = "• " + L.Get("tip_lock") + "\n• " + L.Get("tip_rescan");
-        TipStartup.Text = L.Get("tip_startup");
-        CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
         UpdateManualHints();
         ApplySkin();
         _lastDevicesSig = "";
@@ -456,7 +452,7 @@ public partial class MainWindow : Window
 
     private void SelectTab(int idx)
     {
-        var navs = new[] { NavOverview, NavDevices, NavSecurity, NavInstall, NavHelp };
+        var navs = new[] { NavOverview, NavDevices, NavSecurity, NavInstall, NavAppearance, NavHelp };
         if (idx < 0 || idx >= navs.Length) return;
         Tabs.SelectedIndex = idx;
         for (int i = 0; i < navs.Length; i++) navs[i].IsDefault = i == idx;
@@ -752,12 +748,12 @@ public partial class MainWindow : Window
             DetectNote.Text = L.Get("detect_note_paused");
         else if (st != PresenceState.Present && authCount > 0 && mon.LastDetectionSeconds >= 0)
             DetectNote.Text = L.Fmt("detect_note_live", mon.CurrentDetectionSeconds,
-                mon.LastDetectionSeconds, mon.AverageDetectionSeconds, mon.DetectionCount);
+                mon.LastDetectionSeconds);
         else if (st != PresenceState.Present && authCount > 0)
             DetectNote.Text = L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
         else if (mon.LastDetectionSeconds >= 0)
             DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds,
-                mon.AverageDetectionSeconds, mon.DetectionCount);
+                mon.AverageDetectionSeconds);
         else
             DetectNote.Text = L.Get("detect_note_none");
 
