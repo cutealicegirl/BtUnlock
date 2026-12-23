@@ -78,17 +78,10 @@ public static class SessionLocker
         return anyOk;
     }
 
-    /// <summary>找到需要锁屏的活动用户会话：优先控制台会话，否则列出所有活动会话。</summary>
+    /// <summary>找到需要锁屏的活动用户会话：只取真正处于 Active 的会话，优先控制台会话。</summary>
     private static List<int> GetTargetSessions()
     {
         var result = new List<int>();
-        int console = (int)WTSGetActiveConsoleSessionId();
-        if (console > 0 && console != int.MaxValue)
-        {
-            result.Add(console);
-            return result;
-        }
-
         IntPtr buffer = IntPtr.Zero;
         try
         {
@@ -106,6 +99,13 @@ public static class SessionLocker
         finally
         {
             if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
+        // 控制台会话只有在确实是 Active 时才优先；RDP / 快速用户切换时避免锁错断开的控制台会话
+        int console = (int)WTSGetActiveConsoleSessionId();
+        if (console > 0 && console != int.MaxValue && result.Contains(console))
+        {
+            result.Remove(console);
+            result.Insert(0, console);
         }
         return result;
     }
@@ -166,14 +166,29 @@ public static class SessionLocker
 
             try
             {
-                WaitForSingleObject(pi.hProcess, 3000);
+                const uint WAIT_OBJECT_0 = 0x00000000;
+                const uint WAIT_TIMEOUT = 0x00000102;
+                uint wait = WaitForSingleObject(pi.hProcess, 3000);
+                uint exitCode = GetExitCodeProcess(pi.hProcess, out uint code) ? code : 0xFFFFFFFF;
+                if (wait == WAIT_TIMEOUT)
+                {
+                    // 锁屏进程未及时退出：以目标会话是否已出现 LogonUI 作为实际成功依据
+                    bool locked = IsLogonUiRunningIn(sessionId);
+                    log?.Warn($"会话 {sessionId} 锁屏进程超时，目标已锁屏={locked}");
+                    return locked;
+                }
+                if (wait != WAIT_OBJECT_0 || exitCode != 0)
+                {
+                    log?.Warn($"会话 {sessionId} 锁屏未确认成功：wait={wait} exitCode={exitCode}");
+                    return false;
+                }
+                return true;
             }
             finally
             {
                 if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
                 if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
             }
-            return true;
         }
         catch (Exception ex)
         {
@@ -245,4 +260,8 @@ public static class SessionLocker
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
 }

@@ -225,18 +225,32 @@ public static class InstallationService
     public static (bool Ok, string Message) EnsureBootMonitor()
     {
         if (!IsAdmin()) return (false, "需要管理员权限");
-        var xmlPath = Path.Combine(Path.GetTempPath(), "btunlock-boot-monitor.xml");
+        // 计划任务 XML 必须放在普通用户无法篡改的安装目录，避免用户可写的 %TEMP% 文件被替换后
+        // 由提权进程导入造成本地提权（TOCTOU）
+        var xmlPath = Path.Combine(AppConfig.InstallDir, "BtUnlockBootMonitor.xml");
+        bool tempFallback = false;
         try
         {
             var xml = BootMonitorXml.Replace(@"C:\Program Files\BtUnlock", AppConfig.InstallDir);
-            File.WriteAllText(xmlPath, xml, Encoding.Unicode);
+            try
+            {
+                Directory.CreateDirectory(AppConfig.InstallDir);
+                File.WriteAllText(xmlPath, xml, Encoding.Unicode);
+            }
+            catch
+            {
+                // 安装目录不可写时退回临时目录，但使用随机文件名降低被抢先占位风险
+                tempFallback = true;
+                xmlPath = Path.Combine(Path.GetTempPath(), "btunlock-boot-" + Guid.NewGuid().ToString("N") + ".xml");
+                File.WriteAllText(xmlPath, xml, Encoding.Unicode);
+            }
             var r = RunCmd("schtasks", $"/Create /TN \"{BootTaskName}\" /XML \"{xmlPath}\" /F", 10000);
             if (r.ExitCode != 0) return (false, "设置后台服务失败：" + r.Error);
             RunCmd("schtasks", $"/Run /TN \"{BootTaskName}\"", 8000);
             return (true, "后台服务已就绪，开机自动运行");
         }
         catch (Exception ex) { return (false, "设置后台服务失败：" + ex.Message); }
-        finally { try { File.Delete(xmlPath); } catch { } }
+        finally { if (tempFallback) { try { File.Delete(xmlPath); } catch { } } }
     }
 
     public static (bool Ok, string Message) DisableBootMonitor()

@@ -74,21 +74,52 @@ public sealed class BluetoothMonitor : IDisposable
     {
         try
         {
-            _bleWatcher = new BluetoothLEAdvertisementWatcher
+            if (_bleWatcher != null)
+            {
+                try { _bleWatcher.Stop(); } catch { }
+                _bleWatcher = null;
+            }
+            var watcher = new BluetoothLEAdvertisementWatcher
             {
                 ScanningMode = BluetoothLEScanningMode.Passive
             };
-            _bleWatcher.Received += (_, e) =>
+            watcher.Received += (_, e) =>
             {
                 var mac = Win32Bluetooth.FormatMac(e.BluetoothAddress);
                 _bleSignals[mac] = (e.RawSignalStrengthInDBm, DateTime.Now);
             };
-            _bleWatcher.Start();
+            watcher.Stopped += (_, e) =>
+            {
+                _log.Debug($"蓝牙广播监听已停止（原因：{e.Error}，将在下一次检测时自动恢复）");
+            };
+            watcher.Start();
+            _bleWatcher = watcher;
             _log.Debug("蓝牙广播监听已启动");
         }
         catch (Exception ex)
         {
             _log.Debug("蓝牙广播监听不可用，使用链路检测：" + ex.Message);
+        }
+    }
+
+    /// <summary>蓝牙适配器重启或睡眠唤醒后自动恢复广播监听，并清理过期信号缓存。</summary>
+    private void EnsureBleWatcherHealthy()
+    {
+        try
+        {
+            var w = _bleWatcher;
+            if (w == null || w.Status != BluetoothLEAdvertisementWatcherStatus.Started)
+                StartBleWatcher();
+        }
+        catch (Exception ex)
+        {
+            _log.Debug("恢复蓝牙广播监听失败：" + ex.Message);
+        }
+        var cutoff = DateTime.Now.AddSeconds(-30);
+        foreach (var key in _bleSignals.Keys)
+        {
+            if (_bleSignals.TryGetValue(key, out var sig) && sig.Seen < cutoff)
+                _bleSignals.TryRemove(key, out _);
         }
     }
 
@@ -99,6 +130,7 @@ public sealed class BluetoothMonitor : IDisposable
             Interlocked.Exchange(ref _forcePoll, 0);
             try
             {
+                EnsureBleWatcherHealthy();
                 await PollOnceAsync(ct);
             }
             catch (Exception ex)
@@ -239,13 +271,16 @@ public sealed class BluetoothMonitor : IDisposable
             bool seenViaInquiry = info != null && (now - info.InquirySeen).TotalSeconds <= 5;
             bool pairedOk = info?.Paired == true || dev.IsPaired;
 
-            // 明确在场：已配对手机的真实链路 / 刚重连成功 / 授权地址本人发出的强广播
+            // 明确在场：严格模式必须先通过 Windows 配对校验，再结合真实链路 / 重连 / 强信号判断；
+            // 未配对设备即使伪造授权 MAC 与强广播也不能被认定为授权手机在场
             bool confirmed = _cfg.StrictPairedOnly
-                ? (pairedOk && (linkLive || pokeFresh)) || strongSignal
+                ? pairedOk && (linkLive || pokeFresh || strongSignal)
                 : pairedOk && (linkLive || pokeFresh || strongSignal || seenViaInquiry);
 
-            // 迟滞区：信号在解锁阈值与离开阈值之间波动时，不累积「离开」确认
-            bool inHysteresis = !confirmed && (weakSignal || (pairedOk && pokeFresh));
+            // 迟滞区：信号在解锁阈值与离开阈值之间波动时，不累积「离开」确认；
+            // 严格模式下同样要求已配对，避免未配对广播拖住自动锁屏
+            bool weakOk = _cfg.StrictPairedOnly ? pairedOk : true;
+            bool inHysteresis = !confirmed && ((weakOk && weakSignal) || (pairedOk && pokeFresh));
 
             if (confirmed || inHysteresis)
             {
@@ -402,9 +437,13 @@ public sealed class BluetoothMonitor : IDisposable
         {
             if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) continue;
             var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+            _devices.TryGetValue(key, out var info);
+            bool pairedOk = dev.IsPaired || info?.Paired == true;
+            // 严格模式下未配对设备的广播不能作为「仍在附近」的复核依据
+            if (_cfg.StrictPairedOnly && !pairedOk) continue;
             if (_pokeOk.TryGetValue(key, out var pokeAt) && (now - pokeAt).TotalSeconds <= 6)
                 return true;
-            if (_devices.TryGetValue(key, out var info) && info.BluetoothAddress != 0)
+            if (info != null && info.BluetoothAddress != 0)
             {
                 try
                 {
