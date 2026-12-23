@@ -84,21 +84,11 @@ public partial class App : System.Windows.Application
         _ = Task.Run(() =>
         {
             while (_showEvent.WaitOne())
-                Dispatcher.BeginInvoke(() =>
-                {
-                    var win = Current.Windows.OfType<MainWindow>().FirstOrDefault();
-                    if (win == null) new MainWindow().Show();
-                    else { win.WindowState = WindowState.Normal; win.Activate(); }
-                });
+                Dispatcher.BeginInvoke(ShowMainWindow);
         });
 
         Monitor.Start();
-        Tray = new TrayIconService(Monitor, () =>
-        {
-            var win = Current.Windows.OfType<MainWindow>().FirstOrDefault();
-            if (win == null) new MainWindow().Show();
-            else { win.WindowState = WindowState.Normal; win.Activate(); }
-        }, () =>
+        Tray = new TrayIconService(Monitor, ShowMainWindow, () =>
         {
             Monitor.Dispose();
             Tray?.Dispose();
@@ -112,6 +102,16 @@ public partial class App : System.Windows.Application
             if (autoStartMode) window.WindowState = WindowState.Minimized;
             else window.Show();
         }
+    }
+
+    /// <summary>从托盘 / 单实例唤起窗口：先 Show 恢复隐藏状态，再还原并激活，避免任务栏无按钮、窗口不出现。</summary>
+    private static void ShowMainWindow()
+    {
+        var win = Current.Windows.OfType<MainWindow>().FirstOrDefault();
+        if (win == null) { new MainWindow().Show(); return; }
+        win.Show();
+        win.WindowState = WindowState.Normal;
+        win.Activate();
     }
 
     private static void Entries_Insert(LogEntry entry)

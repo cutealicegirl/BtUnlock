@@ -253,11 +253,13 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     Push "query rc=$1 out=$2"
     Call FileWriteSetupLog
 
-    ; 7. 快捷方式
+    ; 7. 快捷方式：显式指定图标文件，避免桌面 / 开始菜单出现默认白图标或沿用旧版图标缓存
     CreateDirectory "$SMPROGRAMS\BtUnlock"
     CreateShortCut "$SMPROGRAMS\BtUnlock\BtUnlock.lnk" "$INSTDIR\BtUnlock.exe" "" "$INSTDIR\BtUnlock.exe" 0
-    CreateShortCut "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk" "$INSTDIR\uninstall.exe"
-    CreateShortCut "$DESKTOP\BtUnlock.lnk" "$INSTDIR\BtUnlock.exe"
+    CreateShortCut "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk" "$INSTDIR\uninstall.exe" "" "$INSTDIR\uninstall.exe" 0
+    CreateShortCut "$DESKTOP\BtUnlock.lnk" "$INSTDIR\BtUnlock.exe" "" "$INSTDIR\BtUnlock.exe" 0
+    ; 通知 Shell 关联与图标缓存已变化，桌面与任务栏立即刷新为新图标
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
     ; 7.5 清理旧版 32 位视图登记
     DeleteRegKey HKLM "SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"

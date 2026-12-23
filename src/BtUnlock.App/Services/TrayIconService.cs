@@ -155,7 +155,13 @@ public sealed class TrayIconService : IDisposable
             if (sri != null)
             {
                 using var s = sri.Stream;
-                return new Icon(s);
+                // 按当前 DPI 的系统小图标尺寸挑选最接近的一帧，避免 16x16 被拉伸成模糊 / 空白托盘图标
+                try { return new Icon(s, SystemInformation.SmallIconSize); }
+                catch
+                {
+                    s.Position = 0;
+                    return new Icon(s);
+                }
             }
         }
         catch { }
