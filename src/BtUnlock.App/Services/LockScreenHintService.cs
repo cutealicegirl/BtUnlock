@@ -160,15 +160,56 @@ public static class LockScreenHintService
         }
     }
 
-    public static (bool Ok, string Message) Restore()
+    /// <summary>Windows 内置默认锁屏壁纸路径。</summary>
+    public static string DefaultWallpaperPath
+    {
+        get
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Web", "Screen");
+            foreach (var name in new[] { "img100.jpg", "img101.jpg", "img102.jpg" })
+            {
+                string p = Path.Combine(dir, name);
+                if (File.Exists(p)) return p;
+            }
+            return "";
+        }
+    }
+
+    /// <summary>恢复 Windows 系统默认锁屏壁纸，并清除本软件生成的提示背景。</summary>
+    public static (bool Ok, string Message) RestoreDefault()
     {
         try
         {
-            if (!HasBackup) return (true, "无原始锁屏壁纸备份，无需恢复");
-            var file = StorageFile.GetFileFromPathAsync(BackupImagePath).AsTask().GetAwaiter().GetResult();
+            string def = DefaultWallpaperPath;
+            if (string.IsNullOrEmpty(def)) return (false, "未找到 Windows 内置锁屏壁纸");
+            var file = StorageFile.GetFileFromPathAsync(def).AsTask().GetAwaiter().GetResult();
             LockScreen.SetImageFileAsync(file).AsTask().GetAwaiter().GetResult();
-            return (true, "已恢复原始锁屏壁纸");
+            try { if (File.Exists(HintImagePath)) File.Delete(HintImagePath); } catch { }
+            try { if (File.Exists(BackupImagePath)) File.Delete(BackupImagePath); } catch { }
+            try
+            {
+                var cfg = AppConfig.Load();
+                cfg.ShowLockScreenHint = false;
+                cfg.Save();
+            }
+            catch { }
+            return (true, "已恢复 Windows 系统默认锁屏壁纸；BtUnlock 不再替换锁屏背景");
         }
-        catch (Exception ex) { return (false, "恢复失败：" + ex.Message); }
+        catch (Exception ex) { return (false, "恢复系统默认锁屏壁纸失败：" + ex.Message); }
+    }
+
+    public static (bool Ok, string Message) Restore()
+    {
+        if (HasBackup)
+        {
+            try
+            {
+                var file = StorageFile.GetFileFromPathAsync(BackupImagePath).AsTask().GetAwaiter().GetResult();
+                LockScreen.SetImageFileAsync(file).AsTask().GetAwaiter().GetResult();
+                return (true, "已恢复原始锁屏壁纸");
+            }
+            catch (Exception ex) { return (false, "恢复失败：" + ex.Message); }
+        }
+        return RestoreDefault();
     }
 }
