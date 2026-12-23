@@ -696,10 +696,10 @@ public:
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return L"未检测到已授权手机靠近，暂时无法解锁";
         if (!m_ready.load())
-            return L"等待已授权手机靠近…（也可直接用密码登录）";
+            return L"等待手机靠近…（也可直接用密码登录）";
         if (m_autoSubmit.load())
-            return L"授权手机已靠近 · 正在自动解锁…";
-        return L"授权手机已靠近 · 点「立即解锁」进入桌面";
+            return L"手机已靠近 · 正在自动解锁…";
+        return L"手机已靠近 · 点「立即解锁」进入桌面";
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -940,7 +940,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     if (!presOk || !authOk || !credOk)
     {
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"未检测到已授权的手机，请使用密码或 PIN 登录", ppszOptionalStatusText);
+        SHStrDupW(L"手机不在附近或尚未保存密码，请使用密码或 PIN 登录", ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_WARNING;
         m_pProvider->OnAuthFailed();
         return S_OK;
@@ -954,7 +954,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     {
         CpLog("GetSerialization ABORT: PackInteractiveLogon hr=0x%08lX", (unsigned long)hr);
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"自动解锁凭据不可用", ppszOptionalStatusText);
+        SHStrDupW(L"尚未保存 Windows 登录密码，请打开 BtUnlock 完成设置", ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         m_pProvider->OnAuthFailed();
         return hr;
@@ -967,7 +967,7 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
         pcpcs->rgbSerialization = nullptr;
         pcpcs->cbSerialization = 0;
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(L"无法获取 Negotiate 认证包", ppszOptionalStatusText);
+        SHStrDupW(L"暂时无法自动解锁，请使用密码登录", ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         m_pProvider->OnAuthFailed();
         return S_OK;
@@ -994,7 +994,7 @@ STDMETHODIMP CBtUnlockCredential::ReportResult(
     {
         m_pProvider->OnAuthFailed();
         if (ppszOptionalStatusText)
-            SHStrDupW(L"蓝牙自动解锁验证失败，请手动输入密码", ppszOptionalStatusText);
+            SHStrDupW(L"自动解锁未成功，请使用密码登录", ppszOptionalStatusText);
         if (pcpsiOptionalStatusIcon) *pcpsiOptionalStatusIcon = CPSI_ERROR;
     }
     else
