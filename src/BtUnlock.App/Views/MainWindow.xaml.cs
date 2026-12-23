@@ -12,6 +12,8 @@ public partial class MainWindow : Window
 {
     private readonly DispatcherTimer _timer;
     private bool _uiReady;
+    private DateTime _lastInstallCheck = DateTime.MinValue;
+    private bool _cachedBgOk, _cachedCpOk;
 
     public MainWindow()
     {
@@ -22,7 +24,7 @@ public partial class MainWindow : Window
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
 
-        App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(RefreshStatus);
+        App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
         App.Monitor.DevicesUpdated += () => Dispatcher.BeginInvoke(RefreshDevices);
         Loaded += (_, _) => { _uiReady = true; LoadConfigToUi(); RefreshAll(); };
         Closing += (_, e) =>
@@ -39,31 +41,23 @@ public partial class MainWindow : Window
     private void LoadConfigToUi()
     {
         var c = App.Config;
-        ChkEnabled.IsChecked = c.Enabled;
-        ChkAutoLock.IsChecked = c.AutoLock;
         ChkAutoUnlock.IsChecked = c.AutoUnlock;
-        ChkWatchdog.IsChecked = c.PanWatchdog;
-        ChkStrictPaired.IsChecked = c.StrictPairedOnly;
-        ChkAutoSubmit.IsChecked = c.AutoSubmitCredential;
-        TxtPollMs.Text = c.PollIntervalMs.ToString();
-        TxtReconnectSec.Text = c.ReconnectIntervalSec.ToString();
-        TxtUnlockRssi.Text = c.UnlockRssiThreshold.ToString();
-        TxtGraceSec.Text = c.LockGraceSec.ToString();
+        ChkAutoLock.IsChecked = c.AutoLock;
+        BtnPause.Content = App.Monitor.Paused ? "恢复检测" : "暂停检测";
         var cred = CredentialService.Load();
         if (cred != null)
         {
             TxtUser.Text = cred.User;
-            TxtDomain.Text = cred.Domain;
         }
         else
         {
-            // 自动预填当前 Windows 账户名，减少用户填错/漏填
+            // 自动预填当前 Windows 账户名，减少填错/漏填
             var identity = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
             var slash = identity.IndexOf('\\');
             TxtUser.Text = slash >= 0 ? identity[(slash + 1)..] : identity;
         }
         CurrentAccountHint.Text = "当前登录账户：" + System.Security.Principal.WindowsIdentity.GetCurrent().Name +
-                                  "（如使用 Microsoft 账户，请填写邮箱及该账户的登录密码）";
+                                  "（Microsoft 账户请填写邮箱及对应登录密码）";
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -71,46 +65,40 @@ public partial class MainWindow : Window
         if (sender is Button b && int.TryParse(b.Tag?.ToString(), out int idx))
         {
             Tabs.SelectedIndex = idx;
-            foreach (var n in new[] { NavOverview, NavDevices, NavSecurity, NavHint, NavInstall, NavHelp })
+            foreach (var n in new[] { NavOverview, NavDevices, NavSecurity, NavInstall, NavHelp })
                 n.IsDefault = ReferenceEquals(n, b);
             if (idx == 1) RefreshDevices();
-            if (idx == 4) RefreshStatus();
+            if (idx == 3) RefreshStatus(true);
         }
     }
 
     private void QuickToggle_Click(object sender, RoutedEventArgs e)
     {
-        App.Config.Enabled = ChkEnabled.IsChecked == true;
-        App.Config.AutoLock = ChkAutoLock.IsChecked == true;
         App.Config.AutoUnlock = ChkAutoUnlock.IsChecked == true;
-        App.Config.PanWatchdog = ChkWatchdog.IsChecked == true;
-        App.Config.StrictPairedOnly = ChkStrictPaired.IsChecked == true;
-        App.Config.AutoSubmitCredential = ChkAutoSubmit.IsChecked == true;
+        App.Config.AutoLock = ChkAutoLock.IsChecked == true;
         App.Config.Save();
-        App.Log.Info("设置已更新");
-        RefreshStatus();
+        App.Log.Info("自动解锁设置已更新，立即生效");
+        RefreshStatus(true);
     }
 
     private void BtnPause_Click(object sender, RoutedEventArgs e)
     {
         var next = !App.Monitor.Paused;
         App.Monitor.SetPaused(next);
-        BtnPause.Content = next ? "恢复监控" : "暂停监控";
+        BtnPause.Content = next ? "恢复检测" : "暂停检测";
     }
 
     private void BtnLockNow_Click(object sender, RoutedEventArgs e)
     {
-        App.Log.Info("用户手动触发锁屏");
+        App.Log.Info("已手动锁屏");
         BluetoothMonitor.LockWorkStation();
     }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
     {
-        App.Log.Info("手动刷新蓝牙设备列表");
+        App.Log.Info("正在重新检测手机…");
         RefreshDevices();
     }
-
-    private void BtnGoDevices_Click(object sender, RoutedEventArgs e) => Nav_Click(NavDevices, e);
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) => App.Log.Clear();
 
@@ -127,7 +115,7 @@ public partial class MainWindow : Window
         if (dev == null) return;
         App.Config.AuthorizedDevices.Remove(dev);
         App.Config.Save();
-        App.Log.Info($"已撤销设备授权：{dev.Name} ({dev.Mac})");
+        App.Log.Info($"已移除授权手机：{dev.Name}");
         RefreshAll();
     }
 
@@ -135,7 +123,7 @@ public partial class MainWindow : Window
     {
         if (!AuthorizedDevice.TryNormalize(TxtManualMac.Text, out var mac))
         {
-            MessageBox.Show("请输入 12 位十六进制蓝牙 MAC 地址，例如 AA:BB:CC:DD:EE:FF", "格式错误");
+            MessageBox.Show("请输入 12 位十六进制手机蓝牙地址，例如 AA:BB:CC:DD:EE:FF", "地址格式不正确");
             return;
         }
         GrantDevice(mac, string.IsNullOrWhiteSpace(TxtManualName.Text) ? mac : TxtManualName.Text.Trim());
@@ -148,7 +136,7 @@ public partial class MainWindow : Window
         if (!AuthorizedDevice.TryNormalize(mac, out var norm)) return;
         if (App.Config.AuthorizedDevices.Any(d => d.NormalizedMac == norm))
         {
-            MessageBox.Show("该设备已授权", "提示");
+            MessageBox.Show("这部手机已经授权过了", "提示");
             return;
         }
         var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray());
@@ -162,7 +150,7 @@ public partial class MainWindow : Window
         };
         App.Config.AuthorizedDevices.Add(dev);
         App.Config.Save();
-        App.Log.Info($"已授权解锁设备：{dev.Name} ({dev.Mac})");
+        App.Log.Info($"已授权手机：{dev.Name}");
         RefreshAll();
     }
 
@@ -175,7 +163,7 @@ public partial class MainWindow : Window
     private void BtnSaveCred_Click(object sender, RoutedEventArgs e)
     {
         TxtUser.BorderBrush = TxtPassword.BorderBrush = (System.Windows.Media.Brush)FindResource("Border");
-        var (ok, err) = CredentialService.Validate(TxtUser.Text, TxtPassword.Password, TxtDomain.Text);
+        var (ok, err) = CredentialService.Validate(TxtUser.Text, TxtPassword.Password, "");
         if (!ok)
         {
             if (string.IsNullOrWhiteSpace(TxtUser.Text))
@@ -189,13 +177,14 @@ public partial class MainWindow : Window
                 TxtPassword.Focus();
             }
             CredStatus.Text = "✘ " + err;
-            MessageBox.Show(err, "凭据验证失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(err, "密码验证失败", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        CredentialService.Save(TxtUser.Text, TxtPassword.Password, TxtDomain.Text);
+        CredentialService.Save(TxtUser.Text, TxtPassword.Password, "");
         TxtPassword.Clear();
-        App.Log.Info("Windows 解锁凭据已通过验证并加密保存（DPAPI 机器范围）");
-        CredStatus.Text = "✔ " + err + " · 已加密保存";
+        App.Log.Info("Windows 登录密码已验证并加密保存");
+        CredStatus.Text = "✔ 已保存密码，可以自动解锁";
+        RefreshStatus(true);
     }
 
     private void ChkShowPassword_Changed(object sender, RoutedEventArgs e)
@@ -206,29 +195,29 @@ public partial class MainWindow : Window
     private void BtnTestCred_Click(object sender, RoutedEventArgs e)
     {
         var cred = CredentialService.Load();
-        if (cred == null) { MessageBox.Show("尚未保存凭据", "提示"); return; }
+        if (cred == null) { MessageBox.Show("尚未保存 Windows 登录密码", "提示"); return; }
         var (ok, err) = CredentialService.Validate(cred.User, cred.Password, cred.Domain);
-        MessageBox.Show(ok ? "✔ " + err : "✘ " + err, "凭据测试");
+        MessageBox.Show(ok ? "✔ 密码正确，可以正常自动解锁" : "✘ " + err, "测试登录密码");
     }
 
     private void BtnDeleteCred_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show("确定清除已保存的 Windows 解锁凭据？清除后将无法自动解锁。", "确认",
+        if (MessageBox.Show("清除后手机靠近将无法自动解锁，确定清除已保存的 Windows 登录密码？", "确认",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         CredentialService.Delete();
-        App.Log.Info("已清除加密凭据");
-        RefreshStatus();
+        App.Log.Info("已清除 Windows 登录密码");
+        RefreshAll();
     }
 
     /// <summary>返回 true 表示当前进程已具备权限可以继续执行；false 表示已启动提权进程，当前调用应中止。</summary>
     private bool EnsureAdminOrElevate(string arg)
     {
         if (InstallationService.IsAdmin()) return true;
-        if (MessageBox.Show("此操作需要管理员权限，是否以管理员身份继续？", "需要提权",
+        if (MessageBox.Show("此操作需要管理员权限，是否继续？", "需要管理员确认",
                 MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
         {
             InstallationService.RunElevated(arg);
-            App.Log.Info("已请求管理员权限，请在提权后的窗口中继续操作");
+            App.Log.Info("已请求管理员权限，请在弹出的窗口中完成确认");
         }
         return false;
     }
@@ -237,75 +226,55 @@ public partial class MainWindow : Window
     {
         if (!EnsureAdminOrElevate("--elevate-install")) return;
         var r = InstallationService.InstallCredentialProvider();
-        MessageBox.Show(r.Message, "凭据提供程序", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, "解锁组件", MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info((r.Ok ? "✔ " : "✘ ") + r.Message);
-        RefreshStatus();
+        RefreshStatus(true);
     }
 
     private void BtnUninstallCp_Click(object sender, RoutedEventArgs e)
     {
+        if (MessageBox.Show("移除后锁屏界面将不再显示 BtUnlock 解锁选项，手机靠近也不能自动解锁。确定移除？",
+                "确认移除解锁组件", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (!EnsureAdminOrElevate("--elevate-uninstall")) return;
         var r = InstallationService.UninstallCredentialProvider();
-        MessageBox.Show(r.Message, "凭据提供程序", MessageBoxButton.OK, MessageBoxImage.Information);
+        MessageBox.Show(r.Message, "解锁组件", MessageBoxButton.OK, MessageBoxImage.Information);
         App.Log.Info(r.Message);
-        RefreshStatus();
-    }
-
-    private void BtnRestoreHint_Click(object sender, RoutedEventArgs e)
-    {
-        var r = LockScreenHintService.RestoreDefault();
-        HintStatus.Text = (r.Ok ? "✔ " : "⚠ ") + r.Message;
-        App.Log.Info(HintStatus.Text);
+        RefreshStatus(true);
     }
 
     private void BtnInstallAll_Click(object sender, RoutedEventArgs e)
     {
         if (!EnsureAdminOrElevate("--install")) return;
         var r = InstallationService.FullInstall();
-        MessageBox.Show(r.Message, "BtUnlock 安装结果", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, "安装与修复结果", MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-        App.Log.Info("执行一键安装：" + r.Message.Replace("\n", " | "));
+        App.Log.Info("安装/修复：" + r.Message.Replace("\n", " | "));
         RefreshAll();
     }
 
     private void BtnUninstallAll_Click(object sender, RoutedEventArgs e)
     {
-        var confirm = MessageBox.Show("卸载将移除：开机自启、凭据提供程序、锁屏提示、加密凭据" +
-            (MessageBox.Show("是否同时删除授权设备列表与配置？", "卸载选项", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes
-                ? "以及授权设备配置。" : "，但保留授权设备配置。") +
-            "\n\n确定继续？", "确认卸载", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-        if (confirm != MessageBoxResult.Yes) return;
-        if (!EnsureAdminOrElevate("--uninstall")) return;
-        var r = InstallationService.FullUninstall();
-        MessageBox.Show(r.Message, "BtUnlock 卸载结果", MessageBoxButton.OK, MessageBoxImage.Information);
-        App.Log.Info("执行卸载：" + r.Message.Replace("\n", " | "));
+        var choice = MessageBox.Show(
+            "卸载后将停止自动解锁与离开自动锁屏，并删除已保存的 Windows 登录密码。\n\n" +
+            "是否同时删除已授权的手机列表？\n" +
+            "「是」= 全部删除    「否」= 保留手机列表，方便以后重装    「取消」= 不卸载",
+            "卸载 BtUnlock", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Cancel) return;
+        bool keepConfig = choice == MessageBoxResult.No;
+        if (!EnsureAdminOrElevate("--uninstall" + (keepConfig ? " --keep-config" : ""))) return;
+        var r = InstallationService.FullUninstall(keepConfig);
+        MessageBox.Show(r.Message, "卸载完成", MessageBoxButton.OK,
+            r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+        App.Log.Info("卸载：" + r.Message.Replace("\n", " | "));
         RefreshAll();
-    }
-
-    private void BtnToggleAutoStart_Click(object sender, RoutedEventArgs e)
-    {
-        if (InstallationService.IsAutoStartEnabled())
-        {
-            var r = InstallationService.DisableAutoStart();
-            MessageBox.Show(r.Message, "自启动");
-        }
-        else
-        {
-            if (!EnsureAdminOrElevate("--install")) return;
-            var r = InstallationService.EnableAutoStart();
-            MessageBox.Show(r.Message, "自启动");
-        }
-        App.Config.StartWithWindows = InstallationService.IsAutoStartEnabled();
-        App.Config.Save();
-        RefreshStatus();
     }
 
     private void BtnResetPan_Click(object sender, RoutedEventArgs e)
     {
         if (!EnsureAdminOrElevate("--install")) return;
         var r = InstallationService.ResetPanAdapter();
-        MessageBox.Show(r.Message, "重置蓝牙 PAN 适配器", MessageBoxButton.OK,
+        MessageBox.Show(r.Message, "修复蓝牙连接", MessageBoxButton.OK,
             r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
         App.Log.Info(r.Message);
     }
@@ -316,59 +285,60 @@ public partial class MainWindow : Window
         catch (Exception ex) { MessageBox.Show(ex.Message); }
     }
 
-    private void BtnSaveAdvanced_Click(object sender, RoutedEventArgs e)
-    {
-        if (int.TryParse(TxtPollMs.Text, out var poll)) App.Config.PollIntervalMs = Math.Clamp(poll, 500, 30000);
-        if (int.TryParse(TxtReconnectSec.Text, out var recon)) App.Config.ReconnectIntervalSec = Math.Clamp(recon, 5, 600);
-        if (int.TryParse(TxtUnlockRssi.Text, out var rssi)) App.Config.UnlockRssiThreshold = Math.Clamp(rssi, -100, -20);
-        if (int.TryParse(TxtGraceSec.Text, out var grace)) App.Config.LockGraceSec = Math.Clamp(grace, 0, 120);
-        App.Config.LockRssiThreshold = App.Config.UnlockRssiThreshold - 10;
-        App.Config.Save();
-        App.Log.Info("高级参数已保存");
-        MessageBox.Show("已保存高级参数", "提示");
-    }
-
     private void RefreshAll()
     {
         if (!_uiReady) return;
-        RefreshStatus();
+        RefreshStatus(true);
         RefreshDevices();
         CredStatus.Text = CredentialService.HasCredential
-            ? "✔ 已保存加密凭据（DPAPI 机器范围）" : "尚未保存 Windows 解锁凭据";
-        CpPathText.Text = "目标路径：" + AppConfig.CpDllPath;
+            ? "✔ 已保存密码，可以自动解锁" : "尚未保存密码，暂时无法自动解锁";
     }
 
-    private void RefreshStatus()
+    private void RefreshStatus(bool forceInstallCheck = false)
     {
         if (!_uiReady) return;
         var st = App.Monitor.State;
-        bool active = App.Config.Enabled && !App.Monitor.Paused;
-        bool noDevices = App.Config.AuthorizedDevices.Count == 0;
-        StatusDot.Fill = !active ? Brushes.SlateGray
-            : st == PresenceState.Present ? Brushes.Green
-            : noDevices ? Brushes.DodgerBlue : Brushes.OrangeRed;
-        StatusTitle.Text = !active ? (App.Monitor.Paused ? "监控已暂停" : "监控未启用")
-            : st == PresenceState.Present ? "授权设备在场 · 可解锁"
-            : noDevices ? "等待授权设备（尚未添加白名单）"
-            : "授权设备不在附近 · 已保护";
-        StatusDetail.Text = App.Monitor.Detail;
-        StatusMac.Text = $"授权设备：{App.Config.AuthorizedDevices.Count} 台";
-        StatusAdmin.Text = "权限：" + (InstallationService.IsAdmin() ? "管理员" : "普通用户");
-        bool cpOk = InstallationService.IsCpRegistered();
-        StatusCp.Text = "解锁组件：" + (cpOk ? "已安装" : "未安装");
-        CpStatusText.Text = cpOk
-            ? "✔ 凭据提供程序已注册，锁屏时自动校验授权手机在场状态并提交登录。"
-            : (InstallationService.IsCpDllBuilt
-                ? "⚠ BtUnlockCp.dll 已编译，但尚未注册。点击下方按钮安装。"
-                : "⚠ 尚未编译 BtUnlockCp.dll。请先安装 Visual Studio Build Tools (C++ 桌面开发 + Windows SDK)，运行 scripts\\build-cp.cmd。");
+        bool paused = App.Monitor.Paused;
+        int authCount = App.Config.AuthorizedDevices.Count;
+        if (forceInstallCheck || (DateTime.Now - _lastInstallCheck).TotalSeconds >= 10)
+        {
+            _lastInstallCheck = DateTime.Now;
+            _cachedCpOk = InstallationService.IsCpRegistered();
+            _cachedBgOk = InstallationService.IsBackgroundMonitorActive();
+        }
+        bool cpOk = _cachedCpOk;
+        bool bgOk = _cachedBgOk;
+        bool credOk = CredentialService.HasCredential;
+        bool ready = cpOk && bgOk && credOk && authCount > 0;
 
+        StatusDot.Fill = paused ? Brushes.SlateGray
+            : st == PresenceState.Present ? Brushes.Green
+            : authCount == 0 ? Brushes.DodgerBlue : Brushes.OrangeRed;
+        StatusTitle.Text = paused ? "已暂停检测"
+            : st == PresenceState.Present ? "手机在附近 · 可以解锁"
+            : authCount == 0 ? "还没有授权手机"
+            : "手机不在附近 · 已保护";
+        StatusDetail.Text = App.Monitor.Detail;
+        StatusDevices.Text = $"已授权手机：{authCount} 台";
+        StatusReady.Text = "自动解锁：" + (ready ? "已就绪" : "还需完成设置");
+
+        CpStatusText.Text = cpOk
+            ? "✔ 已安装。锁屏或开机登录界面会显示 BtUnlock 选项，手机靠近后点「立即解锁」即可进入桌面。"
+            : "⚠ 尚未安装。点击「安装解锁组件」并按提示确认，下次锁屏即可生效。";
+
+        var missing = new List<string>();
+        if (!cpOk) missing.Add("安装解锁组件");
+        if (!bgOk) missing.Add("启用后台服务");
+        if (!credOk) missing.Add("保存 Windows 密码");
+        if (authCount == 0) missing.Add("授权手机");
+        InstallSummary.Text = ready
+            ? "✔ 已安装完成，可以关闭本窗口，无需保持运行"
+            : "还差 " + missing.Count + " 步：" + string.Join("、", missing);
         InstallStatus.Text =
-            $"• 管理员权限：{(InstallationService.IsAdmin() ? "✔ 是" : "✘ 否（安装需提权）")}\n" +
-            $"• 开机自启动：{(InstallationService.IsAutoStartEnabled() ? "✔ 已启用（登录时最高权限）" : "✘ 未启用")}\n" +
-            $"• 凭据提供程序 DLL：{(InstallationService.IsCpDllBuilt ? "✔ 已编译" : "✘ 未编译（运行 scripts\\build-cp.cmd）")}\n" +
-            $"• 凭据提供程序注册：{(cpOk ? "✔ 已注册" : "✘ 未注册")}\n" +
-            $"• Windows 登录凭据：{(CredentialService.HasCredential ? "✔ 已加密保存" : "✘ 未保存")}\n" +
-            $"• 锁屏壁纸：系统默认（BtUnlock 不替换锁屏背景；旧提示背景备份：{(LockScreenHintService.HasBackup ? "有" : "无")}）";
+            $"• 锁屏解锁组件：{(cpOk ? "✔ 已安装" : "✘ 未安装")}\n" +
+            $"• 后台自动服务：{(bgOk ? "✔ 已启用" : "✘ 未启用")}\n" +
+            $"• Windows 登录密码：{(credOk ? "✔ 已保存" : "✘ 未保存")}\n" +
+            $"• 授权手机：{(authCount > 0 ? $"✔ {authCount} 台" : "✘ 尚未添加")}";
     }
 
     private void RefreshDevices()
