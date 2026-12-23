@@ -11,7 +11,7 @@ public sealed class AppConfig
     public bool PanWatchdog { get; set; } = true;
     /// <summary>严格模式：只认 Windows 已配对且实际建立链路的设备，忽略 BLE/经典蓝牙广播信号。</summary>
     public bool StrictPairedOnly { get; set; } = true;
-    public bool ShowLockScreenHint { get; set; } = true;
+    public bool ShowLockScreenHint { get; set; } = false;
     public string LockScreenHintText { get; set; } = "蓝牙解锁已就绪 · 授权手机靠近自动解锁，离开自动锁屏";
     public string LockScreenHintSubText { get; set; } = "BtUnlock · 无需手机 App";
     public bool StartWithWindows { get; set; } = true;
