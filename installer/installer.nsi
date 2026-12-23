@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "1.1.6"
+!define APPVER "1.1.7"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -16,7 +16,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.1.6.0"
+VIProductVersion "1.1.7.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock 手机蓝牙解锁电脑"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -97,7 +97,7 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
 
     Delete "$INSTDIR\UsersPublicbtunlock-setup.log"
 
-    ; 4. 凭据提供程序注册 + 锁屏提示（调用客户端内置安装例程，静默执行）
+    ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
 
     ; 5. 数据目录与权限
