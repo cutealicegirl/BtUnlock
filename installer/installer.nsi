@@ -12,6 +12,8 @@ Unicode true
 !define PROJECT_URL "https://github.com/cutealicegirl/BtUnlock"
 
 Name "蓝牙锁 BtUnlock ${APPVER}"
+; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案
+Caption "蓝牙锁 BtUnlock ${APPVER} 安装 / 维护"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
 InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
@@ -29,6 +31,9 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_ICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_UNICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_ABORTWARNING
+!define MUI_UNABORTWARNING
+!define MUI_ABORTWARNING_TEXT "确定要退出 蓝牙锁 v${APPVER} 安装 / 维护向导吗？"
+!define MUI_UNABORTWARNING_TEXT "确定要退出 蓝牙锁 v${APPVER} 卸载程序吗？"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开蓝牙锁"
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 蓝牙锁 v${APPVER}"
@@ -53,14 +58,27 @@ Var /GLOBAL RadioRepair
 Var /GLOBAL RadioClean
 Var /GLOBAL RadioUninstall
 
+; 首次安装：欢迎页 → 安装；已安装：维护方式页 → 按选择进入安装或卸载，绝不混用安装文案
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreWelcome
 !insertmacro MUI_PAGE_WELCOME
 Page custom PageInstallMode PageInstallModeLeave
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreDirectory
 !insertmacro MUI_PAGE_DIRECTORY
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreInstFiles
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_PAGE_CUSTOMFUNCTION_PRE PreFinish
 !insertmacro MUI_PAGE_FINISH
 
+; 独立卸载器：确认 → 正在卸载 → 卸载完成（全部使用卸载文案）
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "即将彻底卸载 蓝牙锁 v${APPVER}，清除全部数据与程序文件。$\r$\n点击 [卸载(U)] 开始卸载。"
+!define MUI_UNCONFIRMPAGE_TEXT_LOCATION "卸载目录: "
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+!define MUI_FINISHPAGE_TITLE "蓝牙锁 v${APPVER} 已卸载"
+!define MUI_FINISHPAGE_TEXT "蓝牙锁 v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n点击 [完成(F)] 关闭卸载程序。"
+!define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
+!define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
+!insertmacro MUI_UNPAGE_FINISH
 
 !insertmacro MUI_LANGUAGE "SimpChinese"
 
@@ -80,17 +98,9 @@ FunctionEnd
 
 Function .onInit
     SetRegView 64
-    ; 需要 .NET 8 桌面运行时
-    FindFirst $0 $1 "$PROGRAMFILES64\dotnet\shared\Microsoft.WindowsDesktop.App\8.*"
-    FindClose $0
-    StrCmp $1 "" no_dotnet
-    Goto dotnet_ok
-no_dotnet:
-    MessageBox MB_OK|MB_ICONSTOP ".NET 8 桌面运行时未安装。$\r$\n请先安装 .NET 8 Desktop Runtime (x64) 后再运行本安装程序。$\r$\nhttps://dotnet.microsoft.com/download/dotnet/8.0"
-    Abort
-dotnet_ok:
+    SetShellVarContext all
 
-    ; 检测当前安装状态，决定全新安装 / 修复安装 / 卸载后重装
+    ; 检测当前安装状态，决定全新安装 / 修复安装 / 卸载后重装 / 仅卸载
     StrCpy $IsInstalled "0"
     StrCpy $InstalledVersion ""
     StrCpy $InstallMode "0"
@@ -108,6 +118,47 @@ det_dir_done:
 not_installed:
 FunctionEnd
 
+; .NET 8 桌面运行时只在真正要安装时检查，卸载不应被运行时缺失挡住
+Function CheckDotNet
+    FindFirst $0 $1 "$PROGRAMFILES64\dotnet\shared\Microsoft.WindowsDesktop.App\8.*"
+    FindClose $0
+    StrCmp $1 "" 0 dotnet_ok
+        MessageBox MB_OK|MB_ICONSTOP ".NET 8 桌面运行时未安装。$\r$\n请先安装 .NET 8 Desktop Runtime (x64) 后再运行本安装程序。$\r$\nhttps://dotnet.microsoft.com/download/dotnet/8.0"
+        Quit
+dotnet_ok:
+FunctionEnd
+
+Function PreWelcome
+    ${If} $IsInstalled == "1"
+        Abort
+    ${EndIf}
+FunctionEnd
+
+Function PreDirectory
+    ; 仅卸载模式不出现任何安装页面（正常流程已在维护页退出，此处兜底）
+    ${If} $InstallMode == "2"
+        Abort
+    ${EndIf}
+    ; 修复安装固定覆盖到已安装目录，不允许另选目录造成双份安装
+    ${If} $IsInstalled == "1"
+    ${AndIf} $InstallMode == "0"
+        Abort
+    ${EndIf}
+FunctionEnd
+
+Function PreInstFiles
+    ${If} $InstallMode == "2"
+        Abort
+    ${EndIf}
+    Call CheckDotNet
+FunctionEnd
+
+Function PreFinish
+    ${If} $InstallMode == "2"
+        Abort
+    ${EndIf}
+FunctionEnd
+
 Function PageInstallMode
     ; 首次安装直接跳过安装方式选择页，不显示任何「首次安装」提示文字
     ${If} $IsInstalled != "1"
@@ -120,7 +171,12 @@ Function PageInstallMode
         Abort
     ${EndIf}
 
-    ${NSD_CreateLabel} 0 0 100% 26u "检测到已安装蓝牙锁 v$InstalledVersion（$DetectedInstallDir）。$\r$\n本次安装包版本 v${APPVER}，请选择本次操作方式："
+    ${If} $InstalledVersion == "旧版"
+        StrCpy $0 "旧版"
+    ${Else}
+        StrCpy $0 "v$InstalledVersion"
+    ${EndIf}
+    ${NSD_CreateLabel} 0 0 100% 26u "检测到已安装蓝牙锁 $0（$DetectedInstallDir）。$\r$\n本次安装包版本 v${APPVER}，请选择本次操作方式："
     Pop $ModeStatus
 
     ${NSD_CreateRadioButton} 6u 30u 100% 11u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
@@ -136,10 +192,10 @@ Function PageInstallMode
 
     ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除蓝牙锁"
     Pop $RadioUninstall
-    ${NSD_CreateLabel} 18u 94u 100% 11u "停止服务、移除组件，清除密码、授权数据、设置与程序文件。"
+    ${NSD_CreateLabel} 18u 94u 100% 11u "进入卸载向导（不会安装新版），服务、组件、密码与授权数据都会清除。"
     Pop $HintUninstall
 
-    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装可安全覆盖升级；卸载会清除授权设备与已保存密码，$\r$\n请按需选择。"
+    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装覆盖到原目录并保留设置；卸载后重装可另选目录；$\r$\n选择「仅卸载」将进入卸载向导，不会出现安装页面。"
     Pop $ModeHint
     nsDialogs::Show
 FunctionEnd
@@ -157,32 +213,59 @@ Function PageInstallModeLeave
                 StrCpy $InstallMode "0"
             ${EndIf}
         ${EndIf}
+
+        ${If} $InstallMode == "2"
+            ; 交给独立卸载器向导完成卸载，安装程序到此结束，绝不继续安装页面
+            Call DoUninstallOnly
+            Quit
+        ${Else}
+            ${If} $InstallMode == "0"
+                StrCpy $INSTDIR "$DetectedInstallDir"
+            ${EndIf}
+        ${EndIf}
     ${EndIf}
+FunctionEnd
+
+; 仅卸载：调用独立卸载器的图形向导（确认 / 正在卸载 / 卸载完成，文案均为卸载）
+; 卸载器缺失时做等价的静默兜底清理并给出结果提示
+Function DoUninstallOnly
+    IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_uninstall_only
+        ; 隐藏安装 / 维护窗口，屏幕上只保留卸载器向导
+        HideWindow
+        ExecWait '"$DetectedInstallDir\uninstall.exe"'
+        Goto uninstall_only_done
+    manual_uninstall_only:
+        nsExec::Exec 'taskkill /IM BtUnlock.exe /F'
+        nsExec::Exec 'taskkill /IM BtUnlockAgent.exe /F'
+        nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
+        nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
+        nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
+        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BluetoothLockWindow"
+        nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
+        nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
+        Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
+        Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
+        RMDir "$SMPROGRAMS\BtUnlock"
+        Delete "$DESKTOP\BtUnlock.lnk"
+        RMDir /r "$APPDATA\BtUnlock"
+        Delete "C://Users//Public//btunlock-cp.log"
+        Delete "C://Users//Public//btunlock-boot.log"
+        DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
+        DeleteRegKey HKLM "Software\BtUnlock"
+        RMDir /r "$DetectedInstallDir"
+        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
+        MessageBox MB_OK|MB_ICONINFORMATION "蓝牙锁 v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。"
+    uninstall_only_done:
 FunctionEnd
 
 Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     SectionIn RO
     SetShellVarContext all
 
-    ; 0. 仅卸载：彻底移除现有版本及全部数据后结束安装程序
+    ; 0. 仅卸载正常不会走到这里（维护页已移交给卸载器向导），兜底防止误执行安装
     StrCmp $InstallMode "2" 0 skip_uninstall_only
-        IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_uninstall_only
-            ExecWait '"$DetectedInstallDir\uninstall.exe" /S'
-            Goto uninstall_only_done
-        manual_uninstall_only:
-            nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
-            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
-            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
-            nsExec::ExecToLog 'taskkill /IM BtUnlock.exe /F'
-            nsExec::ExecToLog 'taskkill /IM BtUnlockAgent.exe /F'
-            nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
-            nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
-            DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
-            DeleteRegKey HKLM "Software\BtUnlock"
-            RMDir /r "$APPDATA\BtUnlock"
-            RMDir /r "$DetectedInstallDir"
-        uninstall_only_done:
-        MessageBox MB_OK|MB_ICONINFORMATION "蓝牙锁已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置与程序文件均已清除。"
+        Call DoUninstallOnly
         Quit
     skip_uninstall_only:
 
@@ -200,7 +283,7 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
             RMDir /r "$APPDATA\BtUnlock"
             RMDir /r "$DetectedInstallDir"
         clean_done:
-        StrCpy $INSTDIR "$PROGRAMFILES64\BtUnlock"
+        ; 保留安装目录页里用户选定的 $INSTDIR，不再强制覆盖回默认目录
     skip_clean_reinstall:
 
     ; 1. 停止正在运行的旧实例
@@ -268,7 +351,7 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     ; 8. 卸载程序与「应用和功能」登记
     WriteUninstaller "$INSTDIR\uninstall.exe"
     WriteRegStr HKLM "Software\BtUnlock" "InstallDir" "$INSTDIR"
-    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayName" "BtUnlock 手机蓝牙解锁电脑"
+    WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayName" "BtUnlock 手机蓝牙解锁电脑 ${APPVER}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayVersion" "${APPVER}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "Publisher" "${PUBLISHER}"
     WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayIcon" "$INSTDIR\BtUnlock.exe"
@@ -312,6 +395,8 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
     RMDir "$SMPROGRAMS\BtUnlock"
     Delete "$DESKTOP\BtUnlock.lnk"
+    ; 刷新 Shell 图标缓存，避免卸载后桌面 / 任务栏残留已失效图标
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
     RMDir /r "$INSTDIR"
 
