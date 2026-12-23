@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "1.1.7"
+!define APPVER "1.1.8"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -16,7 +16,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "1.1.7.0"
+VIProductVersion "1.1.8.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock 手机蓝牙解锁电脑"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -28,7 +28,7 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_UNICON "..\src\BtUnlock.App\Assets\app.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动 BtUnlock 客户端"
+!define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock 完成初次设置"
 !define MUI_FINISHPAGE_LINK "开源项目：https://github.com/cutealicegirl/BtUnlock"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/cutealicegirl/BtUnlock"
 
