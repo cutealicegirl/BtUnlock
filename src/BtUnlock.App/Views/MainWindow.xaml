@@ -107,18 +107,21 @@
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Uid="auto_settings" Text="自动解锁设置" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
-                                <CheckBox x:Name="ChkAutoUnlock" Uid="chk_auto_unlock" Content="设备靠近时自动解锁" Margin="0,0,0,10" Click="QuickToggle_Click"/>
-                                <CheckBox x:Name="ChkAutoLock" Uid="chk_auto_lock" Content="设备离开时自动锁屏" Margin="0,0,0,10" Click="QuickToggle_Click"/>
-                                <CheckBox x:Name="ChkStartup" Uid="chk_startup" Content="开机启动本窗口" Margin="0,0,0,8" Click="ChkStartup_Click"/>
+                                <TextBlock Uid="auto_settings" Text="自动解锁与锁屏" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                                <CheckBox x:Name="ChkAutoUnlock" Uid="chk_auto_unlock" Content="启用蓝牙解锁（靠近后需手动提交）"
+                                          Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
+                                <CheckBox x:Name="ChkAutoLock" Uid="chk_auto_lock" Content="授权设备离开后自动锁屏"
+                                          Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
+                                <CheckBox x:Name="ChkStartup" Uid="chk_startup" Content="登录 Windows 时显示设置窗口"
+                                          Style="{StaticResource Switch}" Margin="0,0,0,8" Click="ChkStartup_Click"/>
                                 <TextBlock x:Name="TipStartup" Uid="tip_startup" Text="可选；后台自动检测不需要本窗口开机启动，勾选后登录 Windows 时会显示本窗口。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-                                <TextBlock Uid="auto_settings_hint" Text="设置自动保存；临时带设备离开时，可暂停自动检测，回来后恢复。"
+                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="32,0,0,12"/>
+                                <TextBlock Uid="auto_settings_hint" Text="以上开关自动保存，立即生效。蓝牙解锁不会自动进入桌面，需您在锁屏界面提交解锁。"
                                            Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,2,0,14"/>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="BtnPause" Uid="btn_pause" Content="暂停自动检测" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnPause_Click"/>
-                                    <Button x:Name="BtnLockNow" Uid="btn_lock_now" Content="立即锁定电脑" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>
-                                    <Button x:Name="BtnRescan" Uid="btn_rescan" Content="立即扫描蓝牙" Style="{StaticResource SecondaryBtn}" Click="BtnRefresh_Click"/>
+                                    <Button x:Name="BtnPause" Uid="btn_pause" Content="暂停蓝牙检测" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnPause_Click"/>
+                                    <Button x:Name="BtnLockNow" Uid="btn_lock_now" Content="立即锁屏（Win+L）" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>
+                                    <Button x:Name="BtnRescan" Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}" Click="BtnRefresh_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="TipActions" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             </StackPanel>
@@ -166,9 +169,9 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Uid="bg_image_path" Text="图片文件" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                     <TextBox x:Name="TxtBgImage" Grid.Column="1" Style="{StaticResource Input}" IsReadOnly="True" Margin="0,0,8,0"/>
-                                    <Button x:Name="BtnPickImage" Uid="bg_pick" Content="选择图片" Grid.Column="2" Style="{StaticResource SecondaryBtn}"
+                                    <Button x:Name="BtnPickImage" Uid="bg_pick" Content="选择背景图片" Grid.Column="2" Style="{StaticResource SecondaryBtn}"
                                             Padding="10,6" FontSize="11" Margin="0,0,6,0" Click="BtnPickImage_Click"/>
-                                    <Button x:Name="BtnClearImage" Uid="bg_clear" Content="清除图片" Grid.Column="3" Style="{StaticResource SecondaryBtn}"
+                                    <Button x:Name="BtnClearImage" Uid="bg_clear" Content="恢复纯色背景" Grid.Column="3" Style="{StaticResource SecondaryBtn}"
                                             Padding="10,6" FontSize="11" Click="BtnClearImage_Click"/>
                                 </Grid>
                                 <Grid>
@@ -177,12 +180,14 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Uid="bg_opacity" Text="背景透明度" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                    <TextBlock Uid="bg_opacity" Text="背景不透明度" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                     <Slider x:Name="SldBgOpacity" Grid.Column="1" Minimum="0.1" Maximum="1" SmallChange="0.05"
                                             VerticalAlignment="Center" ValueChanged="SldBgOpacity_Changed"/>
                                     <TextBlock x:Name="TxtBgOpacity" Grid.Column="2" Text="100%" Style="{StaticResource Label}"
                                                VerticalAlignment="Center" Margin="10,0,0,0" Width="40"/>
                                 </Grid>
+                                <TextBlock Uid="appearance_opacity_tip" Text="数值越大越不透明；100% 为完全不透明。"
+                                           Style="{StaticResource Label}" Margin="0,2,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -190,7 +195,7 @@
                             <StackPanel>
                                 <Grid>
                                     <TextBlock Uid="recent_title" Text="最近记录" Style="{StaticResource SectionTitle}"/>
-                                    <Button Uid="btn_clear" Content="清空" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
+                                    <Button Uid="btn_clear" Content="清空记录" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
                                             Padding="10,4" FontSize="11" Click="BtnClearLog_Click"/>
                                 </Grid>
                                 <ListBox x:Name="LogList" Height="190" Margin="0,10,0,0" BorderThickness="0"
@@ -254,11 +259,11 @@
                                 <Grid Margin="0,0,0,10">
                                     <TextBlock Uid="discovered_title" Text="附近与已配对的蓝牙设备" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <CheckBox x:Name="ChkOnlyPhoneWearable" Uid="chk_only_phone" Content="只显示手机和穿戴设备"
-                                                  FontSize="11.5" Foreground="{StaticResource TextSub}"
+                                        <CheckBox x:Name="ChkOnlyPhoneWearable" Uid="chk_only_phone" Content="仅显示手机 / 手表 / 手环"
+                                                  Style="{StaticResource SwitchSmall}"
                                                   VerticalAlignment="Center" Margin="0,0,12,0"
                                                   Click="ChkOnlyPhoneWearable_Click"/>
-                                        <Button Uid="btn_rescan" Content="立即扫描蓝牙" Style="{StaticResource SecondaryBtn}"
+                                        <Button Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}"
                                                 Padding="10,4" FontSize="11" Click="BtnRefresh_Click"/>
                                     </StackPanel>
                                 </Grid>
@@ -371,9 +376,9 @@
                                              Visibility="Collapsed"/>
                                 </Grid>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Uid="btn_save_pwd" Content="保存密码" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnSaveCred_Click"/>
-                                    <Button Uid="btn_test_pwd" Content="测试密码" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnTestCred_Click"/>
-                                    <Button Uid="btn_delete_pwd" Content="清除密码" Style="{StaticResource DangerBtn}" Click="BtnDeleteCred_Click"/>
+                                    <Button x:Name="BtnSaveCred" Uid="btn_save_pwd" Content="保存并验证密码" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnSaveCred_Click"/>
+                                    <Button x:Name="BtnTestCred" Uid="btn_test_pwd" Content="验证已保存密码" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnTestCred_Click"/>
+                                    <Button x:Name="BtnDeleteCred" Uid="btn_delete_pwd" Content="删除已保存密码" Style="{StaticResource DangerBtn}" Click="BtnDeleteCred_Click"/>
                                 </StackPanel>
                                 <TextBlock x:Name="CredStatus" Style="{StaticResource Label}" Margin="0,10,0,0"/>
                             </StackPanel>
@@ -396,7 +401,7 @@
                                 <TextBlock x:Name="InstallStatus" FontSize="12" LineHeight="24" Foreground="#334155"/>
                                 <TextBlock Uid="install_hint" Text="安装后后台会自动工作，不需要一直开着本窗口。" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,12,0,14"/>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="BtnInstallAll" Uid="btn_install_all" Content="安装 / 修复" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallAll_Click"/>
+                                    <Button x:Name="BtnInstallAll" Uid="btn_install_all" Content="安装 / 修复解锁组件与服务" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallAll_Click"/>
                                     <Button x:Name="BtnUninstallAll" Uid="btn_uninstall_all" Content="卸载蓝牙锁" Style="{StaticResource DangerBtn}" Click="BtnUninstallAll_Click"/>
                                 </StackPanel>
                             </StackPanel>
@@ -407,8 +412,8 @@
                                 <TextBlock Uid="cp_title" Text="锁屏解锁组件" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                                 <TextBlock x:Name="CpStatusText" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,12"/>
                                 <StackPanel Orientation="Horizontal">
-                                    <Button Uid="btn_install_cp" Content="安装解锁组件" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallCp_Click"/>
-                                    <Button Uid="btn_uninstall_cp" Content="移除解锁组件" Style="{StaticResource DangerBtn}" Click="BtnUninstallCp_Click"/>
+                                    <Button x:Name="BtnInstallCp" Uid="btn_install_cp" Content="安装锁屏解锁组件" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallCp_Click"/>
+                                    <Button x:Name="BtnUninstallCp" Uid="btn_uninstall_cp" Content="移除锁屏解锁组件" Style="{StaticResource DangerBtn}" Click="BtnUninstallCp_Click"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

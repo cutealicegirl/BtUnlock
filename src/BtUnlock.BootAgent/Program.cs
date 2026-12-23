@@ -22,6 +22,8 @@ internal static class Program
             return 0; // 已有实例在运行
 
         var log = new Logger(BootLog);
+        // SYSTEM 身份启动时修复数据目录及文件的交互用户访问权限，避免客户端无法读写设置
+        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, log);
         L.SetLanguage(AppConfig.Load().Language);
         log.Info("自动解锁后台服务已启动");
 

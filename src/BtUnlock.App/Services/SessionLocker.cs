@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace BtUnlock.Services;
 
@@ -14,6 +15,8 @@ public static class SessionLocker
     private const int SecurityImpersonation = 2;
     private const int TokenPrimary = 1;
     private const uint CREATE_NO_WINDOW = 0x08000000;
+    private const int UOI_NAME = 2;
+    private static DateTime _lastInteractiveLockRequest = DateTime.MinValue;
 
     /// <summary>是否是普通桌面会话中的交互进程（用于区分客户端与 SYSTEM 后台代理）。</summary>
     public static bool IsInteractiveUserSession()
@@ -36,23 +39,79 @@ public static class SessionLocker
     public static bool IsSessionLockedOrUnavailable()
     {
         if (IsInteractiveUserSession())
-            return !System.Windows.Forms.SystemInformation.UserInteractive;
+            return IsInteractiveDesktopLocked();
 
         var sessions = GetTargetSessions();
         if (sessions.Count == 0) return true;
         return sessions.All(IsLogonUiRunningIn);
     }
 
+    /// <summary>
+    /// 判断当前交互桌面是否已切换到 Winlogon（锁屏）。
+    /// 用原生 OpenInputDesktop 代替 WinForms SystemInformation，避免后台线程首次触发 WinForms SystemEvents 造成死锁。
+    /// </summary>
+    private static bool IsInteractiveDesktopLocked()
+    {
+        IntPtr desktop = OpenInputDesktop(0, false, 0x0001); // DESKTOP_READOBJECTS
+        if (desktop == IntPtr.Zero) return true;
+        try
+        {
+            var name = new StringBuilder(128);
+            if (GetUserObjectInformationW(desktop, UOI_NAME, name, (uint)name.Capacity, out _))
+                return !name.ToString().Equals("default", StringComparison.OrdinalIgnoreCase);
+            return false;
+        }
+        catch { return false; }
+        finally { CloseDesktop(desktop); }
+    }
+
+    /// <summary>
+    /// 前台程序发起锁屏：必须用独立进程调用 rundll32 user32.dll,LockWorkStation，
+    /// 且立即返回、不等待。直接在 WPF UI 线程 P/Invoke LockWorkStation 会与桌面切换的
+    /// 消息同步互相等待，导致程序「未响应」卡死。
+    /// </summary>
+    public static bool RequestInteractiveLock(Logger? log = null)
+    {
+        var now = DateTime.Now;
+        if ((now - _lastInteractiveLockRequest).TotalSeconds < 2)
+            return true; // 防连点重复发起
+        _lastInteractiveLockRequest = now;
+
+        try
+        {
+            var rundll = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "rundll32.exe");
+            var psi = new ProcessStartInfo
+            {
+                FileName = rundll,
+                Arguments = "user32.dll,LockWorkStation",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var p = Process.Start(psi);
+            if (p != null)
+            {
+                log?.Info("已向系统发送锁屏请求");
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            log?.Warn("独立进程锁屏失败，改用后台线程：" + ex.Message);
+        }
+        // 兜底：至少不要在 UI 线程上同步等待
+        _ = Task.Run(() =>
+        {
+            try { LockWorkStation(); } catch { }
+        });
+        return true;
+    }
+
     /// <summary>锁住用户正在使用的会话；成功（或目标已锁）返回 true。</summary>
     public static bool LockWorkstation(Logger? log = null)
     {
         if (IsInteractiveUserSession())
-        {
-            bool ok = LockWorkStation();
-            if (ok) log?.Info("已调用系统锁屏 LockWorkStation()");
-            else log?.Warn($"锁屏失败 LockWorkStation err={Marshal.GetLastWin32Error()}");
-            return ok;
-        }
+            return RequestInteractiveLock(log);
 
         bool anyOk = false;
         var sessions = GetTargetSessions();
@@ -264,4 +323,14 @@ public static class SessionLocker
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool CloseDesktop(IntPtr hDesktop);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetUserObjectInformationW(IntPtr hObj, int nIndex,
+        StringBuilder pvInfo, uint nLength, out uint lpnLengthNeeded);
 }

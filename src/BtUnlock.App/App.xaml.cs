@@ -25,6 +25,12 @@ public partial class App : System.Windows.Application
         });
         _mutex = new Mutex(true, "Global\\BtUnlockSingleInstance", out bool createdNew);
         _showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, "Global\\BtUnlockShowWindow");
+        if (!createdNew)
+        {
+            // 上一进程异常退出可能留下废弃互斥体，尝试接管；若确实有活实例则仍按单实例唤起
+            try { createdNew = _mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { createdNew = true; }
+        }
 
         var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
         bool silent = args.Contains("--silent");

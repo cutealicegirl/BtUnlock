@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "2.1"
+!define APPVER "2.2"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -16,7 +16,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "2.1.0.0"
+VIProductVersion "2.2.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "蓝牙锁 BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "蓝牙锁安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -103,7 +103,7 @@ Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
 
     ; 5. 数据目录与权限
     CreateDirectory "$APPDATA\BtUnlock"
-    nsExec::Exec 'icacls "$APPDATA\BtUnlock" /grant "$%USERNAME%:(OI)(CI)F" /T /Q'
+    nsExec::Exec 'icacls "$APPDATA\BtUnlock" /grant *S-1-5-18:(OI)(CI)F /grant *S-1-5-32-544:(OI)(CI)F /grant "$%USERNAME%:(OI)(CI)F" /T /Q'
 
     ; 6. 注册开机后台监控计划任务（SYSTEM、开机触发、无时长限制）
     ; 任务 XML 放在受保护的安装目录，避免用户可写的临时目录被替换后提权导入

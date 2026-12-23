@@ -19,8 +19,13 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _bgSaveTimer;
     private bool _uiReady;
     private DateTime _lastInstallCheck = DateTime.MinValue;
+    private bool _installCheckBusy;
     private bool _cachedBgOk, _cachedCpOk;
     private bool _loadingAppearance;
+    private string _lastDevicesSig = "";
+    private BitmapImage? _bgBitmap;
+    private string _bgBitmapPath = "";
+    private bool _lastVisible = true;
 
     public MainWindow()
     {
@@ -30,6 +35,10 @@ public partial class MainWindow : Window
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _timer.Tick += (_, _) => RefreshStatus();
         _timer.Start();
+
+        // 窗口不可见/最小化时降频刷新，后台不占用额外界面资源
+        IsVisibleChanged += (_, _) => OnWindowVisibilityChanged();
+        StateChanged += (_, _) => OnWindowVisibilityChanged();
 
         _bgSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         _bgSaveTimer.Tick += (_, _) =>
@@ -41,7 +50,14 @@ public partial class MainWindow : Window
         App.Monitor.PresenceChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() => RefreshStatus()));
         App.Monitor.DevicesUpdated += () => Dispatcher.BeginInvoke(RefreshDevices);
         L.Changed += () => Dispatcher.BeginInvoke(ApplyLanguage);
-        Loaded += (_, _) => { _uiReady = true; LoadConfigToUi(); ApplyLanguage(); RefreshAll(); };
+        Loaded += (_, _) =>
+        {
+            _uiReady = true;
+            LoadConfigToUi();
+            ApplyLanguage();
+            RefreshAll();
+            OnWindowVisibilityChanged();
+        };
         Closing += (_, e) =>
         {
             if (App.Config.MinimizeToTray && App.Tray != null)
@@ -51,6 +67,16 @@ public partial class MainWindow : Window
                 Hide();
             }
         };
+    }
+
+    private void OnWindowVisibilityChanged()
+    {
+        if (!_uiReady) return;
+        bool visible = IsVisible && WindowState != WindowState.Minimized;
+        if (visible == _lastVisible) return;
+        _lastVisible = visible;
+        _timer.Interval = TimeSpan.FromSeconds(visible ? 1 : 3);
+        if (visible) RefreshStatus(true);
     }
 
     private void LoadConfigToUi()
@@ -104,17 +130,25 @@ public partial class MainWindow : Window
         if (c.BackgroundMode == "image" && !string.IsNullOrWhiteSpace(c.BackgroundImagePath) &&
             File.Exists(c.BackgroundImagePath))
         {
-            try
+            // 图片只加载一次并缓存；拖动透明度滑块时不再重复读取磁盘和解码大图
+            if (_bgBitmap == null || !string.Equals(_bgBitmapPath, c.BackgroundImagePath, StringComparison.OrdinalIgnoreCase))
             {
-                var bi = new BitmapImage();
-                bi.BeginInit();
-                bi.CacheOption = BitmapCacheOption.OnLoad;
-                bi.UriSource = new Uri(c.BackgroundImagePath, UriKind.Absolute);
-                bi.EndInit();
-                bi.Freeze();
-                brush = new ImageBrush(bi) { Stretch = Stretch.UniformToFill };
+                try
+                {
+                    var bi = new BitmapImage();
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.UriSource = new Uri(c.BackgroundImagePath, UriKind.Absolute);
+                    bi.EndInit();
+                    bi.Freeze();
+                    _bgBitmap = bi;
+                    _bgBitmapPath = c.BackgroundImagePath;
+                }
+                catch { _bgBitmap = null; _bgBitmapPath = ""; }
             }
-            catch { brush = new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xFA)); }
+            brush = _bgBitmap != null
+                ? new ImageBrush(_bgBitmap) { Stretch = Stretch.UniformToFill }
+                : new SolidColorBrush(Color.FromRgb(0xF4, 0xF6, 0xFA));
         }
         else
         {
@@ -124,7 +158,6 @@ public partial class MainWindow : Window
             brush = new SolidColorBrush(color);
         }
         brush.Opacity = Math.Clamp(c.BackgroundOpacity, 0.1, 1.0);
-        if (brush.CanFreeze) brush.Freeze();
         BgLayer.Background = brush;
     }
 
@@ -147,10 +180,24 @@ public partial class MainWindow : Window
         BtnPause.ToolTip = L.Get("tip_pause");
         BtnLockNow.ToolTip = L.Get("tip_lock");
         BtnRescan.ToolTip = L.Get("tip_rescan");
-        TipActions.Text = L.Get("tip_pause") + "\n" + L.Get("tip_lock") + "\n" + L.Get("tip_rescan");
+        ChkAutoUnlock.ToolTip = L.Get("tip_auto_unlock");
+        ChkAutoLock.ToolTip = L.Get("tip_auto_lock");
+        ChkStartup.ToolTip = L.Get("tip_startup");
+        ChkOnlyPhoneWearable.ToolTip = L.Get("tip_only_phone");
+        BtnPickImage.ToolTip = L.Get("bg_pick");
+        BtnClearImage.ToolTip = L.Get("bg_clear");
+        BtnSaveCred.ToolTip = L.Get("tip_save_pwd");
+        BtnTestCred.ToolTip = L.Get("tip_test_pwd");
+        BtnDeleteCred.ToolTip = L.Get("tip_delete_pwd");
+        BtnInstallAll.ToolTip = L.Get("tip_install_all");
+        BtnUninstallAll.ToolTip = L.Get("tip_uninstall_all");
+        BtnInstallCp.ToolTip = L.Get("tip_install_cp");
+        BtnUninstallCp.ToolTip = L.Get("tip_uninstall_cp");
+        TipActions.Text = "• " + L.Get("tip_pause") + "\n• " + L.Get("tip_lock") + "\n• " + L.Get("tip_rescan");
         TipStartup.Text = L.Get("tip_startup");
         CurrentAccountHint.Text = L.Fmt("current_account", System.Security.Principal.WindowsIdentity.GetCurrent().Name);
         UpdateManualHints();
+        _lastDevicesSig = "";
         RefreshStatus(true);
         RefreshDevices();
     }
@@ -280,7 +327,8 @@ public partial class MainWindow : Window
     private void BtnLockNow_Click(object sender, RoutedEventArgs e)
     {
         App.Log.Info(L.Get("log_locked"));
-        BluetoothMonitor.LockWorkStation();
+        // 独立进程异步锁屏，UI 线程立即返回，避免桌面切换时界面卡死
+        SessionLocker.RequestInteractiveLock(App.Log);
     }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)
@@ -513,11 +561,25 @@ public partial class MainWindow : Window
         var st = App.Monitor.State;
         bool paused = App.Monitor.Paused;
         int authCount = App.Config.AuthorizedDevices.Count;
-        if (forceInstallCheck || (DateTime.Now - _lastInstallCheck).TotalSeconds >= 10)
+        // schtasks 查询会创建子进程，绝不能在 1 秒 UI 定时器里同步执行；
+        // 放到后台任务并缓存结果，界面始终只读缓存
+        if (!_installCheckBusy &&
+            (forceInstallCheck || (DateTime.Now - _lastInstallCheck).TotalSeconds >= 30))
         {
+            _installCheckBusy = true;
             _lastInstallCheck = DateTime.Now;
-            _cachedCpOk = InstallationService.IsCpRegistered();
-            _cachedBgOk = InstallationService.IsBackgroundMonitorActive();
+            _ = Task.Run(() =>
+            {
+                bool cp = InstallationService.IsCpRegistered();
+                bool bg = InstallationService.IsBackgroundMonitorActive();
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _cachedCpOk = cp;
+                    _cachedBgOk = bg;
+                    _installCheckBusy = false;
+                    if (_uiReady) RefreshStatus();
+                }));
+            });
         }
         bool cpOk = _cachedCpOk;
         bool bgOk = _cachedBgOk;
@@ -559,9 +621,8 @@ public partial class MainWindow : Window
     private void RefreshDevices()
     {
         if (!_uiReady) return;
-        AuthorizedList.ItemsSource = App.Config.AuthorizedDevices.ToList();
-        EmptyAuthHint.Visibility = App.Config.AuthorizedDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var authMacs = App.Config.AuthorizedDevices.Select(d => d.NormalizedMac).ToHashSet();
+        var authDevices = App.Config.AuthorizedDevices.ToList();
+        var authMacs = authDevices.Select(d => d.NormalizedMac).ToHashSet();
         bool onlyPhones = App.Config.OnlyShowPhonesAndWearables;
         // 修复：已授权设备仍显示在附近与已配对列表中，并标注「已授权」与 MAC，方便核对
         var list = App.Monitor.Devices
@@ -569,6 +630,17 @@ public partial class MainWindow : Window
             .OrderByDescending(d => authMacs.Contains(d.NormalizedMacKey()))
             .ThenByDescending(d => d.Connected).ThenByDescending(d => d.Paired)
             .ThenByDescending(d => d.Rssi).ToList();
+
+        // 只有列表内容真正变化时才重建 ItemsSource，避免每秒触发 WPF 全表重绘
+        var sig = string.Join("|", authDevices.Select(d => d.NormalizedMac)) + "#" +
+                  (onlyPhones ? "1" : "0") + "#" +
+                  string.Join("|", list.Select(d =>
+                      $"{d.NormalizedMacKey()}:{d.Name}:{(d.Connected ? 1 : 0)}{(d.Paired ? 1 : 0)}:{d.Rssi}:{(authMacs.Contains(d.NormalizedMacKey()) ? 1 : 0)}"));
+        if (sig == _lastDevicesSig) return;
+        _lastDevicesSig = sig;
+
+        AuthorizedList.ItemsSource = authDevices;
+        EmptyAuthHint.Visibility = authDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var d in list)
         {
             bool isAuth = authMacs.Contains(d.NormalizedMacKey());

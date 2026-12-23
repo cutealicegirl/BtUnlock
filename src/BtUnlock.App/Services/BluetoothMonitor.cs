@@ -559,10 +559,8 @@ public sealed class BluetoothMonitor : IDisposable
         DetailChanged?.Invoke();
     }
 
-    public static void LockWorkStation() => user32_LockWorkStation();
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool user32_LockWorkStation();
+    /// <summary>前台手动锁屏入口：转交独立进程，避免在 UI 线程同步调用导致卡死。</summary>
+    public static void LockWorkStation() => SessionLocker.RequestInteractiveLock();
 
     public void Dispose()
     {

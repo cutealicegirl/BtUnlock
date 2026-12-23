@@ -45,8 +45,9 @@ public sealed class AppConfig
     public int AutoLockCooldownSec { get; set; } = 10;
     public List<AuthorizedDevice> AuthorizedDevices { get; set; } = new();
 
-    public static string DataDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
+    public static string DataDir => Environment.GetEnvironmentVariable("BTUNLOCK_DATA_DIR") is { Length: > 0 } custom
+        ? custom
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
 
     public static string ConfigPath => Path.Combine(DataDir, "config.json");
     public static string PresencePath => Path.Combine(DataDir, "presence.bin");
@@ -107,7 +108,11 @@ public sealed class AppConfig
     public void Save()
     {
         Directory.CreateDirectory(DataDir);
-        File.WriteAllText(ConfigPath, JsonSerializer.Serialize(this, JsonOpts));
+        // 临时文件 + 原子替换：即使旧 config.json 被 SYSTEM 收紧过 ACL，
+        // 普通权限客户端仍可凭目录写权限完成保存，随后再补齐交互用户 ACL
+        var tmp = ConfigPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+        File.Move(tmp, ConfigPath, true);
         SecureAcl.ProtectFile(ConfigPath);
     }
 }
