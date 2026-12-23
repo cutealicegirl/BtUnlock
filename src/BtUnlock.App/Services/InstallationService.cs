@@ -167,8 +167,8 @@ public static class InstallationService
             var (c, mc) = InstallCredentialProvider(); messages.Add((c ? "✔ " : "✘ ") + mc);
         }
         else messages.Add("⚠ 凭据提供程序 DLL 未编译，自动解锁暂不可用；请先运行 scripts\\build-cp.cmd");
-        var h = LockScreenHintService.Apply();
-        messages.Add((h.Ok ? "✔ " : "⚠ ") + h.Message);
+        var h = LockScreenHintService.Restore();
+        messages.Add((h.Ok ? "✔ " : "⚠ ") + "锁屏壁纸：不叠加提示背景，保持/恢复系统默认（" + h.Message + "）");
         return (true, string.Join("\n", messages));
     }
 
