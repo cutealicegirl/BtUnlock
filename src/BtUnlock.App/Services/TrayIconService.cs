@@ -22,19 +22,19 @@ public sealed class TrayIconService : IDisposable
 
         _icon = new NotifyIcon
         {
-            Text = "BtUnlock · 蓝牙自动解锁",
+            Text = "BtUnlock · 手机蓝牙解锁",
             Icon = LoadTrayIcon("tray-blue.ico"),
             Visible = true
         };
         _icon.DoubleClick += (_, _) => _showWindow();
         var menu = new ContextMenuStrip();
-        menu.Items.Add("打开设置", null, (_, _) => _showWindow());
-        menu.Items.Add("立即锁屏", null, (_, _) => { _log.Info("手动触发锁屏"); BluetoothMonitor.LockWorkStation(); });
-        var pause = new ToolStripMenuItem("暂停监控");
+        menu.Items.Add("打开 BtUnlock", null, (_, _) => _showWindow());
+        menu.Items.Add("立即锁屏", null, (_, _) => { _log.Info("已手动锁屏"); BluetoothMonitor.LockWorkStation(); });
+        var pause = new ToolStripMenuItem("暂停检测");
         pause.Click += (_, _) =>
         {
             pause.Checked = !pause.Checked;
-            pause.Text = pause.Checked ? "恢复监控" : "暂停监控";
+            pause.Text = pause.Checked ? "恢复检测" : "暂停检测";
             _monitor.SetPaused(pause.Checked);
         };
         menu.Items.Add(pause);
@@ -46,8 +46,8 @@ public sealed class TrayIconService : IDisposable
         {
             _icon.Icon = LoadTrayIcon(state == PresenceState.Present ? "tray-green.ico" : "tray-gray.ico");
             _icon.Text = state == PresenceState.Present
-                ? "BtUnlock · 授权设备已靠近"
-                : "BtUnlock · 等待授权设备";
+                ? "BtUnlock · 手机在附近，可以解锁"
+                : "BtUnlock · 手机不在附近";
         };
     }
 
