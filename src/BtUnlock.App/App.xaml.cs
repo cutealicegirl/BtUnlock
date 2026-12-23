@@ -27,6 +27,15 @@ public partial class App : System.Windows.Application
 
         var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
         bool silent = args.Contains("--silent");
+        if (args.Contains("--restore-lock-screen"))
+        {
+            var r = LockScreenHintService.RestoreDefault();
+            if (!silent)
+                MessageBox.Show(r.Message, "BtUnlock 锁屏壁纸", MessageBoxButton.OK,
+                    r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            Shutdown();
+            return;
+        }
         if (args.Contains("--install") || args.Contains("--elevate-install"))
         {
             var r = InstallationService.FullInstall();
@@ -100,8 +109,13 @@ public partial class App : System.Windows.Application
     {
         Monitor.Dispose();
         Tray?.Dispose();
-        _mutex?.ReleaseMutex();
-        _mutex?.Dispose();
+        if (_mutex != null)
+        {
+            // 命令行模式（--install / --uninstall / --restore-lock-screen）在 mutex 创建前就退出
+            try { _mutex.ReleaseMutex(); } catch { }
+            _mutex.Dispose();
+            _mutex = null;
+        }
         base.OnExit(e);
     }
 }
