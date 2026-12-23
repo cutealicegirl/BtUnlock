@@ -43,7 +43,9 @@ public partial class MainWindow : Window
         var c = App.Config;
         ChkAutoUnlock.IsChecked = c.AutoUnlock;
         ChkAutoLock.IsChecked = c.AutoLock;
+        ChkOnlyPhoneWearable.IsChecked = c.OnlyShowPhonesAndWearables;
         BtnPause.Content = App.Monitor.Paused ? "恢复检测" : "暂停检测";
+        UpdateManualHints();
         var cred = CredentialService.Load();
         if (cred != null)
         {
@@ -101,6 +103,23 @@ public partial class MainWindow : Window
     }
 
     private void BtnClearLog_Click(object sender, RoutedEventArgs e) => App.Log.Clear();
+
+    private void ChkOnlyPhoneWearable_Click(object sender, RoutedEventArgs e)
+    {
+        App.Config.OnlyShowPhonesAndWearables = ChkOnlyPhoneWearable.IsChecked == true;
+        App.Config.Save();
+        RefreshDevices();
+    }
+
+    private void ManualInput_FocusChanged(object sender, RoutedEventArgs e) => UpdateManualHints();
+
+    private void UpdateManualHints()
+    {
+        HintManualMac.Visibility = string.IsNullOrEmpty(TxtManualMac.Text) && !TxtManualMac.IsFocused
+            ? Visibility.Visible : Visibility.Collapsed;
+        HintManualName.Visibility = string.IsNullOrEmpty(TxtManualName.Text) && !TxtManualName.IsFocused
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
 
     private void BtnGrant_Click(object sender, RoutedEventArgs e)
     {
@@ -162,8 +181,10 @@ public partial class MainWindow : Window
 
     private void BtnSaveCred_Click(object sender, RoutedEventArgs e)
     {
-        TxtUser.BorderBrush = TxtPassword.BorderBrush = (System.Windows.Media.Brush)FindResource("Border");
-        var (ok, err) = CredentialService.Validate(TxtUser.Text, TxtPassword.Password, "");
+        TxtUser.BorderBrush = TxtPassword.BorderBrush = TxtPasswordPlain.BorderBrush =
+            (System.Windows.Media.Brush)FindResource("Border");
+        var pwd = CurrentPassword;
+        var (ok, err) = CredentialService.Validate(TxtUser.Text, pwd, "");
         if (!ok)
         {
             if (string.IsNullOrWhiteSpace(TxtUser.Text))
@@ -171,25 +192,49 @@ public partial class MainWindow : Window
                 TxtUser.BorderBrush = Brushes.Red;
                 TxtUser.Focus();
             }
-            else if (string.IsNullOrEmpty(TxtPassword.Password))
+            else if (string.IsNullOrEmpty(pwd))
             {
-                TxtPassword.BorderBrush = Brushes.Red;
-                TxtPassword.Focus();
+                if (ChkShowPassword.IsChecked == true) TxtPasswordPlain.BorderBrush = Brushes.Red;
+                else TxtPassword.BorderBrush = Brushes.Red;
+                (ChkShowPassword.IsChecked == true
+                    ? (System.Windows.Controls.Control)TxtPasswordPlain : TxtPassword).Focus();
             }
             CredStatus.Text = "✘ " + err;
             MessageBox.Show(err, "密码验证失败", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        CredentialService.Save(TxtUser.Text, TxtPassword.Password, "");
+        CredentialService.Save(TxtUser.Text, pwd, "");
         TxtPassword.Clear();
+        TxtPasswordPlain.Clear();
         App.Log.Info("Windows 登录密码已验证并加密保存");
         CredStatus.Text = "✔ 已保存密码，可以自动解锁";
         RefreshStatus(true);
     }
 
+    /// <summary>当前实际输入的密码（明文显示与普通模式共用同一份内容）。</summary>
+    private string CurrentPassword => ChkShowPassword.IsChecked == true
+        ? TxtPasswordPlain.Text : TxtPassword.Password;
+
     private void ChkShowPassword_Changed(object sender, RoutedEventArgs e)
     {
-        TxtPassword.PasswordChar = ChkShowPassword.IsChecked == true ? '\0' : '●';
+        // WPF PasswordBox 无法通过 PasswordChar='\0' 显示明文（会变成空白），
+        // 因此切换为独立的明文 TextBox 并保持内容同步。
+        if (ChkShowPassword.IsChecked == true)
+        {
+            TxtPasswordPlain.Text = TxtPassword.Password;
+            TxtPassword.Visibility = Visibility.Collapsed;
+            TxtPasswordPlain.Visibility = Visibility.Visible;
+            TxtPasswordPlain.Focus();
+            TxtPasswordPlain.CaretIndex = TxtPasswordPlain.Text.Length;
+        }
+        else
+        {
+            TxtPassword.Password = TxtPasswordPlain.Text;
+            TxtPasswordPlain.Clear();
+            TxtPasswordPlain.Visibility = Visibility.Collapsed;
+            TxtPassword.Visibility = Visibility.Visible;
+            TxtPassword.Focus();
+        }
     }
 
     private void BtnTestCred_Click(object sender, RoutedEventArgs e)
@@ -270,21 +315,6 @@ public partial class MainWindow : Window
         RefreshAll();
     }
 
-    private void BtnResetPan_Click(object sender, RoutedEventArgs e)
-    {
-        if (!EnsureAdminOrElevate("--install")) return;
-        var r = InstallationService.ResetPanAdapter();
-        MessageBox.Show(r.Message, "修复蓝牙连接", MessageBoxButton.OK,
-            r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-        App.Log.Info(r.Message);
-    }
-
-    private void BtnOpenFolder_Click(object sender, RoutedEventArgs e)
-    {
-        try { Process.Start(new ProcessStartInfo(AppConfig.DataDir) { UseShellExecute = true }); }
-        catch (Exception ex) { MessageBox.Show(ex.Message); }
-    }
-
     private void RefreshAll()
     {
         if (!_uiReady) return;
@@ -347,8 +377,10 @@ public partial class MainWindow : Window
         AuthorizedList.ItemsSource = App.Config.AuthorizedDevices.ToList();
         EmptyAuthHint.Visibility = App.Config.AuthorizedDevices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var authMacs = App.Config.AuthorizedDevices.Select(d => d.NormalizedMac).ToHashSet();
+        bool onlyPhones = App.Config.OnlyShowPhonesAndWearables;
         var list = App.Monitor.Devices
             .Where(d => !authMacs.Contains(d.NormalizedMacKey()))
+            .Where(d => !onlyPhones || d.IsPhoneOrWearable)
             .OrderByDescending(d => d.Connected).ThenByDescending(d => d.Paired)
             .ThenByDescending(d => d.Rssi).ToList();
         DiscoveredList.ItemsSource = list;
