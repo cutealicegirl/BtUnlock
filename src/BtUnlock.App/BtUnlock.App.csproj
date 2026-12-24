@@ -10,16 +10,28 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>3.0.0</Version>
+    <Version>5.5.5</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\avatar\*.png" />
+    <Resource Include="Assets\theme-icons\*.ico" />
+    <Resource Include="Assets\theme-bg\*.jpg" />
     <Resource Include="Assets\app.png" />
     <Resource Include="Assets\tray-blue.ico" />
     <Resource Include="Assets\tray-green.ico" />
+    <Resource Include="Assets\tray-amber.ico" />
+    <Resource Include="Assets\tray-red.ico" />
     <Resource Include="Assets\tray-gray.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 随发布目录输出，供安装器复制到程序目录：凭据提供程序读取头像与磁贴 BGRA、快捷方式读取主题 ICO -->
+    <None Include="Assets\avatar\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\theme-icons\*.ico" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\theme-bg\*.jpg" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Assets\tile-badges\*.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

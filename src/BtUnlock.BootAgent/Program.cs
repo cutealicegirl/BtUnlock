@@ -52,21 +52,23 @@ internal static class Program
             {
                 log.Error("后台监控循环异常：" + ex.Message);
             }
-            Thread.Sleep(2000);
+            Thread.Sleep(1000);
         }
     }
 
-    private static DateTime _lastCfgWrite = DateTime.MinValue;
+    private static string _lastCfgSig = "";
 
+    /// <summary>只在实际设置变化时重建监控；识别耗时统计写入不触发重建，避免打断解锁检测。</summary>
     private static bool ShouldReloadConfig()
     {
         try
         {
-            var writeTime = File.GetLastWriteTimeUtc(AppConfig.ConfigPath);
-            if (_lastCfgWrite == DateTime.MinValue) { _lastCfgWrite = writeTime; return false; }
-            if (writeTime > _lastCfgWrite)
+            var sig = AppConfig.SettingsSignature();
+            if (sig == "") return false;
+            if (_lastCfgSig == "") { _lastCfgSig = sig; return false; }
+            if (sig != _lastCfgSig)
             {
-                _lastCfgWrite = writeTime;
+                _lastCfgSig = sig;
                 return true;
             }
         }

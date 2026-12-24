@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <cwctype>
 #include <fstream>
 #include <shlwapi.h>
+#include <wincodec.h>
 #include <sstream>
 #include <vector>
 
@@ -58,6 +60,7 @@ static const IID IID_IClassFactoryLocal =
     { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
 
 static long g_cRefDll = 0;
+static HMODULE g_hModule = nullptr;
 
 // ============================ 工具函数 ============================
 
@@ -72,9 +75,26 @@ static std::wstring ToWide(const std::string& utf8)
 
 static std::string ReadAllBytes(const std::wstring& path)
 {
-    std::ifstream f(path.c_str(), std::ios::binary);
-    if (!f) return {};
-    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    // 用 Win32 CreateFileW 而非 std::ifstream：MinGW libstdc++ 对 wchar_t* 路径的
+    // 支持不稳定，且在 LogonUI 安全桌面下 std::ifstream 打开宽字符路径可能失败，
+    // 导致锁屏磁贴始终回退经典绿锁。CreateFileW 与 CpLog 写日志同源，已被证明在
+    // LogonUI 下可用。
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::string out;
+    out.resize(64 * 1024);
+    size_t used = 0;
+    DWORD rd = 0;
+    while (ReadFile(h, &out[used], (DWORD)(out.size() - used), &rd, nullptr) && rd > 0)
+    {
+        used += rd;
+        if (used == out.size()) out.resize(out.size() * 2);
+    }
+    CloseHandle(h);
+    out.resize(used);
+    return out;
 }
 
 bool DpapiDecryptUtf8(const std::wstring& path, std::string& outUtf8)
@@ -200,14 +220,25 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     JsonGetString(json, "State", info.state);
     JsonGetBool(json, "AutoSubmit", info.autoSubmit);
     JsonGetBool(json, "Enabled", info.enabled);
+    JsonGetBool(json, "RadioOk", info.radioOk);
     JsonGetLongLong(json, "Timestamp", info.timestamp);
+    info.signalAt = 0;
+    JsonGetLongLong(json, "SignalAt", info.signalAt);
     long long now = (long long)time(nullptr);
     long long age = now - info.timestamp;
     // 注意：AutoSubmit=false 不是“凭据无效”，而是“手机在场、显示磁贴但等待用户点击解锁”。
     // 是否自动提交由 GetCredentialCount 的 pbAutoLogonWithDefault 决定，这里只校验 Enabled。
-    if (!info.enabled) return false;
+    // RadioOk 由写入方实测蓝牙无线电后给出；缺失（旧格式快照）或 false 一律拒绝，
+    // 防止系统蓝牙关闭时凭缓存的「在场」快照放行解锁。
+    if (!info.enabled || !info.radioOk) return false;
     if (info.state != L"Present" || info.mac.empty()) return false;
     if (info.timestamp <= 0 || age > maxAgeSec || age < -30) return false;
+    // 独立于客户端状态机的最后一道闸门：只接受 8 秒内真实收到过授权手机射频信号
+    // （BLE 广播 / 有效 RSSI 采样）的快照。手机蓝牙关闭后该时间戳立即停止更新，
+    // 快照即使仍写着 Present、Enabled=true 也无法通过 GetSerialization。
+    // 旧格式快照没有 SignalAt（解析为 0）时同样拒绝，保证 fail-closed。
+    long long signalAge = now - info.signalAt;
+    if (info.signalAt <= 0 || signalAge > 8 || signalAge < -30) return false;
     return true;
 }
 
@@ -244,6 +275,51 @@ bool GetHintText(std::wstring& hint)
     return JsonGetString(json, "LockScreenHintText", hint);
 }
 
+// 检测开关状态由客户端写入 config.json，锁屏 / 解锁界面每轮复检都会读取，
+// 关闭后无需等待在场快照过期即可立即显示重点提示并阻止提交解锁
+bool IsDetectionPaused()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    bool paused = false;
+    return JsonGetBool(json, "Paused", paused) && paused;
+}
+
+// 配置闸门：即使存在一份「在场」快照，也必须由 config.json 明确允许才可能解锁。
+// 检测关闭、未启用自动解锁或后台检测被禁用时一律拒绝；配置不可读时保守拒绝。
+bool ReadConfigGate()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    if (json.empty()) return false;
+    bool paused = false, autoUnlock = false, enabled = false;
+    if (!JsonGetBool(json, "AutoUnlock", autoUnlock)) return false;
+    if (!JsonGetBool(json, "Enabled", enabled)) return false;
+    JsonGetBool(json, "Paused", paused); // 旧配置可能没有该字段，默认视为未暂停
+    return !paused && autoUnlock && enabled;
+}
+
+// 读取快照中的 RadioOk（不校验时效），用于把「蓝牙适配器不可用」与普通等待区分开并重点提示。
+// 旧格式快照没有该字段时返回 false，避免误报蓝牙未开启。
+bool LoadRadioOff(bool& radioOff)
+{
+    radioOff = false;
+    std::string json;
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) return false;
+    bool radioOk = false;
+    if (!JsonGetBool(json, "RadioOk", radioOk)) return false;
+    radioOff = !radioOk;
+    return true;
+}
+
+// 读取快照中的 Reconnecting：仅用于在锁屏界面显示「正在重连确认」的实际状态，
+// 绝不参与放行解锁（放行仍由 LoadPresence 的 Present + SignalAt 8 秒时效闸门决定）。
+bool LoadReconnecting(bool& reconnecting)
+{
+    reconnecting = false;
+    std::string json;
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) return false;
+    return JsonGetBool(json, "Reconnecting", reconnecting);
+}
+
 // 锁屏界面多语言文案（与客户端语言设置同步：zh / en / ja）
 struct CpStrings
 {
@@ -259,6 +335,16 @@ struct CpStrings
     const wchar_t* errNoPwd;
     const wchar_t* errPkg;
     const wchar_t* errReport;
+    // 检测关闭时的重点提示：磁贴标题、状态行与提交反馈三处同步醒目呈现
+    const wchar_t* pausedTitle;
+    const wchar_t* pausedStatus;
+    const wchar_t* pausedFail;
+    // 电脑蓝牙未开启 / 适配器不可用时的重点提示：磁贴标题、状态行与提交反馈
+    const wchar_t* radioOffTitle;
+    const wchar_t* radioOffStatus;
+    const wchar_t* radioOffFail;
+    // 信号暂时丢失、正在做判离线前重连确认时的实际状态提示（不放行解锁）
+    const wchar_t* reconnectStatus;
 };
 
 static const CpStrings kCpZh = {
@@ -268,7 +354,14 @@ static const CpStrings kCpZh = {
     L"等待设备靠近…（也可直接用密码登录）",
     L"设备不在附近或尚未保存密码，请使用密码或 PIN 登录",
     L"尚未保存 Windows 登录密码，请打开蓝牙锁完成设置",
-    L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录"
+    L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录",
+    L"蓝牙锁 · 蓝牙检测已关闭",
+    L"⚠ 蓝牙检测已关闭：现在无法用蓝牙解锁，也不会自动锁屏。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"蓝牙锁 · 电脑蓝牙未开启",
+    L"⚠ 电脑蓝牙未开启：无法检测设备，也无法用蓝牙解锁或自动锁屏。请用密码登录，进入桌面后开启电脑蓝牙",
+    L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙",
+    L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）"
 };
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
@@ -279,7 +372,14 @@ static const CpStrings kCpEn = {
     L"Device not nearby or no password saved. Use your password or PIN",
     L"No Windows password saved. Open Bluetooth Lock to finish setup",
     L"Automatic unlock unavailable. Please use your password",
-    L"Automatic unlock failed. Please use your password"
+    L"Automatic unlock failed. Please use your password",
+    L"Bluetooth Lock · Detection OFF",
+    L"⚠ Detection is OFF: Bluetooth unlock and auto-lock are unavailable. Use your password, then turn detection back on.",
+    L"Detection is OFF. Use your password, then turn Bluetooth detection back on.",
+    L"Bluetooth Lock · PC Bluetooth is off",
+    L"⚠ PC Bluetooth is off: devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
+    L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth.",
+    L"Signal temporarily lost · Reconnecting to trusted device… (you can still use your password)"
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
@@ -291,7 +391,14 @@ static const CpStrings kCpJa = {
     L"デバイスが近くにない、またはパスワードが未保存です。パスワードまたは PIN をご利用ください",
     L"Windows パスワードが未保存です。Bluetooth Lock で設定を完了してください",
     L"自動ロック解除を利用できません。パスワードでログインしてください",
-    L"自動ロック解除に失敗しました。パスワードでログインしてください"
+    L"自動ロック解除に失敗しました。パスワードでログインしてください",
+    L"Bluetooth Lock · 検出オフ",
+    L"⚠ Bluetooth 検出はオフです：Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、検出を再度オンにしてください",
+    L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください",
+    L"Bluetooth Lock · PC の Bluetooth がオフ",
+    L"⚠ PC の Bluetooth がオフです：デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"信号が一時的に途切れました · 登録済みデバイスに再接続中…（パスワードでもログインできます）"
 };
 
 static const CpStrings& GetCpStrings()
@@ -505,6 +612,176 @@ HBITMAP CreateBluetoothBadge(int size)
     return out;
 }
 
+template <typename T>
+struct CpComHolder
+{
+    T* p = nullptr;
+    ~CpComHolder() { if (p) p->Release(); }
+    T* operator->() const { return p; }
+};
+
+// 仅用于锁屏磁贴绘图的主题编号读取；绝不参与在场判定、配置闸门或解锁放行。
+static std::wstring ReadThemeIdForBadge()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    std::wstring id;
+    if (!JsonGetString(json, "ThemeId", id)) return L"05";
+    if (id.size() == 1) id = std::wstring(L"0") + id;
+    if (id.size() != 2 || id[0] != L'0' || id[1] < L'0' || id[1] > L'9') return L"05";
+    // 合法范围 00..11；其余回落默认 05
+    if (id[0] == L'1' && id[1] > L'1') return L"05";
+    return id;
+}
+
+// 锁屏「蓝牙锁」磁贴图标：按当前主题从安装目录直读预渲染的 192x192 32bpp 预乘 BGRA 贴图
+// （Assets\tile-badges\tile-XX.bin，00 原生 / 01..11 蓝牙娘），全程不依赖 WIC / COM，
+// 避免 LogonUI 安全桌面下 WIC 不可用导致磁贴始终停留在经典绿锁。
+// 读取失败时再尝试 WIC 解码头像 PNG，最终回退经典绿色挂锁；不改动任何解锁与安全逻辑。
+static HBITMAP CreateThemeBadge(int size)
+{
+    wchar_t path[MAX_PATH]{};
+    if (g_hModule)
+    {
+        DWORD n = GetModuleFileNameW(g_hModule, path, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) PathRemoveFileSpecW(path);
+    }
+    if (!path[0])
+    {
+        GetModuleFileNameW(nullptr, path, MAX_PATH);
+        PathRemoveFileSpecW(path);
+    }
+    const std::wstring themeId = ReadThemeIdForBadge();
+
+    // 首选：预渲染原始 BGRA，LogonUI 下零 COM 依赖，切换主题后立即生效
+    const int kTileSize = 192;
+    wchar_t rawPath[MAX_PATH];
+    // 不能用 PathAppendW 拼接文件名片段：它会在每段前自动补 '\\'，
+    // 把 tile- + 01 + .bin 拼成 tile-\01\.bin。直接用 swprintf 一次成型。
+    swprintf(rawPath, MAX_PATH, L"%s\\Assets\\tile-badges\\tile-%s.bin", path, themeId.c_str());
+    std::string raw = ReadAllBytes(rawPath);
+    CpLog("tile badge: path=%ls exists=%d raw=%zu", rawPath, (int)PathFileExistsW(rawPath), raw.size());
+    if (raw.size() == (size_t)kTileSize * (size_t)kTileSize * 4)
+    {
+        // 按 LogonUI 请求的尺寸输出（高 DPI 下 size != 192），直接对预乘 BGRA 做双线性缩放，
+        // 避免返回固定 192x192 导致高 DPI 磁贴被拉伸或拒绝。
+        BITMAPV4HEADER v4{};
+        v4.bV4Size = sizeof(BITMAPV4HEADER);
+        v4.bV4Width = size;
+        v4.bV4Height = -size;
+        v4.bV4Planes = 1;
+        v4.bV4BitCount = 32;
+        v4.bV4V4Compression = BI_BITFIELDS;
+        v4.bV4RedMask = 0x00FF0000;
+        v4.bV4GreenMask = 0x0000FF00;
+        v4.bV4BlueMask = 0x000000FF;
+        v4.bV4AlphaMask = 0xFF000000;
+        v4.bV4CSType = LCS_sRGB;
+        void* obits = nullptr;
+        HBITMAP tile = CreateDIBSection(nullptr, reinterpret_cast<BITMAPINFO*>(&v4),
+                                        DIB_RGB_COLORS, &obits, nullptr, 0);
+        if (tile && obits)
+        {
+            const BYTE* src = reinterpret_cast<const BYTE*>(raw.data());
+            BYTE* dst = reinterpret_cast<BYTE*>(obits);
+            if (size == kTileSize)
+            {
+                memcpy(dst, src, raw.size());
+            }
+            else
+            {
+                for (int y = 0; y < size; ++y)
+                {
+                    double gy = (y + 0.5) * kTileSize / size - 0.5;
+                    int y0 = std::max(0, std::min(kTileSize - 1, (int)floor(gy)));
+                    int y1 = std::min(kTileSize - 1, y0 + 1);
+                    double wy = std::max(0.0, std::min(1.0, gy - y0));
+                    for (int x = 0; x < size; ++x)
+                    {
+                        double gx = (x + 0.5) * kTileSize / size - 0.5;
+                        int x0 = std::max(0, std::min(kTileSize - 1, (int)floor(gx)));
+                        int x1 = std::min(kTileSize - 1, x0 + 1);
+                        double wx = std::max(0.0, std::min(1.0, gx - x0));
+                        const BYTE* p00 = src + ((size_t)y0 * kTileSize + x0) * 4;
+                        const BYTE* p10 = src + ((size_t)y0 * kTileSize + x1) * 4;
+                        const BYTE* p01 = src + ((size_t)y1 * kTileSize + x0) * 4;
+                        const BYTE* p11 = src + ((size_t)y1 * kTileSize + x1) * 4;
+                        BYTE* q = dst + ((size_t)y * size + x) * 4;
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            double top = p00[c] * (1.0 - wx) + p10[c] * wx;
+                            double bot = p01[c] * (1.0 - wx) + p11[c] * wx;
+                            q[c] = (BYTE)(top * (1.0 - wy) + bot * wy + 0.5);
+                        }
+                    }
+                }
+            }
+            CpLog("tile badge: theme=%ls size=%d src=raw", themeId.c_str(), size);
+            return tile;
+        }
+        if (tile) DeleteObject(tile);
+    }
+    CpLog("tile badge: theme=%ls size=%d src=fallback (raw=%zu)", themeId.c_str(), size, raw.size());
+
+    // 兼容回退：旧版本没有 tile-badges 时仍可用 WIC 解码 PNG
+    wchar_t pngPath[MAX_PATH];
+    swprintf(pngPath, MAX_PATH, L"%s\\Assets\\avatar\\avatar-%s.png", path, themeId.c_str());
+    if (!PathFileExistsW(pngPath)) return CreateBluetoothBadge(size);
+
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    bool coOwner = SUCCEEDED(co);
+    HBITMAP out = nullptr;
+    do
+    {
+        CpComHolder<IWICImagingFactory> factory;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(&factory.p)))) break;
+        CpComHolder<IWICStream> stream;
+        if (FAILED(factory->CreateStream(&stream.p))) break;
+        if (FAILED(stream->InitializeFromFilename(pngPath, GENERIC_READ))) break;
+        CpComHolder<IWICBitmapDecoder> decoder;
+        if (FAILED(factory->CreateDecoderFromStream(stream.p, nullptr,
+                                                    WICDecodeMetadataCacheOnDemand, &decoder.p))) break;
+        CpComHolder<IWICBitmapFrameDecode> frame;
+        if (FAILED(decoder->GetFrame(0, &frame.p))) break;
+        CpComHolder<IWICFormatConverter> conv;
+        if (FAILED(factory->CreateFormatConverter(&conv.p))) break;
+        if (FAILED(conv->Initialize(frame.p, GUID_WICPixelFormat32bppPBGRA,
+                                    WICBitmapDitherTypeNone, nullptr, 0,
+                                    WICBitmapPaletteTypeCustom))) break;
+        CpComHolder<IWICBitmapScaler> scaler;
+        if (FAILED(factory->CreateBitmapScaler(&scaler.p))) break;
+        if (FAILED(scaler->Initialize(conv.p, (UINT)size, (UINT)size,
+                                      WICBitmapInterpolationModeFant))) break;
+
+        BITMAPV4HEADER v4{};
+        v4.bV4Size = sizeof(BITMAPV4HEADER);
+        v4.bV4Width = size;
+        v4.bV4Height = -size;
+        v4.bV4Planes = 1;
+        v4.bV4BitCount = 32;
+        v4.bV4V4Compression = BI_BITFIELDS;
+        v4.bV4RedMask = 0x00FF0000;
+        v4.bV4GreenMask = 0x0000FF00;
+        v4.bV4BlueMask = 0x000000FF;
+        v4.bV4AlphaMask = 0xFF000000;
+        v4.bV4CSType = LCS_sRGB;
+        void* obits = nullptr;
+        out = CreateDIBSection(nullptr, reinterpret_cast<BITMAPINFO*>(&v4),
+                               DIB_RGB_COLORS, &obits, nullptr, 0);
+        if (!out) break;
+        memset(obits, 0, (size_t)size * (size_t)size * 4);
+        if (FAILED(scaler->CopyPixels(nullptr, (UINT)size * 4,
+                                      (UINT)size * (UINT)size * 4,
+                                      reinterpret_cast<BYTE*>(obits))))
+        {
+            DeleteObject(out);
+            out = nullptr;
+        }
+    } while (false);
+    if (coOwner) CoUninitialize();
+    return out ? out : CreateBluetoothBadge(size);
+}
+
 static void AppendPaddedWide(std::vector<BYTE>& buf, const std::wstring& s)
 {
     size_t bytes = (s.size() + 1) * sizeof(wchar_t);
@@ -652,11 +929,15 @@ public:
         if (!pcpfs || !pcpfis || dwFieldID >= 4) return E_INVALIDARG;
         // 提交按钮仅在选中 BtUnlock 磁贴时显示，避免干扰其他登录方式
         *pcpfs = (dwFieldID == 3) ? CPFS_DISPLAY_IN_SELECTED_TILE : CPFS_DISPLAY_IN_BOTH;
-        *pcpfis = CPFIS_NONE;
+        // 关键：本磁贴没有任何可编辑输入框，若提交按钮不取得焦点，LogonUI 会把
+        // Enter / 空格交给磁贴列表或默认密码框，永远不会调用 GetSerialization，
+        // 表现为「键盘按 Enter / 空格无法解锁」。CPFIS_FOCUSED 让提交按钮成为
+        // 键盘默认目标，Enter 与空格即可激活提交，与鼠标左键点击等价。
+        *pcpfis = (dwFieldID == 3) ? CPFIS_FOCUSED : CPFIS_NONE;
         return S_OK;
     }
     STDMETHODIMP GetStringValue(DWORD dwFieldID, PWSTR* ppwsz) override;
-    // 0 = 磁贴图标（绿色挂锁 + 白色蓝牙符文）
+    // 0 = 磁贴图标（跟随当前主题；读取失败时回退经典绿色挂锁）
     STDMETHODIMP GetBitmapValue(DWORD dwFieldID, HBITMAP* phbmp) override
     {
         if (!phbmp) return E_POINTER;
@@ -669,7 +950,7 @@ public:
             ReleaseDC(nullptr, sdc);
             if (dpi >= 96 && dpi <= 480) sz = MulDiv(192, dpi, 96);
         }
-        *phbmp = CreateBluetoothBadge(sz);
+        *phbmp = CreateThemeBadge(sz);
         return *phbmp ? S_OK : E_FAIL;
     }
     STDMETHODIMP GetCheckboxValue(DWORD, BOOL*, PWSTR*) override { return E_NOTIMPL; }
@@ -724,6 +1005,8 @@ public:
     {
         return m_ready.load() && (GetTickCount64() - m_lastFailTick.load() >= kFailCooldownMs);
     }
+    bool IsDetectionPausedNow() const { return m_detectionPaused.load(); }
+    bool IsRadioOffNow() const { return m_radioOff.load(); }
     bool CanAutoSubmit() const { return IsPresenceReady() && m_autoSubmit.load(); }
     // 自动提交 = （手机靠近 且 配置开启全自动提交）或 用户刚点了「立即解锁」
     bool ShouldAutoLogonNow() const { return CanAutoSubmit() || m_submitRequested.load(); }
@@ -760,13 +1043,16 @@ public:
     std::wstring ComputeStatusText() const
     {
         const auto& s = GetCpStrings();
+        // 检测关闭与电脑蓝牙未开启都属于能力不可用，必须优先于失败冷却、拒绝提示与等待文案醒目常驻
+        if (m_detectionPaused.load()) return s.pausedStatus;
+        if (m_radioOff.load()) return s.radioOffStatus;
         ULONGLONG now = GetTickCount64();
         if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
             return s.fail;
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return s.denied;
         if (!m_ready.load())
-            return s.waitDevice;
+            return m_reconnecting.load() ? s.reconnectStatus : s.waitDevice;
         if (m_autoSubmit.load())
             return s.autoUnlocking;
         // 提交按钮支持鼠标左键、Enter 与空格三种方式，文案统一为「提交解锁」
@@ -868,8 +1154,11 @@ public:
             { CPFT_SUBMIT_BUTTON, false, true }
         };
         const auto& s = GetCpStrings();
+        // 检测关闭时磁贴标题本身也换成醒目标题，锁屏与解锁界面在磁贴列表中即可看到
+        const wchar_t* normalTitle = m_detectionPaused.load() ? s.pausedTitle
+            : (m_radioOff.load() ? s.radioOffTitle : s.title);
         const wchar_t* label = fields[dwIndex].isWaiting ? s.waiting
-            : (fields[dwIndex].isSubmit ? s.submit : s.title);
+            : (fields[dwIndex].isSubmit ? s.submit : normalTitle);
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
         ZeroMemory(fd, sizeof(*fd));
@@ -889,9 +1178,20 @@ private:
     void Evaluate()
     {
         if (m_cpus != CPUS_LOGON && m_cpus != CPUS_UNLOCK_WORKSTATION) return;
+        // 每 400ms 复检检测开关、配置闸门与蓝牙无线电状态；任一不满足时立即屏蔽解锁并显示重点提示
+        bool paused = IsDetectionPaused();
+        m_detectionPaused.store(paused);
+        bool gateOk = ReadConfigGate();
+        bool radioOff = false;
+        LoadRadioOff(radioOff);
+        m_radioOff.store(radioOff);
+        bool reconnecting = false;
+        LoadReconnecting(reconnecting);
+        m_reconnecting.store(reconnecting && !paused && !radioOff);
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
-        bool ready = presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
+        bool ready = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
+        if (paused || radioOff) ready = false;
         m_autoSubmit.store(pr.autoSubmit);
         ULONGLONG now = GetTickCount64();
         bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
@@ -904,12 +1204,14 @@ private:
         }
         m_ready.store(ready);
         uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
-                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u);
+                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u) |
+                       (radioOff ? 32u : 0u) | (gateOk ? 0u : 64u) |
+                       (m_reconnecting.load() ? 128u : 0u);
         if (sig != m_lastSig.exchange(sig))
         {
-            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d mac=%s",
+            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d mac=%s",
                   sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
-                  ToUtf8(pr.mac).c_str());
+                  (int)paused, (int)radioOff, (int)gateOk, ToUtf8(pr.mac).c_str());
             if (presenceOk && !IsMacAuthorized(pr.mac))
                 CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
             if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
@@ -924,7 +1226,8 @@ private:
             CpLog("worker thread started");
             while (!m_stop.load())
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁的等待
+                std::this_thread::sleep_for(std::chrono::milliseconds(400));
                 Evaluate();
             }
             CpLog("worker thread exited");
@@ -952,6 +1255,9 @@ private:
     CBtUnlockCredential* m_pCred = nullptr;
     std::atomic<bool> m_visible{ false };
     std::atomic<bool> m_ready{ false };
+    std::atomic<bool> m_detectionPaused{ false };
+    std::atomic<bool> m_radioOff{ false };
+    std::atomic<bool> m_reconnecting{ false };
     std::atomic<bool> m_autoSubmit{ true };
     std::atomic<bool> m_submitRequested{ false };
     std::atomic<ULONGLONG> m_deniedTick{ 0 };
@@ -977,7 +1283,10 @@ STDMETHODIMP CBtUnlockCredential::SetSelected(BOOL* pbAutoLogon)
 STDMETHODIMP CBtUnlockCredential::CommandLinkClicked(DWORD dwFieldID)
 {
     CpLog("CommandLinkClicked field=%lu", (unsigned long)dwFieldID);
-    if (dwFieldID == 3) m_pProvider->OnUnlockLinkClicked();
+    // CPFT_SUBMIT_BUTTON 的鼠标左键 / Enter / 空格激活由 LogonUI 派发到此处。
+    // 不限制字段 ID：不同版本的 LogonUI 可能传入相邻字段 ID，硬编码 3 会丢掉
+    // 键盘提交请求，导致按键无反应。
+    m_pProvider->OnUnlockLinkClicked();
     return S_OK;
 }
 
@@ -986,8 +1295,11 @@ STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
     if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
     const auto& s = GetCpStrings();
     std::wstring text;
-    if (dwFieldID == 0) text = s.title;
-    else if (dwFieldID == 1) text = s.title;
+    // 标题与状态行同步呈现检测关闭 / 蓝牙未开启的重点提示
+    const wchar_t* title = m_pProvider->IsDetectionPausedNow() ? s.pausedTitle
+        : (m_pProvider->IsRadioOffNow() ? s.radioOffTitle : s.title);
+    if (dwFieldID == 0) text = title;
+    else if (dwFieldID == 1) text = title;
     else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
     else text = s.submit;
     return SHStrDupW(text.c_str(), ppwsz);
@@ -1005,6 +1317,23 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     ZeroMemory(pcpcs, sizeof(*pcpcs));
     bool submitReq = m_pProvider->ConsumeSubmitRequest();
     CpLog("GetSerialization called (userClick=%d)", (int)submitReq);
+
+    // 提交瞬间直接复核配置闸门与无线电状态，不依赖 worker 的 400ms 更新：
+    // 检测关闭、未启用自动解锁或电脑蓝牙未开启时一律拒绝，并给出对应的恢复方式
+    bool gateNow = ReadConfigGate();
+    bool pausedNow = m_pProvider->IsDetectionPausedNow();
+    bool radioOffNow = m_pProvider->IsRadioOffNow();
+    if (!gateNow || pausedNow || radioOffNow)
+    {
+        CpLog("GetSerialization blocked: gate=%d paused=%d radioOff=%d",
+              (int)gateNow, (int)pausedNow, (int)radioOffNow);
+        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+        const wchar_t* msg = pausedNow ? GetCpStrings().pausedFail
+            : (radioOffNow ? GetCpStrings().radioOffFail : GetCpStrings().errNoDevice);
+        SHStrDupW(msg, ppszOptionalStatusText);
+        *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        return S_OK;
+    }
 
     PresenceInfo pr;
     CredInfo cred;
@@ -1172,6 +1501,10 @@ EXTERN_C HRESULT STDAPICALLTYPE DllUnregisterServer()
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
 {
-    if (reason == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(hModule);
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        g_hModule = hModule;
+        DisableThreadLibraryCalls(hModule);
+    }
     return TRUE;
 }

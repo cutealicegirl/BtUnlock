@@ -19,3 +19,11 @@ scripts/dpapitest/*.bin
 *.user
 *.suo
 .workbuddy/
+
+# local design concepts & temporary probes
+bluetooth-girl-concepts/
+icon-concepts/
+scripts/generated-zzz/
+scripts/_*
+scripts/*.miora
+.probe*/

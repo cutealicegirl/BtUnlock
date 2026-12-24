@@ -2,28 +2,32 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="蓝牙锁 · 手机蓝牙靠近解锁" Height="800" Width="1020" MinHeight="640" MinWidth="900"
-        Icon="pack://application:,,,/Assets/app.ico"
+        Icon="pack://application:,,,/Assets/theme-icons/theme-05.ico"
         WindowStartupLocation="CenterScreen" Background="Transparent"
+        Foreground="{DynamicResource TextMain}"
         FontFamily="Microsoft YaHei UI, Segoe UI">
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="196"/>
+            <ColumnDefinition Width="204"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
 
         <!-- 可自定义背景层（纯色 / 图片 + 透明度），置于所有内容之下 -->
         <Border x:Name="BgLayer" Grid.ColumnSpan="2" Background="{StaticResource Bg}"/>
+        <!-- 自适应对比度层：仅按图片明暗叠加极淡的黑/白统一层，不产生分区框或底色，
+             让悬浮文字在任意图片上都保持足够对比度 -->
+        <Border x:Name="ContrastLayer" Grid.ColumnSpan="2" IsHitTestVisible="False" Background="Transparent"/>
 
         <!-- 左侧导航 -->
         <Border Grid.Column="0" Background="{DynamicResource SidebarBg}" BorderBrush="{DynamicResource Border}"
                 BorderThickness="0,0,1,0" Padding="13,18">
             <StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="4,0,0,24">
-                    <Image Width="32" Height="32" VerticalAlignment="Center"
-                           Source="pack://application:,,,/Assets/app.png" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <Image x:Name="ImgLogo" Width="32" Height="32" VerticalAlignment="Center"
+                           Source="pack://application:,,,/Assets/avatar/avatar-05.png" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel Margin="9,0,0,0">
-                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
-                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="9.5" Foreground="{DynamicResource SideTextSub}"/>
+                        <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="16.5" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
+                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="10" Foreground="{DynamicResource SideTextSub}"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -31,28 +35,31 @@
                 <Button x:Name="NavDevices" Uid="nav_devices" Content="授权设备" Tag="1" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavSecurity" Uid="nav_security" Content="解锁设置" Tag="2" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
                 <Button x:Name="NavInstall" Uid="nav_install" Content="安装与卸载" Tag="3" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
-                <Button x:Name="NavHelp" Uid="nav_help" Content="使用说明" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavAppearance" Uid="nav_appearance" Content="外观与语言" Tag="4" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
+                <Button x:Name="NavHelp" Uid="nav_help" Content="使用说明" Tag="5" Style="{StaticResource NavBtn}" Click="Nav_Click"/>
 
-                <Border Margin="5,22,5,0" Padding="10" Background="{DynamicResource SideChipBg}" CornerRadius="9">
-                    <StackPanel>
-                        <TextBlock Uid="sidebar_tip" Text="手机不用装 App" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SideTipAccent}"/>
-                        <TextBlock Uid="sidebar_tip_sub" Text="靠近提交解锁，离开自动锁屏" FontSize="9.5" Foreground="{DynamicResource SideTipSub}" TextWrapping="Wrap" Margin="0,4,0,0"/>
-                    </StackPanel>
+                <!-- 侧栏宣传语：左侧强调竖条 + 主副字号层级，轻量不喧宾夺主 -->
+                <Border Margin="5,22,5,0" Padding="10,10,9,10" Background="{DynamicResource SideChipBg}" CornerRadius="8">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="3"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Width="3" CornerRadius="1.5" VerticalAlignment="Stretch" Margin="0,1,9,1"
+                                Background="{DynamicResource SideTipAccent}"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <TextBlock Uid="sidebar_slogan" Text="手机靠近即解锁" FontSize="12.5" FontWeight="SemiBold"
+                                       LineHeight="19" TextWrapping="Wrap" Foreground="{DynamicResource SideTipAccent}"/>
+                            <TextBlock Uid="sidebar_slogan_sub" Text="手机端无需安装 App" FontSize="9.5"
+                                       LineHeight="14" TextWrapping="Wrap" Foreground="{DynamicResource SideTipSub}"
+                                       Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Grid>
                 </Border>
 
-                <StackPanel Margin="5,16,5,0">
-                    <TextBlock Text="Language / 语言 / 言語" FontSize="9.5" Foreground="{DynamicResource SideTextSub}" Margin="2,0,0,5"/>
-                    <ComboBox x:Name="CmbLanguage" SelectionChanged="CmbLanguage_Changed"
-                              Style="{StaticResource CompactCombo}" Width="112" HorizontalAlignment="Left" Height="25" FontSize="10.5">
-                        <ComboBoxItem Content="中文" Tag="zh"/>
-                        <ComboBoxItem Content="English" Tag="en"/>
-                        <ComboBoxItem Content="日本語" Tag="ja"/>
-                    </ComboBox>
-                </StackPanel>
-
-                <Border Margin="5,10,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
+                <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v3.0.0" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v5.5.5" FontSize="9.5" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -71,8 +78,32 @@
             <TabItem>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="overview_title" Text="当前状态" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Uid="overview_sub" Text="查看授权设备是否在附近，以及自动解锁是否已就绪" Style="{StaticResource Label}" Margin="0,0,0,18"/>
+                        <TextBlock Uid="overview_title" Text="当前状态" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" Foreground="{DynamicResource TextMain}"/>
+
+                        <!-- 检测关闭时的重点提示：置顶醒目横幅 + 一键恢复，图片背景模式下也保持琥珀底色 -->
+                        <Border x:Name="PausedBanner" Style="{StaticResource CardStyle}" Margin="0,0,0,14"
+                                Background="{DynamicResource AlertBg}" BorderBrush="{DynamicResource WarnBorder}"
+                                Visibility="Collapsed">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="⚠" FontSize="19" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource WarnFg}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="BannerTitle" Uid="paused_banner_title" Text="蓝牙检测已关闭" FontSize="13.5"
+                                               FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}"/>
+                                    <TextBlock x:Name="BannerText" Uid="paused_banner_text" FontSize="11.5" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource WarnText}" Margin="0,4,0,0"
+                                               Text="检测关闭期间不会自动锁屏，锁屏界面也无法用蓝牙解锁。请重新开启「蓝牙检测」。"/>
+                                </StackPanel>
+                                <Button x:Name="BtnResumeDetection" Grid.Column="2" Uid="paused_banner_btn"
+                                        Content="立即开启检测" Style="{StaticResource PrimaryBtn}" Padding="12,7"
+                                        VerticalAlignment="Center" Margin="12,0,0,0" Click="BtnResumeDetection_Click"/>
+                            </Grid>
+                        </Border>
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <Grid>
@@ -82,16 +113,23 @@
                                 </Grid.ColumnDefinitions>
                                 <Ellipse x:Name="StatusDot" Width="18" Height="18" Fill="#94A3B8" VerticalAlignment="Top" Margin="0,4,18,0"/>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock x:Name="StatusTitle" Uid="status_detecting" Text="正在检测…" FontSize="17" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="StatusDetail" Uid="status_detail_detecting" Text="正在检测设备…" Style="{StaticResource Label}" Margin="0,4,0,0"/>
+                                    <TextBlock x:Name="StatusTitle" Uid="status_detecting" Text="正在检测…" FontSize="17" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource StateInfo}"/>
+                                    <TextBlock x:Name="StatusDetail" Uid="status_detail_detecting" Text="正在检测设备…" Style="{StaticResource Label}"
+                                               Foreground="{DynamicResource StateMuted}" Margin="0,4,0,0"/>
                                     <WrapPanel Margin="0,12,0,0">
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
-                                            <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11"/>
+                                            <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11"
+                                                       Foreground="{DynamicResource StateAuth}"/>
                                         </Border>
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
-                                            <TextBlock x:Name="StatusReady" Text="自动解锁：未就绪" FontSize="11"/>
+                                            <TextBlock x:Name="StatusReady" Text="自动解锁：未就绪" FontSize="11"
+                                                       Foreground="{DynamicResource StateWarn}"/>
                                         </Border>
                                     </WrapPanel>
+                                    <!-- 识别耗时以备注形式附在状态卡片内，随检测 / 解锁实时刷新 -->
+                                    <TextBlock x:Name="DetectNote" Style="{StaticResource Label}" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource StateMuted}" Margin="0,2,0,0" Text=""/>
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -103,11 +141,9 @@
                                     <TextBlock Uid="todo_title" Text="完整功能设置清单" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="TodoCount" Text="" FontSize="11.5" FontWeight="SemiBold"
                                                HorizontalAlignment="Right" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource TextSub}"/>
+                                               Foreground="{DynamicResource StateWarn}"/>
                                 </Grid>
-                                <TextBlock Uid="todo_hint" Text="逐项完成下列设置，锁屏界面就能提交解锁，设备离开也会自动锁屏。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <ItemsControl x:Name="TodoList">
+                                <ItemsControl x:Name="TodoList" Margin="0,4,0,0">
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Grid Margin="0,0,0,7">
@@ -120,7 +156,7 @@
                                                            Foreground="{Binding MarkBrush}" VerticalAlignment="Center"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12.5" Margin="6,0,8,0"
                                                            TextWrapping="Wrap" VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource TextMain}"/>
+                                                           Foreground="{Binding TextBrush}"/>
                                                 <Button Grid.Column="2" Content="{Binding GoText}" Tag="{Binding TabIndex}"
                                                         Visibility="{Binding GoVisibility}" Style="{StaticResource TodoBtn}"
                                                         Click="TodoGo_Click"/>
@@ -128,23 +164,6 @@
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 识别耗时统计（只统计检测到授权设备在场，不含等待点击提交） -->
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Uid="detect_title" Text="识别耗时" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
-                                <WrapPanel>
-                                    <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="10,5" Margin="0,0,8,6">
-                                        <TextBlock x:Name="TxtLastDetect" Uid="detect_none" Text="暂无记录" FontSize="12"/>
-                                    </Border>
-                                    <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="10,5" Margin="0,0,8,6">
-                                        <TextBlock x:Name="TxtAvgDetect" Uid="detect_none" Text="暂无记录" FontSize="12"/>
-                                    </Border>
-                                </WrapPanel>
-                                <TextBlock Uid="detect_tip" Text="仅统计从开始检测到确认授权设备在场的时间，不包含等待您点击提交的时间。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
 
@@ -156,26 +175,291 @@
                                 <CheckBox x:Name="ChkAutoLock" Uid="chk_auto_lock" Content="授权设备离开后自动锁屏"
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
                                 <CheckBox x:Name="ChkDetection" Uid="chk_detection" Content="蓝牙检测（关闭后暂停自动检测与自动锁屏）"
-                                          Style="{StaticResource Switch}" Margin="0,0,0,8" Click="ChkDetection_Click"/>
+                                          Style="{StaticResource Switch}" Margin="0,0,0,12" Click="ChkDetection_Click"/>
                                 <CheckBox x:Name="ChkStartup" Uid="chk_startup" Content="登录 Windows 时显示设置窗口"
-                                          Style="{StaticResource Switch}" Margin="0,0,0,8" Click="ChkStartup_Click"/>
-                                <TextBlock x:Name="TipStartup" Uid="tip_startup" Text="可选；后台自动检测不需要本窗口开机启动，勾选后登录 Windows 时会显示本窗口。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="32,0,0,12"/>
-                                <TextBlock Uid="auto_settings_hint" Text="以上开关自动保存，立即生效。蓝牙解锁不会自动进入桌面，需您在锁屏界面提交解锁。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,2,0,14"/>
+                                          Style="{StaticResource Switch}" Margin="0,0,0,14" Click="ChkStartup_Click"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="BtnLockNow" Uid="btn_lock_now" Content="立即锁屏（Win+L）" Style="{StaticResource WarningBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>
                                     <Button x:Name="BtnRescan" Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}" Click="BtnRefresh_Click"/>
                                 </StackPanel>
-                                <TextBlock x:Name="TipActions" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
 
-                        <!-- 界面外观：背景色 / 自定义图片 / 透明度 -->
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <Grid>
+                                    <TextBlock Uid="recent_title" Text="最近记录" Style="{StaticResource SectionTitle}"/>
+                                    <Button Uid="btn_clear" Content="清空记录" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
+                                            Padding="10,4" FontSize="11" Click="BtnClearLog_Click"/>
+                                </Grid>
+                                <ListBox x:Name="LogList" Height="190" Margin="0,10,0,0" BorderThickness="0"
+                                         Background="{DynamicResource RowBg}"
+                                         FontFamily="Microsoft YaHei UI" FontSize="11.5">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding Display}" Style="{StaticResource LogItemText}"
+                                                       TextWrapping="Wrap" Margin="0,1"/>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 1 授权设备 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Uid="devices_title" Text="授权设备" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" Foreground="{DynamicResource TextMain}"/>
+
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Uid="appearance_title" Text="界面外观" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                                <TextBlock Uid="appearance_hint" Text="仅影响本窗口显示，不影响解锁功能。" Style="{StaticResource Label}" Margin="0,0,0,10"/>
+                                <TextBlock Uid="auth_list_title" Text="已授权的设备" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <ItemsControl x:Name="AuthorizedList">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource RowBg}" BorderBrush="{DynamicResource Border}"
+                                                    BorderThickness="1" CornerRadius="7" Padding="11,9" Margin="0,0,0,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="164"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextMain}"/>
+                                                            <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="11" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                    <!-- 配对与连接状态分成两个固定徽标，互不轮换 -->
+                                                    <Grid Grid.Column="1" Width="164" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="80"/>
+                                                            <ColumnDefinition Width="80"/>
+                                                        </Grid.ColumnDefinitions>
+                                        <Border Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="3,2" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding PairStatusText}" Style="{StaticResource PairChipText}"/>
+                                        </Border>
+                                        <Border Grid.Column="1" Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="3,2">
+                                            <TextBlock Text="{Binding LinkStatusText}" Style="{StaticResource LinkChipText}"/>
+                                        </Border>
+                                                    </Grid>
+                                                    <Button Grid.Column="2" Content="{Binding RevokeText}" Tag="{Binding Mac}"
+                                                            Style="{StaticResource DangerBtn}" Padding="10,5" FontSize="11" Margin="0,0,0,0"
+                                                            Click="BtnRevoke_Click"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock x:Name="EmptyAuthHint" Uid="empty_auth_hint" Text="还没有授权设备。请从下方列表点「授权此设备」，或手动输入蓝牙地址。"
+                                           Style="{StaticResource Label}" Foreground="{DynamicResource StateWarn}" Margin="0,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Uid="discovered_title" Text="附近与已配对的蓝牙设备" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                        <CheckBox x:Name="ChkOnlyPhoneWearable" Uid="chk_only_phone" Content="仅显示手机 / 手表 / 手环"
+                                                  Style="{StaticResource SwitchSmall}"
+                                                  VerticalAlignment="Center" Margin="0,0,12,0"
+                                                  Click="ChkOnlyPhoneWearable_Click"/>
+                                        <Button Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}"
+                                                Padding="10,4" FontSize="11" Click="BtnRefresh_Click"/>
+                                    </StackPanel>
+                                </Grid>
+                                <ItemsControl x:Name="DiscoveredList" MaxHeight="260" Margin="0,2,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource RowBg}" BorderBrush="{DynamicResource Border}"
+                                                    BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,0,6">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <!-- 配对 / 连接 / 授权三个固定槽位，刷新时不随文字长短跳动 -->
+                                                        <ColumnDefinition Width="228"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextMain}"/>
+                                                            <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="10" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                    <!-- 三列固定槽位：配对状态、连接状态、授权状态，各自独立不轮换 -->
+                                                    <Grid Grid.Column="1" Width="228" VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="76"/>
+                                                            <ColumnDefinition Width="76"/>
+                                                            <ColumnDefinition Width="76"/>
+                                                        </Grid.ColumnDefinitions>
+                                        <Border Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="3,2" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding PairStatusText}" Style="{StaticResource PairChipText}"/>
+                                        </Border>
+                                        <Border Grid.Column="1" Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="3,2" Margin="0,0,4,0">
+                                            <TextBlock Text="{Binding LinkStatusText}" Style="{StaticResource LinkChipText}"/>
+                                        </Border>
+                                                        <Border Grid.Column="2" Background="{Binding AuthBadgeBg}" CornerRadius="4" Padding="3,2">
+                                                            <TextBlock Text="{Binding AuthMarkText}" TextAlignment="Center" FontSize="10.5"
+                                                                       FontWeight="SemiBold" Foreground="{Binding AuthMarkFg}"/>
+                                                        </Border>
+                                                    </Grid>
+                                                    <Button Grid.Column="2" Content="{Binding GrantText}" Tag="{Binding Mac}"
+                                                            IsEnabled="{Binding CanGrant}"
+                                                            Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="11"
+                                                            Click="BtnGrant_Click"/>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Uid="manual_title" Text="手动添加设备" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid Margin="0,0,8,0">
+                                        <TextBox x:Name="TxtManualMac" Style="{StaticResource Input}"
+                                                 GotFocus="ManualInput_FocusChanged" LostFocus="ManualInput_FocusChanged"
+                                                 TextChanged="ManualInput_FocusChanged"/>
+                                        <TextBlock x:Name="HintManualMac" Uid="hint_mac" Text="设备蓝牙地址，如 AA:BB:CC:DD:EE:FF"
+                                                   Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                   Foreground="{DynamicResource TextSub}" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <Grid Grid.Column="1" Margin="0,0,8,0">
+                                        <TextBox x:Name="TxtManualName" Style="{StaticResource Input}"
+                                                 GotFocus="ManualInput_FocusChanged" LostFocus="ManualInput_FocusChanged"
+                                                 TextChanged="ManualInput_FocusChanged"/>
+                                        <TextBlock x:Name="HintManualName" Uid="hint_name" Text="设备备注名（可留空）"
+                                                   Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"
+                                                   Foreground="{DynamicResource TextSub}" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <Button Uid="btn_manual_add" Content="添加为授权设备" Grid.Column="2" Style="{StaticResource PrimaryBtn}" Click="BtnManualAdd_Click"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 2 解锁设置 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Uid="security_title" Text="解锁设置" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" Foreground="{DynamicResource TextMain}"/>
+
+                        <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="9"
+                                Padding="14" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Uid="risk_title" Text="使用前请了解" FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}" FontSize="13"/>
+                                <TextBlock Uid="risk_text" Text="解锁只看「授权设备是否在旁边」，认不出拿设备的人是谁，相当于把钥匙留在电脑旁。请只在个人电脑上使用，不要在公用或存放重要资料的电脑上使用；离开时记得带走手机。"
+                                           FontSize="11.5" Foreground="{DynamicResource WarnText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Uid="cred_title" Text="Windows 登录密码" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                                <TextBlock Uid="user_label" Text="Windows 账户名（本地用户名 / 邮箱 / DOMAIN\user）" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                                <TextBox x:Name="TxtUser" Style="{StaticResource Input}" Margin="0,0,0,12"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Uid="pwd_label" Text="Windows 登录密码（不是 Hello PIN）" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                                    <CheckBox x:Name="ChkShowPassword" Uid="chk_show_pwd" Content="显示密码"
+                                              Style="{StaticResource SwitchSmall}" Margin="14,0,0,0" VerticalAlignment="Center"
+                                              Checked="ChkShowPassword_Changed" Unchecked="ChkShowPassword_Changed"/>
+                                </StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <PasswordBox x:Name="TxtPassword" Padding="9,7" FontSize="13"
+                                                 Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource Border}"/>
+                                    <TextBox x:Name="TxtPasswordPlain" Style="{StaticResource Input}"
+                                             Visibility="Collapsed"/>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="BtnSaveCred" Uid="btn_save_pwd" Content="保存并验证密码" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnSaveCred_Click"/>
+                                    <Button x:Name="BtnTestCred" Uid="btn_test_pwd" Content="验证已保存密码" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnTestCred_Click"/>
+                                    <Button x:Name="BtnDeleteCred" Uid="btn_delete_pwd" Content="删除已保存密码" Style="{StaticResource DangerBtn}" Click="BtnDeleteCred_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="CredStatus" Style="{StaticResource Label}"
+                                           Foreground="{DynamicResource StateMuted}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 3 安装与卸载：组件与服务合并为一个安装/修复入口，卸载彻底移除全部内容 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Uid="install_title" Text="安装与卸载" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" Foreground="{DynamicResource TextMain}"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Uid="install_status_title" Text="安装状态" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="InstallSummary" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource StateWarn}" Margin="0,0,0,6"/>
+                                <TextBlock x:Name="InstallDetected" Style="{StaticResource Label}" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource StateMuted}" Margin="0,0,0,10"/>
+                                <TextBlock x:Name="InstallStatus" FontSize="12" LineHeight="24" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextMain}" Margin="0,0,0,14"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="BtnInstallAll" Content="安装解锁组件与服务" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallAll_Click"/>
+                                    <Button x:Name="BtnUninstallAll" Uid="btn_uninstall_all" Content="彻底卸载蓝牙锁" Style="{StaticResource DangerBtn}" Click="BtnUninstallAll_Click"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 4 外观与语言：语言、背景等非核心偏好集中于此 -->
+            <TabItem>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
+                    <StackPanel MaxWidth="760">
+                        <TextBlock Uid="nav_appearance" Text="外观与语言" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,14" Foreground="{DynamicResource TextMain}"/>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Uid="language_title" Text="语言" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
+                                <ComboBox x:Name="CmbLanguage" SelectionChanged="CmbLanguage_Changed"
+                                          Style="{StaticResource CompactCombo}" Width="150" HorizontalAlignment="Left" FontSize="12">
+                                    <ComboBoxItem Content="中文" Tag="zh"/>
+                                    <ComboBoxItem Content="English" Tag="en"/>
+                                    <ComboBoxItem Content="日本語" Tag="ja"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Uid="theme_title" Text="主题与角色" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                                <TextBlock Uid="theme_hint" Text="选择主题，角色名字、配色、字体、背景与所有图标会一起同步切换。" Style="{StaticResource Label}"
+                                           TextWrapping="Wrap" Margin="0,0,0,10"/>
+                                <UniformGrid x:Name="ThemeChoices" Columns="6" Rows="2"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource CardStyle}">
+                            <StackPanel>
+                                <TextBlock Uid="appearance_title" Text="界面外观" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
@@ -185,6 +469,7 @@
                                     <ComboBox x:Name="CmbBgMode" Grid.Column="1" Width="160" HorizontalAlignment="Left"
                                               Style="{StaticResource CompactCombo}" SelectionChanged="CmbBgMode_Changed">
                                         <ComboBoxItem Content="纯色背景" Tag="solid"/>
+                                        <ComboBoxItem Content="主题背景" Tag="theme"/>
                                         <ComboBoxItem Content="自定义图片" Tag="image"/>
                                     </ComboBox>
                                 </Grid>
@@ -230,254 +515,23 @@
                                     <TextBlock x:Name="TxtBgOpacity" Grid.Column="2" Text="100%" Style="{StaticResource Label}"
                                                VerticalAlignment="Center" Margin="10,0,0,0" Width="40"/>
                                 </Grid>
-                                <TextBlock Uid="appearance_opacity_tip" Text="数值越大越不透明；100% 为完全不透明。"
-                                           Style="{StaticResource Label}" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <Grid>
-                                    <TextBlock Uid="recent_title" Text="最近记录" Style="{StaticResource SectionTitle}"/>
-                                    <Button Uid="btn_clear" Content="清空记录" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
-                                            Padding="10,4" FontSize="11" Click="BtnClearLog_Click"/>
-                                </Grid>
-                                <ListBox x:Name="LogList" Height="190" Margin="0,10,0,0" BorderThickness="0"
-                                         DisplayMemberPath="Display" Background="{DynamicResource RowBg}"
-                                         FontFamily="Microsoft YaHei UI" FontSize="11.5"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <!-- 1 授权设备 -->
+            <!-- 5 使用说明 -->
             <TabItem>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
                     <StackPanel MaxWidth="760">
-                        <TextBlock Uid="devices_title" Text="授权设备" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Uid="devices_sub" Text="只有添加到这里的设备才能解锁电脑。请先在 Windows「设置 → 蓝牙和设备」中配对设备。"
-                                   Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,18"/>
-
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Uid="auth_list_title" Text="已授权的设备" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
-                                <ItemsControl x:Name="AuthorizedList">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{DynamicResource RowBg}" BorderBrush="{DynamicResource Border}"
-                                                    BorderThickness="1" CornerRadius="7" Padding="11,9" Margin="0,0,0,8">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="90"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
-                                                            <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <TextBlock Text="{Binding Mac}" FontSize="11" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
-                                                    </StackPanel>
-                                                    <Border Grid.Column="1" Width="82" HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                            Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="4,2">
-                                                        <TextBlock Text="{Binding StatusText}" TextAlignment="Center" FontSize="11" Foreground="{DynamicResource TextSub}"/>
-                                                    </Border>
-                                                    <Button Grid.Column="2" Content="{Binding RevokeText}" Tag="{Binding Mac}"
-                                                            Style="{StaticResource DangerBtn}" Padding="10,5" FontSize="11" Margin="0,0,0,0"
-                                                            Click="BtnRevoke_Click"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <TextBlock x:Name="EmptyAuthHint" Uid="empty_auth_hint" Text="还没有授权设备。请从下方列表点「授权此设备」，或手动输入蓝牙地址。"
-                                           Style="{StaticResource Label}" Margin="0,4,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,10">
-                                    <TextBlock Uid="discovered_title" Text="附近与已配对的蓝牙设备" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                        <CheckBox x:Name="ChkOnlyPhoneWearable" Uid="chk_only_phone" Content="仅显示手机 / 手表 / 手环"
-                                                  Style="{StaticResource SwitchSmall}"
-                                                  VerticalAlignment="Center" Margin="0,0,12,0"
-                                                  Click="ChkOnlyPhoneWearable_Click"/>
-                                        <Button Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}"
-                                                Padding="10,4" FontSize="11" Click="BtnRefresh_Click"/>
-                                    </StackPanel>
-                                </Grid>
-                                <ItemsControl x:Name="DiscoveredList" MaxHeight="260">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{DynamicResource RowBg}" BorderBrush="{DynamicResource Border}"
-                                                    BorderThickness="1" CornerRadius="7" Padding="10,8" Margin="0,0,0,6">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <!-- 状态与授权备注固定宽度，刷新时不随文字长短跳动 -->
-                                                        <ColumnDefinition Width="158"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <StackPanel>
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
-                                                            <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
-                                                            </Border>
-                                                        </StackPanel>
-                                                        <TextBlock Text="{Binding Mac}" FontSize="10" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
-                                                    </StackPanel>
-                                                    <!-- 两列固定槽位：左侧连接/配对状态，右侧授权状态 -->
-                                                    <Grid Grid.Column="1" Width="158" VerticalAlignment="Center">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="84"/>
-                                                            <ColumnDefinition Width="74"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Border Background="{DynamicResource ChipBg}" CornerRadius="4" Padding="3,2" Margin="0,0,4,0">
-                                                            <TextBlock Text="{Binding StatusText}" TextAlignment="Center" FontSize="10.5" Foreground="{DynamicResource TextSub}"/>
-                                                        </Border>
-                                                        <Border Grid.Column="1" Background="{Binding AuthBadgeBg}" CornerRadius="4" Padding="3,2">
-                                                            <TextBlock Text="{Binding AuthMarkText}" TextAlignment="Center" FontSize="10.5"
-                                                                       FontWeight="SemiBold" Foreground="{Binding AuthMarkFg}"/>
-                                                        </Border>
-                                                    </Grid>
-                                                    <Button Grid.Column="2" Content="{Binding GrantText}" Tag="{Binding Mac}"
-                                                            IsEnabled="{Binding CanGrant}"
-                                                            Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="11"
-                                                            Click="BtnGrant_Click"/>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}">
-                            <StackPanel>
-                                <TextBlock Uid="manual_title" Text="手动添加设备" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
-                                <TextBlock Uid="manual_hint" Text="若列表里没显示，可在设备「设置 → 关于本机」查看蓝牙地址后手动填写。"
-                                           Style="{StaticResource Label}" Margin="0,0,0,10"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Margin="0,0,8,0">
-                                        <TextBox x:Name="TxtManualMac" Style="{StaticResource Input}"
-                                                 GotFocus="ManualInput_FocusChanged" LostFocus="ManualInput_FocusChanged"
-                                                 TextChanged="ManualInput_FocusChanged"/>
-                                        <TextBlock x:Name="HintManualMac" Uid="hint_mac" Text="设备蓝牙地址，如 AA:BB:CC:DD:EE:FF"
-                                                   Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"
-                                                   Foreground="{DynamicResource TextSub}" IsHitTestVisible="False"/>
-                                    </Grid>
-                                    <Grid Grid.Column="1" Margin="0,0,8,0">
-                                        <TextBox x:Name="TxtManualName" Style="{StaticResource Input}"
-                                                 GotFocus="ManualInput_FocusChanged" LostFocus="ManualInput_FocusChanged"
-                                                 TextChanged="ManualInput_FocusChanged"/>
-                                        <TextBlock x:Name="HintManualName" Uid="hint_name" Text="设备备注名（可留空）"
-                                                   Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12"
-                                                   Foreground="{DynamicResource TextSub}" IsHitTestVisible="False"/>
-                                    </Grid>
-                                    <Button Uid="btn_manual_add" Content="添加为授权设备" Grid.Column="2" Style="{StaticResource PrimaryBtn}" Click="BtnManualAdd_Click"/>
-                                </Grid>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- 2 解锁设置 -->
-            <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
-                    <StackPanel MaxWidth="760">
-                        <TextBlock Uid="security_title" Text="解锁设置" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Uid="security_sub" Text="设置一次 Windows 登录密码，电脑就能在授权设备靠近时替你提交登录" Style="{StaticResource Label}" Margin="0,0,0,16"/>
-
-                        <Border Background="{DynamicResource WarnBg}" BorderBrush="{DynamicResource WarnBorder}" BorderThickness="1" CornerRadius="9"
-                                Padding="14" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Uid="risk_title" Text="使用前请了解" FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}" FontSize="13"/>
-                                <TextBlock Uid="risk_text" Text="自动解锁只凭「授权设备在附近」判断，无法分辨拿着设备的人是不是你，相当于把钥匙留在电脑旁。本软件不可用于生产环境或安全要求高的环境；请仅在个人电脑上使用，不要在公用或存放敏感资料的办公电脑上使用。"
-                                           FontSize="11.5" Foreground="{DynamicResource WarnText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Uid="cred_title" Text="Windows 登录密码" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
-                                <TextBlock Uid="cred_hint" Text="请填写平时开机登录电脑的密码（不是 Windows Hello PIN）。密码只保存在这台电脑上并加密保护，卸载软件时会一并删除。"
-                                           Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="CurrentAccountHint" Style="{StaticResource Label}" Foreground="{DynamicResource SideTipAccent}"
-                                           TextWrapping="Wrap" Margin="0,0,0,12"/>
-                                <TextBlock Uid="user_label" Text="Windows 账户名（本地用户名 / 邮箱 / DOMAIN\user）" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                                <TextBox x:Name="TxtUser" Style="{StaticResource Input}" Margin="0,0,0,12"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                    <TextBlock Uid="pwd_label" Text="Windows 登录密码（不是 Hello PIN）" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                                    <CheckBox x:Name="ChkShowPassword" Uid="chk_show_pwd" Content="显示密码"
-                                              Style="{StaticResource SwitchSmall}" Margin="14,0,0,0" VerticalAlignment="Center"
-                                              Checked="ChkShowPassword_Changed" Unchecked="ChkShowPassword_Changed"/>
-                                </StackPanel>
-                                <Grid Margin="0,0,0,12">
-                                    <PasswordBox x:Name="TxtPassword" Padding="9,7" FontSize="13"
-                                                 Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource Border}"/>
-                                    <TextBox x:Name="TxtPasswordPlain" Style="{StaticResource Input}"
-                                             Visibility="Collapsed"/>
-                                </Grid>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="BtnSaveCred" Uid="btn_save_pwd" Content="保存并验证密码" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnSaveCred_Click"/>
-                                    <Button x:Name="BtnTestCred" Uid="btn_test_pwd" Content="验证已保存密码" Style="{StaticResource SecondaryBtn}" Margin="0,0,8,0" Click="BtnTestCred_Click"/>
-                                    <Button x:Name="BtnDeleteCred" Uid="btn_delete_pwd" Content="删除已保存密码" Style="{StaticResource DangerBtn}" Click="BtnDeleteCred_Click"/>
-                                </StackPanel>
-                                <TextBlock x:Name="CredStatus" Style="{StaticResource Label}" Margin="0,10,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- 3 安装与卸载：组件与服务合并为一个安装/修复入口，卸载彻底移除全部内容 -->
-            <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
-                    <StackPanel MaxWidth="760">
-                        <TextBlock Uid="install_title" Text="安装与卸载" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                        <TextBlock Uid="install_sub" Text="自动检测安装状态，一键安装 / 修复，或彻底卸载" Style="{StaticResource Label}" Margin="0,0,0,18"/>
-
-                        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Uid="install_status_title" Text="安装状态" Style="{StaticResource SectionTitle}" Margin="0,0,0,10"/>
-                                <TextBlock x:Name="InstallSummary" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6"/>
-                                <TextBlock x:Name="InstallDetected" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,0,0,10"/>
-                                <TextBlock x:Name="InstallStatus" FontSize="12" LineHeight="24" Foreground="{DynamicResource TextMain}"/>
-                                <TextBlock Uid="install_hint" Text="安装后后台会自动工作，不需要一直开着本窗口。" Style="{StaticResource Label}" TextWrapping="Wrap" Margin="0,12,0,14"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="BtnInstallAll" Content="安装解锁组件与服务" Style="{StaticResource PrimaryBtn}" Margin="0,0,8,0" Click="BtnInstallAll_Click"/>
-                                    <Button x:Name="BtnUninstallAll" Uid="btn_uninstall_all" Content="彻底卸载蓝牙锁" Style="{StaticResource DangerBtn}" Click="BtnUninstallAll_Click"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- 4 使用说明 -->
-            <TabItem>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,18">
-                    <StackPanel MaxWidth="760">
-                        <TextBlock Uid="help_title" Text="使用说明" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16"/>
+                        <TextBlock Uid="help_title" Text="使用说明" FontSize="20" FontWeight="SemiBold" Margin="0,0,0,16" Foreground="{DynamicResource TextMain}"/>
 
                         <Border Background="{DynamicResource DisclaimBg}" BorderBrush="{DynamicResource DisclaimBorder}" BorderThickness="1" CornerRadius="9"
                                 Padding="14" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Uid="disclaimer_title" Text="免责声明" FontWeight="Bold" Foreground="{DynamicResource DisclaimFg}" FontSize="13"/>
-                                <TextBlock Uid="disclaimer_text" Text="本软件不可用于生产环境、公用电脑或安全要求高的环境。蓝牙近接认证仅用于个人便利，不能替代密码、PIN 或双因素认证；请自行评估风险并妥善保管授权设备。"
+                                <TextBlock Uid="disclaimer_text" Text="仅供个人电脑日常使用，让解锁更方便；请勿在公用电脑或存放重要资料的电脑上使用。它不能代替你的 Windows 密码，请保管好已授权的手机或手表。"
                                            FontSize="11.5" Foreground="{DynamicResource DisclaimText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                             </StackPanel>
                         </Border>
@@ -491,7 +545,7 @@
 
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Uid="help_fast_title" Text="让识别更快更稳（推荐 Android）" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                                <TextBlock Uid="help_fast_title" Text="让解锁更快的小技巧" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
                                 <TextBlock x:Name="HelpFast" Uid="help_fast_text" FontSize="12.5" LineHeight="23" TextWrapping="Wrap" Foreground="{DynamicResource TextMain}"/>
                             </StackPanel>
                         </Border>

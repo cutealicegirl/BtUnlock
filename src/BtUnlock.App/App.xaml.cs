@@ -8,11 +8,14 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "3.0.0";
+    public const string Version = "5.5.5";
 
-    public static AppConfig Config { get; } = AppConfig.Load();
+    // 延迟到 OnStartup 修复数据目录 ACL 后再加载，避免开机后因 SYSTEM 收紧权限
+    // 读到空配置、界面显示 0 台授权设备，并在随后保存时覆盖掉真实配置
+    private static AppConfig? _config;
+    public static AppConfig Config => _config ??= AppConfig.Load();
     public static Logger Log { get; } = new();
-    public static BluetoothMonitor Monitor { get; } = new(Config, Log);
+    public static BluetoothMonitor Monitor { get; private set; } = null!;
     public static TrayIconService? Tray { get; private set; }
 
     private static Mutex? _mutex;
@@ -21,6 +24,12 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // 先补回桌面用户权限，再读取配置、启动监控；收紧 ACL 前也保留所有已登录用户
+        Directory.CreateDirectory(AppConfig.DataDir);
+        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
+        SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
+        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
+        Monitor = new BluetoothMonitor(Config, Log);
         L.SetLanguage(Config.Language);
         Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
         {
@@ -78,9 +87,6 @@ public partial class App : System.Windows.Application
             return;
         }
 
-        Directory.CreateDirectory(AppConfig.DataDir);
-        SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
-        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
         _ = Task.Run(() =>
         {
             while (_showEvent.WaitOne())

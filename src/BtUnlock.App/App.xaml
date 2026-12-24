@@ -37,6 +37,35 @@
         <SolidColorBrush x:Key="DisclaimText" Color="#991B1B"/>
         <SolidColorBrush x:Key="InputBg" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="TrackOff" Color="#D1D9E4"/>
+        <!-- 中性按钮（次要操作）底色 / 文字 / 悬停：随全局主题微调，默认与未启用主题时的外观一致 -->
+        <SolidColorBrush x:Key="SecondaryBg" Color="#F5F7FA"/>
+        <SolidColorBrush x:Key="SecondaryFg" Color="#334155"/>
+        <SolidColorBrush x:Key="SecondaryHover" Color="#EAEFF6"/>
+        <!-- 动态状态文字的通用语义色：同一分区内按「功能维度」而非单纯的成败区分——
+             就绪/连接/完成=绿、配对=青、授权/凭据=紫、检测中/信息=蓝、待完成/离开=琥珀、错误/失败=红、暂停/关闭/备注=灰。
+             图片背景模式下由 ApplySkin 按明暗自动调整，保证任意背景上都可辨认 -->
+        <SolidColorBrush x:Key="StateOk" Color="#059669"/>
+        <SolidColorBrush x:Key="StatePaired" Color="#0891B2"/>
+        <SolidColorBrush x:Key="StateAuth" Color="#7C3AED"/>
+        <SolidColorBrush x:Key="StateWarn" Color="#B45309"/>
+        <SolidColorBrush x:Key="StateError" Color="#DC2626"/>
+        <SolidColorBrush x:Key="StateInfo" Color="#0369A1"/>
+        <SolidColorBrush x:Key="StateMuted" Color="#64748B"/>
+        <!-- 图标专用静态四色：绿=正常 / 在场、蓝=检测中 / 信息、黄=检测关闭、红=异常 / 缺失。
+             图标颜色一律固定，不随主题或自定义图片背景的明暗自适应变化，状态变化时只切换色板 -->
+        <SolidColorBrush x:Key="IconOk" Color="#10B981"/>
+        <SolidColorBrush x:Key="IconInfo" Color="#3B82F6"/>
+        <SolidColorBrush x:Key="IconPaused" Color="#F59E0B"/>
+        <SolidColorBrush x:Key="IconError" Color="#EF4444"/>
+        <!-- 检测关闭横幅底色：图片背景模式下按明暗调整，始终保持醒目琥珀块 -->
+        <SolidColorBrush x:Key="AlertBg" Color="#FFFBEB"/>
+        <!-- 强调色文字与弹出层底色：图片背景模式下随明暗切换，避免深色背景上的深绿字不可读 -->
+        <SolidColorBrush x:Key="AccentText" Color="#059669"/>
+        <SolidColorBrush x:Key="PopupBg" Color="#FFFFFF"/>
+        <!-- 危险按钮表面色：浅色/暗色纯色背景各自高对比，不改变按钮功能和红色语义 -->
+        <SolidColorBrush x:Key="DangerBg" Color="#FEF2F2"/>
+        <SolidColorBrush x:Key="DangerBorder" Color="#FECACA"/>
+        <SolidColorBrush x:Key="DangerFg" Color="#DC2626"/>
         <Thickness x:Key="CardBorderThickness">1</Thickness>
 
         <Style x:Key="CardStyle" TargetType="Border">
@@ -49,7 +78,7 @@
 
         <!-- 绿色 = 安装 / 启用 / 授权 / 保存，颜色与功能语义一一对应 -->
         <Style x:Key="PrimaryBtn" TargetType="Button">
-            <Setter Property="Background" Value="{StaticResource Accent}"/>
+            <Setter Property="Background" Value="{DynamicResource Accent}"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="12,7"/>
@@ -64,7 +93,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="b" Property="Background" Value="{StaticResource AccentDark}"/>
+                                <Setter TargetName="b" Property="Background" Value="{DynamicResource AccentDark}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="b" Property="Opacity" Value="0.45"/>
@@ -99,8 +128,8 @@
 
         <!-- 灰蓝色 = 中性操作（扫描、选择、验证、清空记录） -->
         <Style x:Key="SecondaryBtn" TargetType="Button" BasedOn="{StaticResource PrimaryBtn}">
-            <Setter Property="Background" Value="#F5F7FA"/>
-            <Setter Property="Foreground" Value="#334155"/>
+            <Setter Property="Background" Value="{DynamicResource SecondaryBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryFg}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -110,7 +139,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="b" Property="Background" Value="#EAEFF6"/>
+                                <Setter TargetName="b" Property="Background" Value="{DynamicResource SecondaryHover}"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="b" Property="Opacity" Value="0.45"/>
@@ -123,15 +152,15 @@
 
         <!-- 红色 = 删除 / 取消授权 / 卸载 -->
         <Style x:Key="DangerBtn" TargetType="Button" BasedOn="{StaticResource SecondaryBtn}">
-            <Setter Property="Background" Value="#FEF2F2"/>
-            <Setter Property="Foreground" Value="{StaticResource Red}"/>
-            <Setter Property="BorderBrush" Value="#FECACA"/>
+            <Setter Property="Background" Value="{DynamicResource DangerBg}"/>
+            <Setter Property="Foreground" Value="{DynamicResource DangerFg}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource DangerBorder}"/>
         </Style>
 
         <!-- 清单里的「去设置」轻量文字按钮 -->
         <Style x:Key="TodoBtn" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{StaticResource AccentDark}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="8,3"/>
             <Setter Property="FontSize" Value="11"/>
@@ -170,6 +199,45 @@
         <Style x:Key="Label" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
+        </Style>
+
+        <!-- 设备列表固定状态徽标：配对=青、连接=绿、授权=紫，未达成统一中性灰；
+             三列同类信息用不同色区分，DynamicResource 随图片明暗自适应 -->
+        <Style x:Key="PairChipText" TargetType="TextBlock">
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding PairOk}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource StatePaired}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="LinkChipText" TargetType="TextBlock">
+            <Setter Property="TextAlignment" Value="Center"/>
+            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding LinkOk}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource StateOk}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 最近记录按日志级别着色：错误=红、警告=琥珀、调试=灰、普通=主色 -->
+        <Style x:Key="LogItemText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="ERROR">
+                    <Setter Property="Foreground" Value="{DynamicResource StateError}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="WARN">
+                    <Setter Property="Foreground" Value="{DynamicResource StateWarn}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="DEBUG">
+                    <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
 
         <!-- 小巧轻量的下拉选择框：细边框、小箭头、紧凑行高（语言 / 背景方式 / 背景颜色共用） -->
@@ -218,7 +286,7 @@
                             <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
                                    AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
                                 <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                                        Background="{DynamicResource Card}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                                        Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
                                         CornerRadius="8" Margin="0,3,0,0" Padding="3" SnapsToDevicePixels="True">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto">
                                         <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
@@ -287,7 +355,7 @@
                         </StackPanel>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Track" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="Track" Property="Background" Value="{DynamicResource Accent}"/>
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0"/>
                             </Trigger>
@@ -308,12 +376,13 @@
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
+        <!-- 母菜单（左侧主导航）：默认字号明显大于页面内的子级文字，形成清晰的层级比例 -->
         <Style x:Key="NavBtn" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource SideText}"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="14.5"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
-            <Setter Property="Padding" Value="12,8"/>
-            <Setter Property="Margin" Value="0,0,0,3"/>
+            <Setter Property="Padding" Value="12,9"/>
+            <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -328,8 +397,34 @@
                             </Trigger>
                             <Trigger Property="IsDefault" Value="True">
                                 <Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/>
-                                <Setter Property="Foreground" Value="{StaticResource AccentDark}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
                                 <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 主题选择卡片：头像 + 配色点 + 名称；选中时用主题强调色描边与浅色底高亮 -->
+        <Style x:Key="ThemeChoice" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="3"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="card" CornerRadius="12" Background="{DynamicResource ChipBg}"
+                                BorderBrush="Transparent" BorderThickness="2" Padding="6,8,6,7">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="card" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="card" Property="Background" Value="{DynamicResource AccentSoft}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

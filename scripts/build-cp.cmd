@@ -25,7 +25,7 @@ if defined VSDIR (
     pushd "%SRCDIR%"
     cl /nologo /EHsc /std:c++17 /O2 /utf-8 /DUNICODE /D_UNICODE /LD ^
        BtUnlockCp.cpp BtUnlockCp.def ^
-       /link /OUT:"%OUTDIR%\BtUnlockCp.dll" advapi32.lib shlwapi.lib ole32.lib user32.lib gdi32.lib crypt32.lib
+       /link /OUT:"%OUTDIR%\BtUnlockCp.dll" advapi32.lib shlwapi.lib ole32.lib user32.lib gdi32.lib crypt32.lib windowscodecs.lib
     set "RC=%ERRORLEVEL%"
     popd
 ) else (
@@ -53,7 +53,7 @@ if defined VSDIR (
     pushd "%SRCDIR%"
     "%ZIG%" c++ -target x86_64-windows-gnu -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_CRT_SECURE_NO_WARNINGS ^
        BtUnlockCp.cpp BtUnlockCp.def -o "%OUTDIR%\BtUnlockCp.dll" ^
-       -lkernel32 -ladvapi32 -luser32 -lgdi32 -lole32 -loleaut32 -lcrypt32 -lshlwapi
+       -lkernel32 -ladvapi32 -luser32 -lgdi32 -lole32 -loleaut32 -lcrypt32 -lshlwapi -lwindowscodecs
     set "RC=%ERRORLEVEL%"
     popd
 )
