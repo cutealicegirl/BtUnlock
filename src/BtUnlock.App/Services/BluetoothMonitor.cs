@@ -44,6 +44,12 @@ public sealed class BluetoothMonitor : IDisposable
     private DateTime _bleFastAt = DateTime.MinValue;
     private DateTime _lastSampleAt = DateTime.MinValue;
     private bool _radioAvailable = true;
+    /// <summary>信号暂时丢失、正在做「判离线前」限时主动重连确认。</summary>
+    private volatile bool _reconnecting;
+    /// <summary>本轮重连确认中已连续失败的次数；任一成功即归零。</summary>
+    private volatile int _reconnectAttempts;
+    /// <summary>本轮重连确认的起点，用于限时兜底，防止探测无法启动时无限拖住自动锁屏。</summary>
+    private DateTime _reconnectStartedAt = DateTime.MinValue;
 
     public event Action<PresenceState, string>? PresenceChanged;
     public event Action? DevicesUpdated;
@@ -55,6 +61,11 @@ public sealed class BluetoothMonitor : IDisposable
     public bool Paused => _paused;
     /// <summary>本机蓝牙无线电是否可用；关闭蓝牙 / 飞行模式时为 false，此时不采信任何缓存信号。</summary>
     public bool RadioAvailable => _radioAvailable;
+    /// <summary>是否处于判离线前的重连确认阶段（供主界面与锁屏界面显示真实状态）。</summary>
+    public bool Reconnecting => _reconnecting;
+    /// <summary>重连确认阶段已失败次数，供界面显示进度。</summary>
+    public int ReconnectAttempts => _reconnectAttempts;
+    public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     /// <summary>最近一次射频层一手信号的 Unix 秒；无一手信号时为 0（锁屏组件据此拒绝解锁）。</summary>
     private long SignalAtUnix => _lastAnySignalAt == DateTime.MinValue
         ? 0 : new DateTimeOffset(_lastAnySignalAt).ToUnixTimeSeconds();
@@ -346,6 +357,9 @@ public sealed class BluetoothMonitor : IDisposable
         _lastAnySignalAt = DateTime.MinValue;
         _deviceFirstSeenAt = DateTime.MinValue;
         _pendingLockAt = DateTime.MinValue;
+        _reconnecting = false;
+        _reconnectAttempts = 0;
+        _reconnectStartedAt = DateTime.MinValue;
         bool changed = _state != PresenceState.Unknown;
         _state = PresenceState.Unknown;
         SetDetail(reason);
@@ -609,16 +623,49 @@ public sealed class BluetoothMonitor : IDisposable
             _presentHits = 0;
         }
 
+        // 离开前的限时重连确认：手机仍在旁边但蓝牙瞬态抖动（链路重协商 / 广播暂停）时，
+        // 先主动重连若干次；只有全部失败才判设备离线并进入原有锁屏流程，避免「先锁后连」误锁。
+        // 注意：这里不改变任何一手信号与 CP 安全闸门，重连结果仍必须由真实射频证据验证。
+        bool canReconnectCheck = enabled && _cfg.AutoLock && _cfg.PanWatchdog &&
+                                 _cfg.AuthorizedDevices.Count > 0;
+        int maxRetries = Math.Max(1, _cfg.ReconnectRetryCount);
+        if (canReconnectCheck && _state == PresenceState.Present && !seen && !weakNearby)
+        {
+            if (!_reconnecting)
+            {
+                _reconnecting = true;
+                _reconnectAttempts = 0;
+                _reconnectStartedAt = now;
+                _lastReconnect = DateTime.MinValue; // 立即发起第一次主动重连
+                Interlocked.Exchange(ref _forcePoll, 1);
+                _log.Debug($"信号暂时丢失，开始离开前重连确认（最多 {maxRetries} 次）");
+            }
+        }
+        else if (_reconnecting)
+        {
+            _reconnecting = false;
+            _reconnectAttempts = 0;
+            _reconnectStartedAt = DateTime.MinValue;
+        }
+
+        // 兜底总时限：即使设备条目缺失导致探测任务无法启动，也不会无限拖住自动锁屏
+        double reconnectBudgetSec = maxRetries * Math.Max(1, _cfg.ReconnectRetryIntervalSec) +
+                                    Math.Max(2, _cfg.ProbeTimeoutMs / 1000) + 3;
+        bool reconnectExhausted = !_reconnecting ||
+                                  _reconnectAttempts >= maxRetries ||
+                                  (now - _reconnectStartedAt).TotalSeconds >= reconnectBudgetSec;
+
         var newState = _state;
         if (enabled && _state != PresenceState.Present && _presentHits >= Math.Max(1, _cfg.PresentConfirmCount))
             newState = PresenceState.Present;
         else if (_state == PresenceState.Present)
         {
-            bool absentEnough = _absentHits >= Math.Max(1, _cfg.AbsentConfirmCount) &&
+            bool absentEnough = reconnectExhausted &&
+                                _absentHits >= Math.Max(1, _cfg.AbsentConfirmCount) &&
                                 (now - _lastPresent).TotalSeconds >= _cfg.LockGraceSec;
             // 完全失去信号时的兜底也必须有逐步累积的「离开」证据，且不能重复锁屏，
             // 避免蓝牙栈一次瞬时抖动就误锁
-            bool signalLostTooLong = !_sessionLocked &&
+            bool signalLostTooLong = reconnectExhausted && !_sessionLocked &&
                                      _absentHits >= Math.Max(2, _cfg.AbsentConfirmCount) &&
                                      (now - _lastPresent).TotalSeconds >= _cfg.SignalLossTimeoutSec &&
                                      (now - _lastAnySignalAt).TotalSeconds >= 5;
@@ -650,6 +697,9 @@ public sealed class BluetoothMonitor : IDisposable
             {
                 _detectionStart = now;
                 _deviceFirstSeenAt = DateTime.MinValue;
+                _reconnecting = false;
+                _reconnectAttempts = 0;
+                _reconnectStartedAt = DateTime.MinValue;
             }
             else if (newState == PresenceState.Present && prev != PresenceState.Present)
             {
@@ -690,14 +740,16 @@ public sealed class BluetoothMonitor : IDisposable
 
         _activeMac = best?.Mac ?? "";
         _activeRssi = bestRssi;
-        var detail = _state switch
-        {
-            PresenceState.Present => L.Fmt("log_present", best?.Name ?? L.Get("app_name")),
-            PresenceState.Absent => _cfg.AuthorizedDevices.Count == 0
-                ? L.Get("log_no_auth")
-                : L.Get("status_absent"),
-            _ => _paused ? L.Get("status_paused") : L.Get("status_detecting")
-        };
+        var detail = _reconnecting
+            ? L.Fmt("status_reconnect_detail", Math.Min(_reconnectAttempts, maxRetries), maxRetries)
+            : _state switch
+            {
+                PresenceState.Present => L.Fmt("log_present", best?.Name ?? L.Get("app_name")),
+                PresenceState.Absent => _cfg.AuthorizedDevices.Count == 0
+                    ? L.Get("log_no_auth")
+                    : L.Get("status_absent"),
+                _ => _paused ? L.Get("status_paused") : L.Get("status_detecting")
+            };
         SetDetail(detail);
 
         // 6) 写入供锁屏界面实时读取的在场状态
@@ -711,15 +763,21 @@ public sealed class BluetoothMonitor : IDisposable
             // 快照闸门严格以 config.json 与无线电实测为准，不依赖进程内可能滞后的 _cfg / _paused
             Enabled = gate.Valid && gate.Enabled && gate.AutoUnlock && !gate.Paused && radio,
             RadioOk = radio,
+            // 仅作状态展示：锁屏组件不会因 Reconnecting 放行解锁，仍须通过 SignalAt 8 秒时效闸门
+            Reconnecting = _reconnecting,
             // 与 State / Enabled 并列交给锁屏组件独立复核：手机蓝牙关闭后不再有真实射频信号，
             // 该时间戳随即过期，即使状态机残留 Present 也无法通过 GetSerialization
             SignalAt = SignalAtUnix
         });
 
-        // 7) 自动重连：手机重开蓝牙后 Windows 不会自动重连，主动探测把链路拉起，成功后立即复检
-        bool needPoke = _state != PresenceState.Present || !_lastHardLinked;
+        // 7) 自动重连：手机重开蓝牙后 Windows 不会自动重连，主动探测把链路拉起，成功后立即复检；
+        // 离开确认阶段使用更紧凑的重连间隔，全部失败后才判定设备离线
+        bool needPoke = _reconnecting || _state != PresenceState.Present || !_lastHardLinked;
+        int pokeGap = _reconnecting
+            ? Math.Max(1, _cfg.ReconnectRetryIntervalSec)
+            : Math.Max(2, _cfg.ReconnectIntervalSec);
         if (_cfg.PanWatchdog && _cfg.Enabled && !_paused && needPoke &&
-            (now - _lastReconnect).TotalSeconds >= Math.Max(2, _cfg.ReconnectIntervalSec))
+            (now - _lastReconnect).TotalSeconds >= pokeGap)
         {
             _lastReconnect = now;
             foreach (var dev in auth)
@@ -785,6 +843,7 @@ public sealed class BluetoothMonitor : IDisposable
             var bt = await BluetoothDevice.FromBluetoothAddressAsync(address);
             if (bt == null)
             {
+                if (_reconnecting) _reconnectAttempts++;
                 _log.Debug($"蓝牙探测重连 [{name}]：系统中未找到该设备");
                 return;
             }
@@ -792,6 +851,7 @@ public sealed class BluetoothMonitor : IDisposable
             var done = await Task.WhenAny(task, Task.Delay(Math.Max(600, _cfg.ProbeTimeoutMs)));
             if (done != task)
             {
+                if (_reconnecting) _reconnectAttempts++;
                 _log.Debug($"连接探测 [{name}]：手机暂无响应");
                 return;
             }
@@ -803,22 +863,23 @@ public sealed class BluetoothMonitor : IDisposable
                                  Math.Max(2, _cfg.FreshEvidenceWindowSec);
             if (live && radioEvidence)
             {
+                _reconnectAttempts = 0;
                 bool wasLive = _pokeOk.TryGetValue(key, out var prev) && (DateTime.Now - prev).TotalSeconds <= 12;
                 _pokeOk[key] = DateTime.Now;
                 Interlocked.Exchange(ref _forcePoll, 1); // 立即复检，缩短靠近到可解锁的等待
                 if (!wasLive) _log.Debug($"连接探测 [{name}]：已连上手机");
             }
-            else if (live)
-            {
-                _log.Debug($"连接探测 [{name}]：结果为系统缓存且无射频一手信号，已忽略");
-            }
             else
             {
-                _log.Debug($"连接探测 [{name}]：手机暂无响应");
+                if (_reconnecting) _reconnectAttempts++;
+                _log.Debug(live
+                    ? $"连接探测 [{name}]：结果为系统缓存且无射频一手信号，已忽略"
+                    : $"连接探测 [{name}]：手机暂无响应");
             }
         }
         catch (Exception ex)
         {
+            if (_reconnecting) _reconnectAttempts++;
             _log.Debug($"蓝牙探测重连 [{name}] 异常：{ex.Message}");
         }
         finally

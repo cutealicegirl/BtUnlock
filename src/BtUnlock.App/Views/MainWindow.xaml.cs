@@ -835,14 +835,17 @@ public partial class MainWindow : Window
             // 蓝牙未开启不是软件开关能恢复的，隐藏「立即开启检测」避免误导用户
             BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
         }
+        bool reconnecting = App.Monitor.Reconnecting;
         string stateKey = radioOff ? "StateError"
             : paused ? "StateWarn"
             : !ready ? "StateError"
+            : reconnecting ? "StateInfo"
             : st == PresenceState.Present ? "StateOk" : "StateWarn";
         // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/缺失
         string iconKey = radioOff ? "IconError"
             : paused ? "IconPaused"
             : !ready ? "IconError"
+            : reconnecting ? "IconInfo"
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
@@ -851,6 +854,7 @@ public partial class MainWindow : Window
             : st == PresenceState.Absent ? "StateMuted" : "StateInfo");
         StatusTitle.Text = radioOff ? L.Get("status_radio_off")
             : paused ? L.Get("status_paused_alert")
+            : reconnecting ? L.Get("status_reconnecting")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
         StatusDetail.Text = App.Monitor.Detail;

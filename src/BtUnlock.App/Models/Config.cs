@@ -27,6 +27,8 @@ public sealed class AppConfig
     public int DetectionStatsVersion { get; set; }
     /// <summary>内部轮询调速版本：2 起采用更短的检测等待间隔，仅升级内部参数、不改动用户开关。</summary>
     public int PollTuningVersion { get; set; }
+    /// <summary>重连确认调优版本：1 起采用离开前限时多次重连，仅升级内部参数、不改动用户开关。</summary>
+    public int ReconnectTuningVersion { get; set; }
 
     // 以下为内部运行参数，界面不展示、不需用户修改
     public bool Enabled { get; set; } = true;
@@ -50,6 +52,10 @@ public sealed class AppConfig
     /// <summary>离开确认后再等待一次复核的时间（毫秒），显著降低误锁屏。</summary>
     public int DepartureRecheckMs { get; set; } = 900;
     public int ReconnectIntervalSec { get; set; } = 2;
+    /// <summary>信号暂时丢失后，判定设备离线前最多主动重连的次数（防止蓝牙瞬态抖动误锁）。</summary>
+    public int ReconnectRetryCount { get; set; } = 3;
+    /// <summary>离开确认阶段两次主动重连之间的间隔（秒）。</summary>
+    public int ReconnectRetryIntervalSec { get; set; } = 2;
     public int UnlockRssiThreshold { get; set; } = -70;
     public int LockRssiThreshold { get; set; } = -85;
     public int PresentConfirmCount { get; set; } = 1;
@@ -129,6 +135,14 @@ public sealed class AppConfig
                         cfg.FastPollMs = 200;
                         cfg.ReconnectIntervalSec = 2;
                         cfg.PollTuningVersion = 2;
+                        try { cfg.Save(); } catch { }
+                    }
+                    // 仅升级离开确认阶段的主动重连参数，不动任何用户开关与安全窗口
+                    if (cfg.ReconnectTuningVersion < 1)
+                    {
+                        cfg.ReconnectRetryCount = 3;
+                        cfg.ReconnectRetryIntervalSec = 2;
+                        cfg.ReconnectTuningVersion = 1;
                         try { cfg.Save(); } catch { }
                     }
                     return cfg;

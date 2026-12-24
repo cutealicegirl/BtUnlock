@@ -290,6 +290,16 @@ bool LoadRadioOff(bool& radioOff)
     return true;
 }
 
+// 读取快照中的 Reconnecting：仅用于在锁屏界面显示「正在重连确认」的实际状态，
+// 绝不参与放行解锁（放行仍由 LoadPresence 的 Present + SignalAt 8 秒时效闸门决定）。
+bool LoadReconnecting(bool& reconnecting)
+{
+    reconnecting = false;
+    std::string json;
+    if (!DpapiDecryptUtf8(kPresenceFile, json)) return false;
+    return JsonGetBool(json, "Reconnecting", reconnecting);
+}
+
 // 锁屏界面多语言文案（与客户端语言设置同步：zh / en / ja）
 struct CpStrings
 {
@@ -313,6 +323,8 @@ struct CpStrings
     const wchar_t* radioOffTitle;
     const wchar_t* radioOffStatus;
     const wchar_t* radioOffFail;
+    // 信号暂时丢失、正在做判离线前重连确认时的实际状态提示（不放行解锁）
+    const wchar_t* reconnectStatus;
 };
 
 static const CpStrings kCpZh = {
@@ -328,7 +340,8 @@ static const CpStrings kCpZh = {
     L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」",
     L"蓝牙锁 · 电脑蓝牙未开启",
     L"⚠ 电脑蓝牙未开启：无法检测设备，也无法用蓝牙解锁或自动锁屏。请用密码登录，进入桌面后开启电脑蓝牙",
-    L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙"
+    L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙",
+    L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）"
 };
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
@@ -345,7 +358,8 @@ static const CpStrings kCpEn = {
     L"Detection is OFF. Use your password, then turn Bluetooth detection back on.",
     L"Bluetooth Lock · PC Bluetooth is off",
     L"⚠ PC Bluetooth is off: devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
-    L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth."
+    L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth.",
+    L"Signal temporarily lost · Reconnecting to trusted device… (you can still use your password)"
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
@@ -363,7 +377,8 @@ static const CpStrings kCpJa = {
     L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください",
     L"Bluetooth Lock · PC の Bluetooth がオフ",
     L"⚠ PC の Bluetooth がオフです：デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
-    L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください"
+    L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"信号が一時的に途切れました · 登録済みデバイスに再接続中…（パスワードでもログインできます）"
 };
 
 static const CpStrings& GetCpStrings()
@@ -847,7 +862,7 @@ public:
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return s.denied;
         if (!m_ready.load())
-            return s.waitDevice;
+            return m_reconnecting.load() ? s.reconnectStatus : s.waitDevice;
         if (m_autoSubmit.load())
             return s.autoUnlocking;
         // 提交按钮支持鼠标左键、Enter 与空格三种方式，文案统一为「提交解锁」
@@ -980,6 +995,9 @@ private:
         bool radioOff = false;
         LoadRadioOff(radioOff);
         m_radioOff.store(radioOff);
+        bool reconnecting = false;
+        LoadReconnecting(reconnecting);
+        m_reconnecting.store(reconnecting && !paused && !radioOff);
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
         bool ready = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
@@ -997,7 +1015,8 @@ private:
         m_ready.store(ready);
         uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
                        (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u) |
-                       (radioOff ? 32u : 0u) | (gateOk ? 0u : 64u);
+                       (radioOff ? 32u : 0u) | (gateOk ? 0u : 64u) |
+                       (m_reconnecting.load() ? 128u : 0u);
         if (sig != m_lastSig.exchange(sig))
         {
             CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d mac=%s",
@@ -1048,6 +1067,7 @@ private:
     std::atomic<bool> m_ready{ false };
     std::atomic<bool> m_detectionPaused{ false };
     std::atomic<bool> m_radioOff{ false };
+    std::atomic<bool> m_reconnecting{ false };
     std::atomic<bool> m_autoSubmit{ true };
     std::atomic<bool> m_submitRequested{ false };
     std::atomic<ULONGLONG> m_deniedTick{ 0 };
