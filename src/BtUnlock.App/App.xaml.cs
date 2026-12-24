@@ -8,13 +8,14 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "5.5.5";
+    public const string Version = "5.5.6";
 
-    // 延迟到 OnStartup 修复数据目录 ACL 后再加载，避免开机后因 SYSTEM 收紧权限
-    // 读到空配置、界面显示 0 台授权设备，并在随后保存时覆盖掉真实配置
+    // 延迟到 OnStartup 收紧数据目录 ACL 后再加载配置，避免读到旧 ACL 下的损坏状态
     private static AppConfig? _config;
     public static AppConfig Config => _config ??= AppConfig.Load();
     public static Logger Log { get; } = new();
+    /// <summary>旧版配置迁移后需要提示用户重新输入 Windows 登录密码。</summary>
+    public static bool CredentialResetNotice;
     public static BluetoothMonitor Monitor { get; private set; } = null!;
     public static TrayIconService? Tray { get; private set; }
 
@@ -24,12 +25,9 @@ public partial class App : System.Windows.Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        // 先补回桌面用户权限，再读取配置、启动监控；收紧 ACL 前也保留所有已登录用户
-        Directory.CreateDirectory(AppConfig.DataDir);
-        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
+        // 数据目录只允许 SYSTEM 与 Administrators 访问，禁用继承并清除旧文件 ACL
         SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
-        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, Log);
-        Monitor = new BluetoothMonitor(Config, Log);
+        Monitor = new BluetoothMonitor(Config, Log, isAuthority: false);
         L.SetLanguage(Config.Language);
         Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
         {
@@ -49,6 +47,13 @@ public partial class App : System.Windows.Application
 
         var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
         bool silent = args.Contains("--silent");
+        // 从旧版配置迁移：删除旧 cred.bin（绝不读取其内容）并提示重新输入密码
+        if (AppConfig.NeedsCredentialReentry)
+        {
+            CredentialService.Delete();
+            CredentialResetNotice = !silent;
+            Log.Info("已清除旧版加密密码，请在「解锁设置」重新输入 Windows 登录密码");
+        }
         if (args.Contains("--restore-lock-screen"))
         {
             var r = LockScreenHintService.RestoreDefault();
@@ -101,13 +106,12 @@ public partial class App : System.Windows.Application
             Current.Shutdown();
         }, Log);
 
-        bool autoStartMode = args.Contains("--monitor");
-        if (!autoStartMode || Config.Enabled)
-        {
-            var window = new MainWindow();
-            if (autoStartMode) window.WindowState = WindowState.Minimized;
-            else window.Show();
-        }
+        var window = new MainWindow();
+        window.Show();
+        if (CredentialResetNotice)
+            Dispatcher.BeginInvoke(new Action(() => MessageBox.Show(
+                "已从旧版升级：出于安全考虑，已删除保存的 Windows 登录密码。\r\n请在「解锁设置」中重新输入并保存密码，自动解锁才能生效。",
+                "BtUnlock 安全升级", MessageBoxButton.OK, MessageBoxImage.Information)));
     }
 
     /// <summary>从托盘 / 单实例唤起窗口：先 Show 恢复隐藏状态，再还原并激活，避免任务栏无按钮、窗口不出现。</summary>

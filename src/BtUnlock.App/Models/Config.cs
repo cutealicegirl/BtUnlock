@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 4;
+    public const int CurrentSchemaVersion = 5;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -45,8 +45,9 @@ public sealed class AppConfig
     public bool ShowLockScreenHint { get; set; } = false;
     public string LockScreenHintText { get; set; } = "蓝牙解锁已就绪 · 授权手机靠近自动解锁，离开自动锁屏";
     public string LockScreenHintSubText { get; set; } = "BtUnlock · 无需手机 App";
-    public bool StartWithWindows { get; set; } = false;
     public bool MinimizeToTray { get; set; } = true;
+    /// <summary>默认开启：只有已配对且实测已连接的授权设备才能判为在场；BLE 广播仅触发复检。</summary>
+    public bool RequireConnectedLink { get; set; } = true;
     public bool AutoSubmitCredential { get; set; } = false;
     public int PollIntervalMs { get; set; } = 300;
     /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
@@ -75,9 +76,9 @@ public sealed class AppConfig
     public int AutoLockCooldownSec { get; set; } = 10;
     public List<AuthorizedDevice> AuthorizedDevices { get; set; } = new();
 
-    public static string DataDir => Environment.GetEnvironmentVariable("BTUNLOCK_DATA_DIR") is { Length: > 0 } custom
-        ? custom
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
+    /// <summary>固定受保护数据目录；不再支持 BTUNLOCK_DATA_DIR 环境变量覆盖。</summary>
+    public static string DataDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
 
     /// <summary>把任意输入归一化为合法的主题/头像编号（00 原生，01..11 蓝牙娘）；缺失或非法值时回落到默认 05。</summary>
     public static string NormalizeThemeId(string? id)
@@ -97,6 +98,7 @@ public sealed class AppConfig
     public static string CredentialPath => Path.Combine(DataDir, "cred.bin");
     public static string InstallDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BtUnlock");
+    public static string AgentStatePath => Path.Combine(DataDir, "state.json");
     public static string CpDllPath => Path.Combine(InstallDir, "BtUnlockCp.dll");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
@@ -107,6 +109,8 @@ public sealed class AppConfig
 
     private static bool _configUnreadable;
     public static bool ConfigUnreadable => _configUnreadable;
+    /// <summary>配置从旧版迁移时置位：需要删除旧 cred.bin 并提示用户重新输入密码。</summary>
+    public static bool NeedsCredentialReentry { get; private set; }
 
     public static AppConfig Load()
     {
@@ -116,29 +120,14 @@ public sealed class AppConfig
             var cfg = LoadCore();
             if (cfg != null) return cfg;
         }
-        catch (Exception ex)
+        catch
         {
-            // 文件存在却读不到（多为 ACL 被 SYSTEM 收紧）：先补回权限再重试一次，
-            // 仍失败时标记不可读并阻止后续 Save 覆盖，绝不能把授权设备静默清空
-            if (File.Exists(ConfigPath))
-            {
-                try
-                {
-                    SecureAcl.EnsureCurrentUserAccess(DataDir);
-                    var cfg = LoadCore();
-                    if (cfg != null) return cfg;
-                }
-                catch { }
-                _configUnreadable = true;
-                try
-                {
-                    File.AppendAllText(@"C:\Users\Public\btunlock-config-error.log",
-                        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} 配置读取失败，已阻止覆盖：{ex.GetType().Name}: {ex.Message}\r\n");
-                }
-                catch { }
-            }
+            // 配置存在却读不到时保守标记不可读，阻止后续 Save 覆盖，绝不静默清空授权设备；
+            // 日志不写入公共目录，由调用方经受保护 Logger 记录。
+            if (File.Exists(ConfigPath)) _configUnreadable = true;
         }
-        return new AppConfig();
+        // 全新安装直接以当前架构版本保存，避免下次启动把新配置误判为旧版并删除刚输入的密码
+        return new AppConfig { SchemaVersion = CurrentSchemaVersion };
     }
 
     private static AppConfig? LoadCore()
@@ -148,7 +137,8 @@ public sealed class AppConfig
             var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts);
             if (cfg != null)
             {
-                    if (cfg.SchemaVersion < CurrentSchemaVersion)
+                    int loadedSchema = cfg.SchemaVersion;
+                    if (loadedSchema < CurrentSchemaVersion)
                     {
                         cfg.SchemaVersion = CurrentSchemaVersion;
                         // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）
@@ -157,7 +147,7 @@ public sealed class AppConfig
                         // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
                         cfg.PanWatchdog = true;
                         cfg.StrictPairedOnly = true;
-                        cfg.StartWithWindows = false;
+                        cfg.RequireConnectedLink = true;
                         cfg.AutoSubmitCredential = false;
                         cfg.PollIntervalMs = 300;
                         cfg.FastPollMs = 200;
@@ -198,6 +188,14 @@ public sealed class AppConfig
                         cfg.ReconnectRetryCount = 3;
                         cfg.ReconnectRetryIntervalSec = 2;
                         cfg.ReconnectTuningVersion = 1;
+                        try { cfg.Save(); } catch { }
+                    }
+                    // 5.5.6 安全加固：强制已配对且实测链路连通才能判在场，并要求重新输入登录密码
+                    if (loadedSchema < 5)
+                    {
+                        cfg.RequireConnectedLink = true;
+                        cfg.SchemaVersion = 5;
+                        NeedsCredentialReentry = true;
                         try { cfg.Save(); } catch { }
                     }
                     cfg.ThemeId = NormalizeThemeId(cfg.ThemeId);
@@ -277,13 +275,12 @@ public sealed class AppConfig
         if (_configUnreadable && File.Exists(ConfigPath))
             throw new UnauthorizedAccessException("config.json 当前不可读，已阻止覆盖以保护授权设备");
         Directory.CreateDirectory(DataDir);
-        // 临时文件 + 原子替换：即使旧 config.json 被 SYSTEM 收紧过 ACL，
-        // 普通权限客户端仍可凭目录写权限完成保存，随后再补齐交互用户 ACL
+        // 临时文件 + 原子替换，随后收紧新文件 ACL 为仅 SYSTEM / Administrators
+        if (SchemaVersion < CurrentSchemaVersion) SchemaVersion = CurrentSchemaVersion;
         var tmp = ConfigPath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
         File.Move(tmp, ConfigPath, true);
         SecureAcl.ProtectFile(ConfigPath);
-        SecureAcl.EnsureCurrentUserAccess(ConfigPath);
     }
 }
 
@@ -459,11 +456,4 @@ public sealed class LogEntry
     public string Level { get; set; } = "INFO";
     public string Message { get; set; } = "";
     public string Display => $"{Time:HH:mm:ss} [{Level}] {Message}";
-}
-
-public enum PresenceState
-{
-    Unknown,
-    Absent,
-    Present
 }

@@ -4,237 +4,133 @@ using System.Security.Principal;
 
 namespace BtUnlock.Services;
 
+/// <summary>
+/// 仅允许 SYSTEM 与 Administrators 访问 %ProgramData%\BtUnlock。
+/// 禁用继承（不保留继承规则）并清除所有既有的 Allow/Deny 规则，
+/// 确保历史版本授予登录用户、Users 或其他账户的权限不会残留。
+/// 本软件仅限个人电脑，客户端带 requireAdministrator 清单，因此管理员与 SYSTEM 均可读写受保护数据。
+/// </summary>
 public static class SecureAcl
 {
-    private const int TokenUser = 1;
-    private const int WTSActive = 0;
-    private const int WTSConnected = 2;
-    private const int WTSDisconnected = 1;
+    private static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
+    private static readonly SecurityIdentifier AdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
 
-    /// <summary>当前进程用户 SID。</summary>
-    private static SecurityIdentifier? CurrentUserSid()
-    {
-        try { return WindowsIdentity.GetCurrent().User; }
-        catch { return null; }
-    }
-
-    /// <summary>当前活动控制台会话的用户 SID。</summary>
-    private static SecurityIdentifier? InteractiveUserSid()
+    public static void ProtectDirectory(string path, Logger? log = null)
     {
         try
         {
-            uint sid = WTSGetActiveConsoleSessionId();
-            if (sid == uint.MaxValue) return null;
-            return SidOfSession(sid);
-        }
-        catch { return null; }
-    }
-
-    /// <summary>枚举所有已登录会话（含活动、已连接、已断开的 RDP/控制台会话）的用户 SID。
-    /// 开机阶段后台代理以 SYSTEM 运行，单靠 WTSGetActiveConsoleSessionId 可能拿不到桌面用户，
-    /// 若据此收紧 ACL 会把桌面客户端锁在数据文件之外，导致配置读不到、授权设备显示为零。</summary>
-    private static IEnumerable<SecurityIdentifier> LoggedOnUserSids()
-    {
-        var result = new List<SecurityIdentifier>();
-        try
-        {
-            foreach (var sid in new[] { CurrentUserSid(), InteractiveUserSid() })
-                if (sid != null) result.Add(sid);
-
-            if (WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out IntPtr info, out int count))
+            EnablePrivilege("SeTakeOwnershipPrivilege");
+            EnablePrivilege("SeRestorePrivilege");
+            var di = new DirectoryInfo(path);
+            if (!di.Exists) di.Create();
+            var ds = di.GetAccessControl(AccessControlSections.All);
+            ds.SetOwner(AdministratorsSid);
+            ds.SetAccessRuleProtection(true, false);
+            ClearRules(ds);
+            AddAllowed(ds, isDirectory: true);
+            di.SetAccessControl(ds);
+            // 子目录与文件逐一清 ACL：禁用继承并移除历史授权后，旧文件不会保留可访问的 SID
+            foreach (var file in di.GetFiles("*", SearchOption.AllDirectories))
+                ProtectFile(file.FullName, log);
+            foreach (var sub in di.GetDirectories("*", SearchOption.AllDirectories))
             {
                 try
                 {
-                    int stride = Marshal.SizeOf<WTS_SESSION_INFO>();
-                    for (int i = 0; i < count; ++i)
-                    {
-                        var item = Marshal.PtrToStructure<WTS_SESSION_INFO>(IntPtr.Add(info, i * stride));
-                        if (item.State != WTSActive && item.State != WTSConnected && item.State != WTSDisconnected)
-                            continue;
-                        var s = SidOfSession((uint)item.SessionId);
-                        if (s != null) result.Add(s);
-                    }
+                    var ss = sub.GetAccessControl(AccessControlSections.All);
+                    ss.SetOwner(AdministratorsSid);
+                    ss.SetAccessRuleProtection(true, false);
+                    ClearRules(ss);
+                    AddAllowed(ss, isDirectory: true);
+                    sub.SetAccessControl(ss);
                 }
-                finally { WTSFreeMemory(info); }
+                catch (Exception ex) { log?.Warn("设置子目录权限失败：" + ex.Message); }
             }
         }
-        catch { }
-        return result;
-    }
-
-    private static SecurityIdentifier? SidOfSession(uint sessionId)
-    {
-        if (!WTSQueryUserToken(sessionId, out IntPtr token) || token == IntPtr.Zero) return null;
-        try
-        {
-            int len = 0;
-            GetTokenInformation(token, TokenUser, IntPtr.Zero, 0, out len);
-            if (len <= 0) return null;
-            var buf = Marshal.AllocHGlobal(len);
-            try
-            {
-                if (!GetTokenInformation(token, TokenUser, buf, len, out len)) return null;
-                var tu = Marshal.PtrToStructure<TOKEN_USER>(buf);
-                return tu.User.Sid != IntPtr.Zero ? new SecurityIdentifier(tu.User.Sid) : null;
-            }
-            finally { Marshal.FreeHGlobal(buf); }
-        }
-        catch { return null; }
-        finally { CloseHandle(token); }
-    }
-
-    private static bool ElevatedOrSystem()
-    {
-        try
-        {
-            using var id = WindowsIdentity.GetCurrent();
-            return id.IsSystem || new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
-        }
-        catch { return false; }
-    }
-
-    /// <summary>始终允许 SYSTEM 与管理员，并保留所有已登录桌面用户以及目标对象原有 ACL 中已授权的 SID；
-    /// 绝不因某一时刻会话令牌暂不可查询而把桌面用户从权限表中移除。</summary>
-    private static IEnumerable<SecurityIdentifier> AllowedSids(FileSystemSecurity? existing = null)
-    {
-        var list = new List<SecurityIdentifier>
-        {
-            new(WellKnownSidType.LocalSystemSid, null),
-            new(WellKnownSidType.BuiltinAdministratorsSid, null)
-        };
-        foreach (var sid in LoggedOnUserSids())
-            if (!list.Any(s => s.Equals(sid))) list.Add(sid);
-        if (existing != null)
-        {
-            try
-            {
-                foreach (FileSystemAccessRule rule in existing.GetAccessRules(true, true, typeof(SecurityIdentifier)))
-                {
-                    if (rule.AccessControlType != AccessControlType.Allow) continue;
-                    if (rule.IdentityReference is not SecurityIdentifier sid) continue;
-                    if (!sid.IsAccountSid() && !sid.IsWellKnown(WellKnownSidType.BuiltinUsersSid)) continue;
-                    if (!list.Any(s => s.Equals(sid))) list.Add(sid);
-                }
-            }
-            catch { }
-        }
-        return list;
+        catch (Exception ex) { log?.Warn("设置目录权限失败：" + ex.Message); }
     }
 
     public static void ProtectFile(string path, Logger? log = null)
     {
         try
         {
+            EnablePrivilege("SeTakeOwnershipPrivilege");
+            EnablePrivilege("SeRestorePrivilege");
             var fi = new FileInfo(path);
-            var si = fi.Exists ? fi.GetAccessControl() : new FileSecurity();
-            if (ElevatedOrSystem())
-                si.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
-            foreach (var sid in AllowedSids(si))
-                si.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
-            // 保留已继承的规则（true），避免把桌面用户继承来的读写权限一次性抹掉
-            si.SetAccessRuleProtection(true, true);
-            fi.SetAccessControl(si);
+            if (!fi.Exists) return;
+            var fs = fi.GetAccessControl(AccessControlSections.All);
+            fs.SetOwner(AdministratorsSid);
+            fs.SetAccessRuleProtection(true, false);
+            ClearRules(fs);
+            AddAllowed(fs, isDirectory: false);
+            fi.SetAccessControl(fs);
         }
         catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); }
     }
 
-    public static void ProtectDirectory(string path, Logger? log = null)
+    private static void ClearRules(FileSystemSecurity security)
     {
-        try
+        var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .OfType<FileSystemAccessRule>().ToList();
+        foreach (var rule in rules)
         {
-            var di = new DirectoryInfo(path);
-            if (!di.Exists) di.Create();
-            var ds = di.GetAccessControl();
-            if (ElevatedOrSystem())
-                ds.SetOwner(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null));
-            foreach (var sid in AllowedSids(ds))
-                ds.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                    PropagationFlags.None, AccessControlType.Allow));
-            ds.SetAccessRuleProtection(true, true);
-            di.SetAccessControl(ds);
+            try { security.RemoveAccessRuleAll(rule); } catch { }
         }
-        catch (Exception ex) { log?.Warn("设置目录权限失败：" + ex.Message); }
     }
 
-    /// <summary>把当前所有已登录桌面用户的读写权限补回数据目录及其中所有文件（修复历史版本收紧权限后的锁死）。</summary>
-    public static void EnsureCurrentUserAccess(string path, Logger? log = null)
+    private static void AddAllowed(FileSystemSecurity security, bool isDirectory)
     {
+        var inherit = isDirectory
+            ? InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit
+            : InheritanceFlags.None;
+        foreach (var sid in new[] { SystemSid, AdministratorsSid })
+            security.AddAccessRule(new FileSystemAccessRule(
+                sid, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+    }
+
+    /// <summary>提权后启用设置所有者所需的令牌特权；失败不抛异常，由上层 ACL 调用自行按权限处理。</summary>
+    private static void EnablePrivilege(string name)
+    {
+        IntPtr token = IntPtr.Zero;
         try
         {
-            var sids = LoggedOnUserSids().Distinct().ToList();
-            if (sids.Count == 0) return;
-            if (Directory.Exists(path))
-            {
-                var di = new DirectoryInfo(path);
-                var ds = di.GetAccessControl();
-                foreach (var sid in sids)
-                    ds.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl,
-                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
-                        PropagationFlags.None, AccessControlType.Allow));
-                di.SetAccessControl(ds);
-                foreach (var file in di.GetFiles())
-                {
-                    try
-                    {
-                        var fs = file.GetAccessControl();
-                        foreach (var sid in sids)
-                            fs.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
-                        file.SetAccessControl(fs);
-                    }
-                    catch (Exception ex) { log?.Warn($"补回文件访问权限失败（{file.Name}）：" + ex.Message); }
-                }
-            }
-            else if (File.Exists(path))
-            {
-                var fi = new FileInfo(path);
-                var fs = fi.GetAccessControl();
-                foreach (var sid in sids)
-                    fs.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
-                fi.SetAccessControl(fs);
-            }
+            if (!OpenProcessToken(GetCurrentProcess(), 0x00000020 | 0x00000008, out token)) return; // TOKEN_ADJUST_PRIVILEGES|TOKEN_QUERY
+            var luid = new LUID();
+            if (!LookupPrivilegeValueW(null, name, out luid)) return;
+            var tp = new TOKEN_PRIVILEGES { PrivilegeCount = 1, Luid = luid, Attributes = 0x00000002 }; // SE_PRIVILEGE_ENABLED
+            AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
         }
-        catch (Exception ex) { log?.Warn("补回当前用户访问权限失败：" + ex.Message); }
+        catch { }
+        finally { if (token != IntPtr.Zero) CloseHandle(token); }
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct SID_AND_ATTRIBUTES
+    private struct LUID { public uint LowPart; public int HighPart; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TOKEN_PRIVILEGES
     {
-        public IntPtr Sid;
+        public uint PrivilegeCount;
+        public LUID Luid;
         public uint Attributes;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TOKEN_USER
-    {
-        public SID_AND_ATTRIBUTES User;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WTS_SESSION_INFO
-    {
-        public int SessionId;
-        public IntPtr pWinStationName;
-        public int State;
-    }
-
     [DllImport("kernel32.dll")]
-    private static extern uint WTSGetActiveConsoleSessionId();
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr phToken);
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    private static extern bool WTSEnumerateSessionsW(IntPtr hServer, int Reserved, int Version,
-        out IntPtr ppSessionInfo, out int pCount);
-
-    [DllImport("wtsapi32.dll")]
-    private static extern void WTSFreeMemory(IntPtr pMemory);
+    private static extern IntPtr GetCurrentProcess();
 
     [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool GetTokenInformation(IntPtr TokenHandle, int TokenInformationClass,
-        IntPtr TokenInformation, int TokenInformationLength, out int ReturnLength);
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeValueW(string? lpSystemName, string lpName, out LUID lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, bool disableAllPrivileges,
+        ref TOKEN_PRIVILEGES newState, uint bufferLength, IntPtr previousState, IntPtr returnLength);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr hObject);
 }

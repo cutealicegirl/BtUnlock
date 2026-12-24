@@ -88,79 +88,6 @@ public static class InstallationService
         }
     }
 
-    private const string WindowRunName = "BluetoothLockWindow";
-
-    /// <summary>当前用户级别的「开机启动本窗口」开关（与 SYSTEM 后台服务独立）。</summary>
-    public static bool IsStartWithWindows()
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Run");
-            var v = key?.GetValue(WindowRunName) as string;
-            return !string.IsNullOrWhiteSpace(v) && v.Contains("BtUnlock.exe", StringComparison.OrdinalIgnoreCase);
-        }
-        catch { return false; }
-    }
-
-    public static (bool Ok, string Message) SetStartWithWindows(bool enable)
-    {
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Run", true);
-            if (key == null) return (false, "无法打开启动项");
-            if (enable) key.SetValue(WindowRunName, $"\"{ExePath}\"");
-            else key.DeleteValue(WindowRunName, false);
-            return (true, "");
-        }
-        catch (Exception ex) { return (false, ex.Message); }
-    }
-
-    public static bool IsAutoStartEnabled()
-    {
-        try
-        {
-            var r = RunCmd("schtasks", $"/Query /TN \"{TaskName}\" /FO LIST", 5000);
-            return r.ExitCode == 0 && r.Output.Contains(TaskName);
-        }
-        catch { }
-        return false;
-    }
-
-    public static (bool Ok, string Message) EnableAutoStart()
-    {
-        var exe = ExePath.Replace("\"", "\\\"");
-        var r = RunCmd("schtasks",
-            $"/Create /TN \"{TaskName}\" /TR \"\\\"{exe}\\\" --monitor\" /SC ONLOGON /RL HIGHEST /F", 10000);
-        // 兼容回退：任务计划失败时写 Run 键
-        if (r.ExitCode != 0)
-        {
-            try
-            {
-                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                    @"Software\Microsoft\Windows\CurrentVersion\Run", true);
-                key?.SetValue("BtUnlock", $"\"{ExePath}\" --monitor");
-                return (true, "已通过注册表 Run 键设置开机自启（非管理员模式，部分系统级操作需手动提权）");
-            }
-            catch (Exception ex) { return (false, "创建自启动失败：" + ex.Message); }
-        }
-        return (true, "已创建登录自启动计划任务（最高权限）");
-    }
-
-    public static (bool Ok, string Message) DisableAutoStart()
-    {
-        var r = RunCmd("schtasks", $"/Delete /TN \"{TaskName}\" /F", 8000);
-        try
-        {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Run", true);
-            key?.DeleteValue("BtUnlock", false);
-        }
-        catch { }
-        return (true, r.ExitCode == 0 ? "已移除自启动" : "已移除自启动项");
-    }
-
     public static bool IsCpDllBuilt => File.Exists(AppConfig.CpDllPath) ||
         File.Exists(Path.Combine(AppContext.BaseDirectory, "BtUnlockCp.dll"));
 
@@ -237,8 +164,10 @@ public static class InstallationService
         Directory.CreateDirectory(AppConfig.DataDir);
         SecureAcl.ProtectDirectory(AppConfig.DataDir);
         var messages = new List<string>();
-        // 自动解锁由开机后台服务承担，本设置窗口不需要开机自启
-        DisableAutoStart();
+        // 升级/修复安装一律删除旧 cred.bin（不读取其内容），要求重新输入登录密码
+        bool hadCred = CredentialService.HasCredential;
+        CredentialService.Delete();
+        if (hadCred) messages.Add("✔ 已清除旧版登录密码，请在客户端重新输入");
         var (b, mb) = EnsureBootMonitor();
         messages.Add((b ? "✔ " : "✘ ") + mb);
         if (IsCpDllBuilt)
@@ -389,8 +318,6 @@ public static class InstallationService
     {
         if (!IsAdmin()) return (false, "请以管理员身份运行卸载");
         var messages = new List<string>();
-        SetStartWithWindows(false);
-        DisableAutoStart();
         messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + "已停止自动解锁与离开自动锁屏");
         messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + "已移除锁屏解锁组件");
         var h = LockScreenHintService.Restore();
@@ -459,10 +386,17 @@ public static class InstallationService
                 StandardErrorEncoding = Encoding.UTF8
             };
             using var p = Process.Start(psi) ?? throw new Exception("无法启动进程");
-            var o = p.StandardOutput.ReadToEnd();
-            var e = p.StandardError.ReadToEnd();
-            if (!p.WaitForExit(timeoutMs)) p.Kill();
-            return (p.ExitCode, o, e);
+            // 异步排空标准输出/错误，避免管道填满导致子进程阻塞、WaitForExit 超时失效
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            if (!p.WaitForExit(timeoutMs))
+            {
+                try { p.Kill(entireProcessTree: true); } catch { }
+                try { p.WaitForExit(1000); } catch { }
+                return (-1, outTask.IsCompleted ? outTask.Result : "", "命令执行超时");
+            }
+            try { Task.WaitAll(new Task[] { outTask, errTask }, 2000); } catch { }
+            return (p.ExitCode, outTask.IsCompleted ? outTask.Result : "", errTask.IsCompleted ? errTask.Result : "");
         }
         catch (Exception ex) { return (-1, "", ex.Message); }
     }

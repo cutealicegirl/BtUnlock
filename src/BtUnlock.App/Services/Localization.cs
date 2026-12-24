@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 
 namespace BtUnlock.Services;
 
@@ -101,8 +101,6 @@ public static class L
         ["tip_rescan"] = "马上重新扫描一次附近的设备，并更新识别耗时。",
         ["tip_auto_unlock"] = "开启后，锁屏界面显示「蓝牙锁」，授权设备靠近时可提交解锁；仍不会自动进入桌面。",
         ["tip_auto_lock"] = "开启后，授权设备离开或关闭蓝牙约 5～10 秒后自动锁屏。",
-        ["chk_startup"] = "登录 Windows 时显示设置窗口",
-        ["tip_startup"] = "可选；不影响解锁功能，只是每次登录 Windows 时自动打开这个设置窗口。",
         ["tip_only_phone"] = "开启后，附近设备列表仅保留手机、智能手表与手环。",
         ["detect_title"] = "识别耗时",
         ["detect_last"] = "本次识别：{0:0.0} 秒",
@@ -261,8 +259,6 @@ public static class L
         ["log_resumed"] = "已恢复自动检测",
         ["log_locked"] = "已手动锁屏",
         ["log_setting"] = "自动解锁设置已更新，立即生效",
-        ["log_startup_on"] = "已开启开机启动本窗口",
-        ["log_startup_off"] = "已关闭开机启动本窗口",
         ["log_bg_changed"] = "界面背景已更新",
         ["log_theme_changed"] = "主题已切换：{0}",
         ["log_lang_changed"] = "界面语言已切换",
@@ -334,8 +330,6 @@ public static class L
         ["tip_rescan"] = "Scan nearby devices again right away and refresh the detection time.",
         ["tip_auto_unlock"] = "Shows BtUnlock on the lock screen so you can submit when a trusted device is near; never auto-enters the desktop.",
         ["tip_auto_lock"] = "Locks the PC about 5-10 seconds after the trusted device leaves or turns Bluetooth off.",
-        ["chk_startup"] = "Show settings window at sign-in",
-        ["tip_startup"] = "Optional; only opens this settings window at Windows sign-in. Unlocking works fine without it.",
         ["tip_only_phone"] = "Keep only phones, smartwatches and bands in the nearby device list.",
         ["detect_title"] = "Detection time",
         ["detect_last"] = "Last detection: {0:0.0} s",
@@ -494,8 +488,6 @@ public static class L
         ["log_resumed"] = "Detection resumed",
         ["log_locked"] = "Manually locked workstation",
         ["log_setting"] = "Auto-unlock settings updated",
-        ["log_startup_on"] = "Startup launch enabled",
-        ["log_startup_off"] = "Startup launch disabled",
         ["log_bg_changed"] = "Appearance updated",
         ["log_theme_changed"] = "Theme changed: {0}",
         ["log_lang_changed"] = "Language changed",
@@ -567,8 +559,6 @@ public static class L
         ["tip_rescan"] = "周辺デバイスをすぐに再スキャンし、検出所要時間を更新します。",
         ["tip_auto_unlock"] = "ロック画面に「BtUnlock」を表示し、登録デバイスが近いときに送信して解除できます。自動でデスクトップには移動しません。",
         ["tip_auto_lock"] = "登録デバイスが離れるか Bluetooth を切ると、約 5～10 秒後に自動ロックします。",
-        ["chk_startup"] = "サインイン時に設定ウィンドウを表示",
-        ["tip_startup"] = "任意設定です。サインイン時にこの設定画面を開くだけで、解除機能には影響しません。",
         ["tip_only_phone"] = "周辺デバイス一覧にスマホ・スマートウォッチ・バンドのみ表示します。",
         ["detect_title"] = "検出所要時間",
         ["detect_last"] = "今回の検出：{0:0.0} 秒",
@@ -727,8 +717,6 @@ public static class L
         ["log_resumed"] = "自動検出を再開しました",
         ["log_locked"] = "手動でロック画面に切り替えました",
         ["log_setting"] = "自動ロック解除設定を更新しました",
-        ["log_startup_on"] = "起動時表示を有効にしました",
-        ["log_startup_off"] = "起動時表示を無効にしました",
         ["log_bg_changed"] = "外観を更新しました",
         ["log_theme_changed"] = "テーマを切り替えました：{0}",
         ["log_lang_changed"] = "表示言語を切り替えました",
