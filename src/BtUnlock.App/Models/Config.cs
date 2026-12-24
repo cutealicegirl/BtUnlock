@@ -88,7 +88,8 @@ public sealed class AppConfig
                         cfg.SchemaVersion = CurrentSchemaVersion;
                         // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）
                         cfg.Enabled = true;
-                        cfg.Paused = false;
+                        // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
+                        // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
                         cfg.PanWatchdog = true;
                         cfg.StrictPairedOnly = true;
                         cfg.StartWithWindows = false;

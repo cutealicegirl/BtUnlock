@@ -296,14 +296,17 @@ public sealed class BluetoothMonitor : IDisposable
     /// 每轮直接以 config.json 为准读取检测闸门。客户端与 SYSTEM 后台监控是两个独立进程，
     /// 各自的 _paused 可能短暂不同步；只信配置文件才能杜绝「一个进程已关闭、另一个仍在写在场快照」。
     /// </summary>
-    private static (bool Paused, bool AutoUnlock, bool Enabled) ReadGateConfig()
+    private static (bool Valid, bool Paused, bool AutoUnlock, bool Enabled) ReadGateConfig()
     {
         try
         {
+            // AppConfig.Load 在配置缺失或损坏时会静默返回一份「全开」的默认配置。
+            // 用签名校验先确认配置真实可读，损坏时保守拒绝而不是默认放行检测闸门。
+            if (AppConfig.SettingsSignature() == "") return (false, false, false, false);
             var c = AppConfig.Load();
-            return (c.Paused, c.AutoUnlock, c.Enabled);
+            return (true, c.Paused, c.AutoUnlock, c.Enabled);
         }
-        catch { return (false, true, true); }
+        catch { return (false, false, false, false); }
     }
 
     /// <summary>
@@ -359,10 +362,10 @@ public sealed class BluetoothMonitor : IDisposable
         bool radio = Win32Bluetooth.IsRadioAvailable();
         bool radioChanged = radio != _radioAvailable;
         _radioAvailable = radio;
-        _paused = gate.Paused;
-        if (gate.Paused || !gate.Enabled || !radio)
+        _paused = gate.Paused || !gate.Valid;
+        if (!gate.Valid || gate.Paused || !gate.Enabled || !radio)
         {
-            InvalidatePresence(gate.Paused ? L.Get("status_paused") : L.Get("status_radio_off"));
+            InvalidatePresence(!gate.Valid || gate.Paused ? L.Get("status_paused") : L.Get("status_radio_off"));
             if (radioChanged) PresenceChanged?.Invoke(PresenceState.Unknown, _detail);
             return;
         }
@@ -461,6 +464,14 @@ public sealed class BluetoothMonitor : IDisposable
             var rssi = info?.Rssi ?? -127;
             DateTime lastSeen = info?.LastSeen ?? DateTime.MinValue;
 
+            // 一手信号必须先于证据窗口计算：只有真实观测（BLE 广播 / 经典查询命中 / 有效 RSSI）
+            // 才能刷新时间戳。缓存型链路状态、状态机结论都不得刷新它，否则会形成自证循环
+            bool signalFresh = rssi > -127 && (now - lastSeen).TotalSeconds <= 10;
+            if (signalFresh) _lastAnySignalAt = now;
+            // fConnected 与 SDP 探测结果可能来自 Windows 蓝牙栈注册表 / WinRT 缓存，
+            // 手机关掉蓝牙后仍会长时间保持 true；必须配合该窗口内的一手信号才可作为在场证据。
+            bool evidenceFresh = (now - _lastAnySignalAt).TotalSeconds <= Math.Max(2, _cfg.FreshEvidenceWindowSec);
+
             // 实时同步配对状态与设备类别（授权时可能尚未配对，之后在系统蓝牙里配对成功）
             if (info != null)
             {
@@ -479,7 +490,9 @@ public sealed class BluetoothMonitor : IDisposable
                 var fresh = Win32Bluetooth.RefreshDevice(info.BluetoothAddress);
                 if (fresh != null) connected = fresh.Value.Connected;
             }
-            if (connected) _lastConnectedAt[key] = now;
+            // 缓存型 fConnected 每轮都可能为 true，只有窗口内真有一手信号时才允许续期，
+            // 否则手机蓝牙关闭后 linkLive 会被缓存状态无限续命
+            if (connected && evidenceFresh) _lastConnectedAt[key] = now;
             bool linkLive = connected || (now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds <= _cfg.LinkGraceSec;
             if (linkLive) linked = true;
 
@@ -487,7 +500,6 @@ public sealed class BluetoothMonitor : IDisposable
             bool pokeFresh = _pokeOk.TryGetValue(key, out var pokeAt) &&
                              (now - pokeAt).TotalSeconds <= _cfg.PokeFreshSec;
 
-            bool signalFresh = rssi > -127 && (now - lastSeen).TotalSeconds <= 10;
             bool strongSignal = signalFresh && rssi >= _cfg.UnlockRssiThreshold;
             bool weakSignal = signalFresh && rssi >= _cfg.LockRssiThreshold;
             bool seenViaInquiry = info != null && (now - info.InquirySeen).TotalSeconds <= 5;
@@ -495,13 +507,6 @@ public sealed class BluetoothMonitor : IDisposable
             // BLE 广播是最新鲜的一手信号；锁屏界面下用它加速确认，避免「难以解锁」
             bool freshBle = _bleSignals.TryGetValue(DeviceKeyExt.AuthMacFormat(key), out var ble) &&
                             (now - ble.Seen).TotalSeconds <= 3 && ble.Rssi >= _cfg.UnlockRssiThreshold;
-
-            // 关键修复：fConnected 与 SDP 探测结果都可能来自 Windows 蓝牙栈注册表 / WinRT 缓存，
-            // 手机关掉蓝牙后仍会长时间保持 true，单靠它们会造成「一直显示在场且能解锁」。
-            // 只有在 FreshEvidenceWindowSec 内真实收到授权设备的一手信号（BLE 广播 / 经典查询命中 /
-            // 有效 RSSI）时，缓存型链路状态才被允许作为在场证据。
-            if (signalFresh) _lastAnySignalAt = now;
-            bool evidenceFresh = (now - _lastAnySignalAt).TotalSeconds <= Math.Max(2, _cfg.FreshEvidenceWindowSec);
 
             // 明确在场：严格模式必须先通过 Windows 配对校验，再结合真实链路 / 重连 / 强信号判断；
             // 未配对设备即使伪造授权 MAC 与强广播也不能被认定为授权手机在场。
@@ -556,7 +561,8 @@ public sealed class BluetoothMonitor : IDisposable
             _presentHits++;
             _absentHits = 0;
             _lastPresent = now;
-            _lastAnySignalAt = now;
+            // 绝不在此刷新 _lastAnySignalAt：状态机结论不是一手观测，刷新就会让
+            // confirmed → seen → evidenceFresh → confirmed 形成自证循环，手机蓝牙关闭后永远在场
         }
         else if (enabled && weakNearby)
         {
@@ -659,7 +665,7 @@ public sealed class BluetoothMonitor : IDisposable
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             AutoSubmit = _cfg.AutoSubmitCredential && gate.AutoUnlock,
             // 快照闸门严格以 config.json 与无线电实测为准，不依赖进程内可能滞后的 _cfg / _paused
-            Enabled = gate.Enabled && gate.AutoUnlock && !gate.Paused && radio,
+            Enabled = gate.Valid && gate.Enabled && gate.AutoUnlock && !gate.Paused && radio,
             RadioOk = radio
         });
 

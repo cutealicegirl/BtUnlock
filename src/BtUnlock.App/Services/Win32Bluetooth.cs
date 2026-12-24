@@ -155,6 +155,10 @@ public static class Win32Bluetooth
 
     [DllImport(BthProps, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool BluetoothIsConnectable(IntPtr hRadio);
+
+    [DllImport(BthProps, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool BluetoothFindRadioClose(IntPtr hFind);
 
     [DllImport(BthProps, SetLastError = true)]
@@ -201,8 +205,19 @@ public static class Win32Bluetooth
     {
         var hRadio = OpenFirstRadio();
         if (hRadio == IntPtr.Zero) return false;
-        CloseHandle(hRadio);
-        return true;
+        try
+        {
+            // BluetoothFindFirstRadio 只证明适配器对象存在；软关闭蓝牙 / 飞行模式时
+            // radio 设备对象可能仍可枚举，必须再用可连接性确认无线电确实开启
+            return BluetoothIsConnectable(hRadio);
+        }
+        catch
+        {
+            // API 缺失或异常时沿用「句柄存在」的判断，避免因探测失败被误判为
+            // 蓝牙不可用而彻底无法解锁
+            return true;
+        }
+        finally { CloseHandle(hRadio); }
     }
 
     public static string FormatMac(ulong address)
