@@ -5,14 +5,15 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "3.1.5"
+!define APPVER "3.1.6"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
 !define PROJECT_URL "https://github.com/cutealicegirl/BtUnlock"
 
 Name "BtUnlock ${APPVER}"
-; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案
+; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案；
+; 各模式的窗口标题在 .onGUIInit / un.onGUIInit 与自定义页面中按实际流程动态设置
 Caption "BtUnlock ${APPVER} 安装 / 维护"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
@@ -20,7 +21,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "3.1.5.0"
+VIProductVersion "3.1.6.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -34,6 +35,8 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_UNABORTWARNING
 !define MUI_ABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 安装 / 维护向导吗？"
 !define MUI_UNABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 卸载程序吗？"
+!define MUI_CUSTOMFUNCTION_GUIINIT OnGuiInit
+!define MUI_CUSTOMFUNCTION_UNGUIINIT un.GuiInit
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock"
 !define MUI_WELCOMEPAGE_TITLE "欢迎安装 BtUnlock v${APPVER}"
@@ -57,11 +60,17 @@ Var /GLOBAL HintUninstall
 Var /GLOBAL RadioRepair
 Var /GLOBAL RadioClean
 Var /GLOBAL RadioUninstall
+Var /GLOBAL CleanDialog
+Var /GLOBAL CleanTitle
+Var /GLOBAL CleanStatus
+Var /GLOBAL CleanHint
 
-; 首次安装：欢迎页 → 安装；已安装：维护方式页 → 按选择进入安装或卸载，绝不混用安装文案
+; 首次安装：欢迎页 → 安装；已安装：维护方式页 → 按选择进入清理/卸载或安装，绝不混用文案
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreWelcome
 !insertmacro MUI_PAGE_WELCOME
 Page custom PageInstallMode PageInstallModeLeave
+Page custom PageCleanReinstall PageCleanReinstallLeave
+Page custom PageUninstallOnly PageUninstallOnlyLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreDirectory
 !insertmacro MUI_PAGE_DIRECTORY
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreInstFiles
@@ -74,6 +83,8 @@ Page custom PageInstallMode PageInstallModeLeave
 !define MUI_UNCONFIRMPAGE_TEXT_LOCATION "卸载目录: "
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
+; MUI2 在每次页面声明后会自动清空 MUI_FINISHPAGE_* 定义，
+; 因此卸载完成页不会继承安装页的「打开 BtUnlock」勾选项
 !define MUI_FINISHPAGE_TITLE "BtUnlock v${APPVER} 已卸载"
 !define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n点击 [完成(F)] 关闭卸载程序。"
 !define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
@@ -118,6 +129,19 @@ det_dir_done:
 not_installed:
 FunctionEnd
 
+Function OnGuiInit
+    ; 窗口标题只写当前流程名称，不把「卸载」误标成「安装」
+    ${If} $IsInstalled == "1"
+        SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 维护向导"
+    ${Else}
+        SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 安装向导"
+    ${EndIf}
+FunctionEnd
+
+Function un.GuiInit
+    SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 卸载向导"
+FunctionEnd
+
 ; .NET 8 桌面运行时只在真正要安装时检查，卸载不应被运行时缺失挡住
 Function CheckDotNet
     FindFirst $0 $1 "$PROGRAMFILES64\dotnet\shared\Microsoft.WindowsDesktop.App\8.*"
@@ -135,7 +159,7 @@ Function PreWelcome
 FunctionEnd
 
 Function PreDirectory
-    ; 仅卸载模式不出现任何安装页面（正常流程已在维护页退出，此处兜底）
+    ; 仅卸载模式不出现任何安装页面（正常流程已在自定义卸载页退出，此处兜底）
     ${If} $InstallMode == "2"
         Abort
     ${EndIf}
@@ -192,10 +216,10 @@ Function PageInstallMode
 
     ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除 BtUnlock"
     Pop $RadioUninstall
-    ${NSD_CreateLabel} 18u 94u 100% 11u "进入卸载向导（不会安装新版），服务、组件、密码与授权数据都会清除。"
+    ${NSD_CreateLabel} 18u 94u 100% 11u "进入卸载流程（不会安装新版），服务、组件、密码与授权数据都会清除。"
     Pop $HintUninstall
 
-    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装覆盖到原目录并保留设置；卸载后重装可另选目录；$\r$\n选择「仅卸载」将进入卸载向导，不会出现安装页面。"
+    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装覆盖到原目录并保留设置；卸载后重装可另选目录；$\r$\n选择「仅卸载」将执行卸载流程，不会出现安装页面。"
     Pop $ModeHint
     nsDialogs::Show
 FunctionEnd
@@ -214,81 +238,143 @@ Function PageInstallModeLeave
             ${EndIf}
         ${EndIf}
 
-        ${If} $InstallMode == "2"
-            ; 交给独立卸载器向导完成卸载，安装程序到此结束，绝不继续安装页面
-            Call DoUninstallOnly
-            Quit
-        ${Else}
-            ${If} $InstallMode == "0"
-                StrCpy $INSTDIR "$DetectedInstallDir"
-            ${EndIf}
+        ; 修复与卸载后重装均默认覆盖原安装目录，避免用户误选造成双份安装
+        ${If} $InstallMode != "2"
+            StrCpy $INSTDIR "$DetectedInstallDir"
         ${EndIf}
     ${EndIf}
 FunctionEnd
 
-; 仅卸载：调用独立卸载器的图形向导（确认 / 正在卸载 / 卸载完成，文案均为卸载）
-; 卸载器缺失时做等价的静默兜底清理并给出结果提示
-Function DoUninstallOnly
-    IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_uninstall_only
-        ; 隐藏安装 / 维护窗口，屏幕上只保留卸载器向导
-        HideWindow
-        ExecWait '"$DetectedInstallDir\uninstall.exe"'
-        Goto uninstall_only_done
-    manual_uninstall_only:
-        nsExec::Exec 'taskkill /IM BtUnlock.exe /F'
-        nsExec::Exec 'taskkill /IM BtUnlockAgent.exe /F'
-        nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
-        nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
-        nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
-        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
-        DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BluetoothLockWindow"
-        nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
-        nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
-        Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
-        Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
-        RMDir "$SMPROGRAMS\BtUnlock"
-        Delete "$DESKTOP\BtUnlock.lnk"
-        RMDir /r "$APPDATA\BtUnlock"
-        Delete "C://Users//Public//btunlock-cp.log"
-        Delete "C://Users//Public//btunlock-boot.log"
-        DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
-        DeleteRegKey HKLM "Software\BtUnlock"
-        RMDir /r "$DetectedInstallDir"
-        System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
-        MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。"
-    uninstall_only_done:
+; 卸载后重装的独立卸载阶段：先给出明确的卸载说明，再同步清理旧程序与数据，最后才进入安装向导
+Function PageCleanReinstall
+    ${If} $InstallMode != "1"
+        Abort
+    ${EndIf}
+
+    SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 卸载旧版"
+    !insertmacro MUI_HEADER_TEXT "卸载现有 BtUnlock" "清除旧版程序与全部数据，随后安装新版"
+
+    nsDialogs::Create 1018
+    Pop $CleanDialog
+    ${If} $CleanDialog == error
+        Abort
+    ${EndIf}
+
+    ${If} $InstalledVersion == "旧版"
+        StrCpy $0 "旧版"
+    ${Else}
+        StrCpy $0 "v$InstalledVersion"
+    ${EndIf}
+    ${NSD_CreateLabel} 0 0 100% 24u "即将卸载当前 BtUnlock $0 并清除全部数据$\r$\n（已保存的 Windows 密码、授权设备、设置与旧版程序文件）。"
+    Pop $CleanTitle
+    ${NSD_CreateLabel} 0 36u 100% 44u "卸载内容：停止后台监控与客户端进程、删除开机任务、移除锁屏解锁组件、$\r$\n清除数据目录与日志、删除快捷方式与程序文件。$\r$\n$\r$\n点击 [下一步(N)] 开始卸载；卸载完成后将自动进入 BtUnlock v${APPVER} 安装向导。"
+    Pop $CleanStatus
+    ${NSD_CreateLabel} 0 96u 100% 22u "本阶段只执行卸载，不会安装任何文件；$\r$\n新版安装完成后需要重新授权设备并保存登录密码。"
+    Pop $CleanHint
+    nsDialogs::Show
+FunctionEnd
+
+Function PageCleanReinstallLeave
+    Call CleanExistingInstallation
+    MessageBox MB_OK|MB_ICONINFORMATION "旧版 BtUnlock 与全部数据已清除。$\r$\n接下来将安装 BtUnlock v${APPVER}。"
+FunctionEnd
+
+; 仅卸载：全程只显示卸载文案，完成后直接退出，不会出现任何安装页面
+Function PageUninstallOnly
+    ${If} $InstallMode != "2"
+        Abort
+    ${EndIf}
+
+    SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 卸载向导"
+    !insertmacro MUI_HEADER_TEXT "卸载 BtUnlock" "彻底移除程序、组件与全部数据"
+
+    nsDialogs::Create 1018
+    Pop $CleanDialog
+    ${If} $CleanDialog == error
+        Abort
+    ${EndIf}
+
+    GetDlgItem $0 $HWNDPARENT 1
+    SendMessage $0 ${WM_SETTEXT} 0 "STR:卸载(U)"
+
+    ${If} $InstalledVersion == "旧版"
+        StrCpy $0 "旧版"
+    ${Else}
+        StrCpy $0 "v$InstalledVersion"
+    ${EndIf}
+    ${NSD_CreateLabel} 0 0 100% 24u "即将彻底卸载 BtUnlock $0$\r$\n并从这台电脑清除全部相关数据。"
+    Pop $CleanTitle
+    ${NSD_CreateLabel} 0 36u 100% 48u "卸载内容：停止后台监控与客户端进程、删除开机任务、移除锁屏解锁组件、$\r$\n清除已保存的 Windows 密码、授权设备、设置与日志、删除快捷方式与程序文件。$\r$\n$\r$\n点击 [卸载(U)] 开始；本流程不会安装新版 BtUnlock。"
+    Pop $CleanStatus
+    ${NSD_CreateLabel} 0 98u 100% 18u "卸载完成后将显示结果提示并自动退出。"
+    Pop $CleanHint
+    nsDialogs::Show
+FunctionEnd
+
+Function PageUninstallOnlyLeave
+    Call CleanExistingInstallation
+    MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}"
+    Quit
+FunctionEnd
+
+; 同步清理旧安装与数据：全部在安装器内原生执行，不调用 NSIS 自拷贝卸载器，
+; 避免后台复制体与新安装写入并发而把刚装好的文件/数据目录删掉
+Function CleanExistingInstallation
+    SetShellVarContext all
+    SetRegView 64
+
+    ; 1. 先停 SYSTEM 后台任务与所有进程，再等待文件句柄释放
+    nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
+    nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
+    nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BluetoothLockWindow"
+    nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
+    nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
+    System::Call 'kernel32::Sleep(i 600)'
+
+    ; 2. 调用旧客户端卸载例程：移除凭据提供程序、恢复锁屏壁纸、清除加密凭据与配置
+    IfFileExists "$DetectedInstallDir\BtUnlock.exe" 0 skip_app_clean
+        ExecWait '"$DetectedInstallDir\BtUnlock.exe" --uninstall --silent'
+    skip_app_clean:
+
+    ; 3. 兜底清理 COM 与凭据提供程序注册表
+    nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
+    nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
+
+    ; 4. 清理数据、日志、快捷方式
+    RMDir /r /REBOOTOK "$APPDATA\BtUnlock"
+    Delete "C:\Users\Public\btunlock-cp.log"
+    Delete "C:\Users\Public\btunlock-boot.log"
+    Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
+    Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
+    RMDir "$SMPROGRAMS\BtUnlock"
+    Delete "$DESKTOP\BtUnlock.lnk"
+
+    ; 5. 删除旧程序目录与登记信息，占用文件标记重启后删除以免阻断后续安装
+    IfFileExists "$DetectedInstallDir\uninstall.exe" 0 clean_dir_files
+        Delete /REBOOTOK "$DetectedInstallDir\uninstall.exe"
+    clean_dir_files:
+    RMDir /r /REBOOTOK "$DetectedInstallDir"
+    DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
+    DeleteRegKey HKLM "Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
+    DeleteRegKey HKLM "Software\BtUnlock"
+    DeleteRegKey HKLM "SOFTWARE\WOW6432Node\BtUnlock"
+    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 FunctionEnd
 
 Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
     SectionIn RO
     SetShellVarContext all
 
-    ; 0. 仅卸载正常不会走到这里（维护页已移交给卸载器向导），兜底防止误执行安装
+    ; 0. 仅卸载与卸载后重装的清理都已在自定义页面同步完成，这里兜底防止误执行安装
     StrCmp $InstallMode "2" 0 skip_uninstall_only
-        Call DoUninstallOnly
-        Quit
+        Abort
     skip_uninstall_only:
 
-    ; 0. 卸载后重装：先彻底卸载现有版本及全部数据
-    StrCmp $InstallMode "1" 0 skip_clean_reinstall
-        IfFileExists "$DetectedInstallDir\uninstall.exe" 0 manual_clean
-            ExecWait '"$DetectedInstallDir\uninstall.exe" /S'
-            Goto clean_done
-        manual_clean:
-            nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
-            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
-            nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
-            nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
-            nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
-            RMDir /r "$APPDATA\BtUnlock"
-            RMDir /r "$DetectedInstallDir"
-        clean_done:
-        ; 保留安装目录页里用户选定的 $INSTDIR，不再强制覆盖回默认目录
-    skip_clean_reinstall:
-
-    ; 1. 停止正在运行的旧实例
-    nsExec::Exec 'taskkill /IM BtUnlock.exe /F'
-    nsExec::Exec 'taskkill /IM BtUnlockAgent.exe /F'
+    ; 1. 停止可能残留的旧实例
+    nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
+    nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
 
     ; 2. 取消旧版客户端开机自启（解锁由后台监控完成，客户端不再自启）
     nsExec::Exec 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
@@ -370,8 +456,8 @@ Section "Uninstall"
     SetRegView 64
 
     ; 1. 停止进程与计划任务
-    nsExec::Exec 'taskkill /IM BtUnlock.exe /F'
-    nsExec::Exec 'taskkill /IM BtUnlockAgent.exe /F'
+    nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
+    nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
     nsExec::ExecToLog 'schtasks /End /TN "BtUnlockBootMonitor"'
     nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockBootMonitor" /F'
     nsExec::ExecToLog 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
@@ -388,9 +474,9 @@ Section "Uninstall"
     nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
 
     ; 4. 删除数据、日志、快捷方式与程序文件
-    RMDir /r "$APPDATA\BtUnlock"
-    Delete "C://Users//Public//btunlock-cp.log"
-    Delete "C://Users//Public//btunlock-boot.log"
+    RMDir /r /REBOOTOK "$APPDATA\BtUnlock"
+    Delete "C:\Users\Public\btunlock-cp.log"
+    Delete "C:\Users\Public\btunlock-boot.log"
     Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
     Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
     RMDir "$SMPROGRAMS\BtUnlock"
@@ -398,7 +484,7 @@ Section "Uninstall"
     ; 刷新 Shell 图标缓存，避免卸载后桌面 / 任务栏残留已失效图标
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
-    RMDir /r "$INSTDIR"
+    RMDir /r /REBOOTOK "$INSTDIR"
 
     DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock"
     DeleteRegKey HKLM "Software\BtUnlock"

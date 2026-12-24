@@ -119,8 +119,8 @@ public sealed class AppConfig
     }
 
     /// <summary>
-    /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计字段，
-    /// 避免每次产生统计样本都重建监控实例、打断快速解锁。
+    /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计与设备实时信号
+    /// （LastSeen / LastRssi），避免每次检测采样写回配置都重建监控实例、打断快速解锁。
     /// </summary>
     public static string SettingsSignature()
     {
@@ -129,14 +129,45 @@ public sealed class AppConfig
             if (!File.Exists(ConfigPath)) return "";
             using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
             var sb = new System.Text.StringBuilder();
-            foreach (var p in doc.RootElement.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
-            {
-                if (p.Name is "LastDetectionSeconds" or "DetectionDurations") continue;
-                sb.Append(p.Name).Append('=').Append(p.Value.GetRawText()).Append(';');
-            }
+            AppendStableSignature(doc.RootElement, sb);
             return sb.ToString();
         }
         catch { return ""; }
+    }
+
+    private static readonly HashSet<string> VolatileStatKeys = new(StringComparer.Ordinal)
+    {
+        "LastDetectionSeconds", "DetectionDurations", "LastSeen", "LastRssi"
+    };
+
+    private static void AppendStableSignature(JsonElement element, System.Text.StringBuilder sb)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                sb.Append('{');
+                foreach (var p in element.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+                {
+                    if (VolatileStatKeys.Contains(p.Name)) continue;
+                    sb.Append(p.Name).Append('=');
+                    AppendStableSignature(p.Value, sb);
+                    sb.Append(';');
+                }
+                sb.Append('}');
+                break;
+            case JsonValueKind.Array:
+                sb.Append('[');
+                foreach (var item in element.EnumerateArray())
+                {
+                    AppendStableSignature(item, sb);
+                    sb.Append(',');
+                }
+                sb.Append(']');
+                break;
+            default:
+                sb.Append(element.GetRawText());
+                break;
+        }
     }
 
     public void Save()
