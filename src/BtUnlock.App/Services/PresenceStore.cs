@@ -13,6 +13,12 @@ public sealed class PresenceSnapshot
     public bool Enabled { get; set; }
     /// <summary>写入方确认本机蓝牙无线电真实可用；为 false 时锁屏组件一律拒绝解锁并给出重点提示。</summary>
     public bool RadioOk { get; set; }
+    /// <summary>
+    /// 最近一次「射频层一手信号」的 Unix 秒（真实 BLE 广播 / 有效 RSSI 采样），
+    /// 绝不由状态机结论、连接缓存或系统设备容器刷新。锁屏组件独立校验它的时效，
+    /// 即使客户端在场判定出错，手机蓝牙关闭后也无法凭缓存快照放行解锁。
+    /// </summary>
+    public long SignalAt { get; set; }
 }
 
 /// <summary>
@@ -30,7 +36,7 @@ public static class PresenceStore
         var now = Environment.TickCount64;
         // 内容未变化且 4 秒内已成功刷新，则跳过 DPAPI 加密与磁盘写入；
         // 状态变化（例如刚确认手机在场）立即写入，避免 800ms 节流拖慢解锁响应
-        var content = $"{snapshot.Mac}|{snapshot.Name}|{snapshot.State}|{snapshot.AutoSubmit}|{snapshot.Enabled}|{snapshot.RadioOk}";
+        var content = $"{snapshot.Mac}|{snapshot.Name}|{snapshot.State}|{snapshot.AutoSubmit}|{snapshot.Enabled}|{snapshot.RadioOk}|{snapshot.SignalAt}";
         bool changed = content != _lastContent;
         if (!changed && now - _lastWrite < 800) return; // 仅限制相同内容的重复写入
         if (!changed && now - _lastSuccessWrite < 4000) return;

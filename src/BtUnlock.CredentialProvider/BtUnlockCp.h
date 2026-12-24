@@ -36,6 +36,7 @@ struct PresenceInfo
     std::wstring name;
     std::wstring state;
     long long    timestamp = 0;
+    long long    signalAt = 0;   // 最近一次射频层一手信号（Unix 秒），旧格式快照为 0
     bool         autoSubmit = false;
     bool         enabled = false;
     bool         radioOk = false;

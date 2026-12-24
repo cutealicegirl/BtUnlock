@@ -202,6 +202,8 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     JsonGetBool(json, "Enabled", info.enabled);
     JsonGetBool(json, "RadioOk", info.radioOk);
     JsonGetLongLong(json, "Timestamp", info.timestamp);
+    info.signalAt = 0;
+    JsonGetLongLong(json, "SignalAt", info.signalAt);
     long long now = (long long)time(nullptr);
     long long age = now - info.timestamp;
     // 注意：AutoSubmit=false 不是“凭据无效”，而是“手机在场、显示磁贴但等待用户点击解锁”。
@@ -211,6 +213,12 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     if (!info.enabled || !info.radioOk) return false;
     if (info.state != L"Present" || info.mac.empty()) return false;
     if (info.timestamp <= 0 || age > maxAgeSec || age < -30) return false;
+    // 独立于客户端状态机的最后一道闸门：只接受 8 秒内真实收到过授权手机射频信号
+    // （BLE 广播 / 有效 RSSI 采样）的快照。手机蓝牙关闭后该时间戳立即停止更新，
+    // 快照即使仍写着 Present、Enabled=true 也无法通过 GetSerialization。
+    // 旧格式快照没有 SignalAt（解析为 0）时同样拒绝，保证 fail-closed。
+    long long signalAge = now - info.signalAt;
+    if (info.signalAt <= 0 || signalAge > 8 || signalAge < -30) return false;
     return true;
 }
 
