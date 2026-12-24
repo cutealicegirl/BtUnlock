@@ -1,374 +1,374 @@
-using System.Text.Json;
-using BtUnlock.Services;
-
-namespace BtUnlock.Models;
-
-public sealed class AppConfig
-{
-    public const int CurrentSchemaVersion = 4;
-
-    /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
-    /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
-    public int SchemaVersion { get; set; }
-
-    // 用户可见开关
-    public bool AutoLock { get; set; } = true;
-    public bool AutoUnlock { get; set; } = true;
-    public bool Paused { get; set; } = false;
-    public bool OnlyShowPhonesAndWearables { get; set; } = false;
-    public string Language { get; set; } = "zh";
-    public string BackgroundMode { get; set; } = "solid";
-    public string BackgroundColor { get; set; } = "#F4F6FA";
-    public string BackgroundImagePath { get; set; } = "";
-    public double BackgroundOpacity { get; set; } = 1.0;
-    public List<double> DetectionDurations { get; set; } = new();
-    public double LastDetectionSeconds { get; set; } = -1;
-    /// <summary>识别耗时统计口径版本：2 起剔除锁屏界面停留与用户提交解锁时间，旧口径历史样本一次性清空。</summary>
-    public int DetectionStatsVersion { get; set; }
-
-    // 以下为内部运行参数，界面不展示、不需用户修改
-    public bool Enabled { get; set; } = true;
-    public bool PanWatchdog { get; set; } = true;
-    public bool StrictPairedOnly { get; set; } = true;
-    public bool ShowLockScreenHint { get; set; } = false;
-    public string LockScreenHintText { get; set; } = "蓝牙解锁已就绪 · 授权手机靠近自动解锁，离开自动锁屏";
-    public string LockScreenHintSubText { get; set; } = "BtUnlock · 无需手机 App";
-    public bool StartWithWindows { get; set; } = false;
-    public bool MinimizeToTray { get; set; } = true;
-    public bool AutoSubmitCredential { get; set; } = false;
-    public int PollIntervalMs { get; set; } = 500;
-    /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
-    public int FastPollMs { get; set; } = 350;
-    /// <summary>Win32 链路状态瞬态 false 的容忍秒数，防止链路抖动误判离开。</summary>
-    public int LinkGraceSec { get; set; } = 4;
-    /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
-    public int PokeFreshSec { get; set; } = 12;
-    /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
-    public int ProbeTimeoutMs { get; set; } = 1500;
-    /// <summary>离开确认后再等待一次复核的时间（毫秒），显著降低误锁屏。</summary>
-    public int DepartureRecheckMs { get; set; } = 900;
-    public int ReconnectIntervalSec { get; set; } = 3;
-    public int UnlockRssiThreshold { get; set; } = -70;
-    public int LockRssiThreshold { get; set; } = -85;
-    public int PresentConfirmCount { get; set; } = 1;
-    public int AbsentConfirmCount { get; set; } = 4;
-    public int LockGraceSec { get; set; } = 5;
-    public int SignalLossTimeoutSec { get; set; } = 15;
-    /// <summary>缓存型链路状态（fConnected / SDP 探测）必须配合该窗口内的一手信号才可作为在场证据。</summary>
-    public int FreshEvidenceWindowSec { get; set; } = 10;
-    public int AutoLockCooldownSec { get; set; } = 10;
-    public List<AuthorizedDevice> AuthorizedDevices { get; set; } = new();
-
-    public static string DataDir => Environment.GetEnvironmentVariable("BTUNLOCK_DATA_DIR") is { Length: > 0 } custom
-        ? custom
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
-
-    public static string ConfigPath => Path.Combine(DataDir, "config.json");
-    public static string PresencePath => Path.Combine(DataDir, "presence.bin");
-    public static string CredentialPath => Path.Combine(DataDir, "cred.bin");
-    public static string InstallDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BtUnlock");
-    public static string CpDllPath => Path.Combine(InstallDir, "BtUnlockCp.dll");
-
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true
-    };
-
-    public static AppConfig Load()
-    {
-        try
-        {
-            if (File.Exists(ConfigPath))
-            {
-                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts);
-                if (cfg != null)
-                {
-                    if (cfg.SchemaVersion < CurrentSchemaVersion)
-                    {
-                        cfg.SchemaVersion = CurrentSchemaVersion;
-                        // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）
-                        cfg.Enabled = true;
-                        // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
-                        // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
-                        cfg.PanWatchdog = true;
-                        cfg.StrictPairedOnly = true;
-                        cfg.StartWithWindows = false;
-                        cfg.AutoSubmitCredential = false;
-                        cfg.PollIntervalMs = 500;
-                        cfg.FastPollMs = 350;
-                        cfg.LinkGraceSec = 4;
-                        cfg.PokeFreshSec = 12;
-                        cfg.ProbeTimeoutMs = 1500;
-                        cfg.DepartureRecheckMs = 900;
-                        cfg.ReconnectIntervalSec = 3;
-                        cfg.UnlockRssiThreshold = -70;
-                        cfg.LockRssiThreshold = -85;
-                        cfg.PresentConfirmCount = 1;
-                        cfg.AbsentConfirmCount = 4;
-                        cfg.LockGraceSec = 5;
-                        cfg.SignalLossTimeoutSec = 15;
-                        cfg.AutoLockCooldownSec = 10;
-                        try { cfg.Save(); } catch { }
-                    }
-                    // 统计口径升级后，旧样本混入锁屏界面停留 / 用户提交解锁时长，与新口径不可比
-                    if (cfg.DetectionStatsVersion < 2)
-                    {
-                        cfg.DetectionDurations.Clear();
-                        cfg.LastDetectionSeconds = -1;
-                        cfg.DetectionStatsVersion = 2;
-                        try { cfg.Save(); } catch { }
-                    }
-                    return cfg;
-                }
-            }
-        }
-        catch { }
-        return new AppConfig();
-    }
-
-    /// <summary>
-    /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计与设备实时信号
-    /// （LastSeen / LastRssi），避免每次检测采样写回配置都重建监控实例、打断快速解锁。
-    /// </summary>
-    public static string SettingsSignature()
-    {
-        try
-        {
-            if (!File.Exists(ConfigPath)) return "";
-            using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
-            var sb = new System.Text.StringBuilder();
-            AppendStableSignature(doc.RootElement, sb);
-            return sb.ToString();
-        }
-        catch { return ""; }
-    }
-
-    private static readonly HashSet<string> VolatileStatKeys = new(StringComparer.Ordinal)
-    {
-        "LastDetectionSeconds", "DetectionDurations", "DetectionStatsVersion", "LastSeen", "LastRssi"
-    };
-
-    private static void AppendStableSignature(JsonElement element, System.Text.StringBuilder sb)
-    {
-        switch (element.ValueKind)
-        {
-            case JsonValueKind.Object:
-                sb.Append('{');
-                foreach (var p in element.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
-                {
-                    if (VolatileStatKeys.Contains(p.Name)) continue;
-                    sb.Append(p.Name).Append('=');
-                    AppendStableSignature(p.Value, sb);
-                    sb.Append(';');
-                }
-                sb.Append('}');
-                break;
-            case JsonValueKind.Array:
-                sb.Append('[');
-                foreach (var item in element.EnumerateArray())
-                {
-                    AppendStableSignature(item, sb);
-                    sb.Append(',');
-                }
-                sb.Append(']');
-                break;
-            default:
-                sb.Append(element.GetRawText());
-                break;
-        }
-    }
-
-    public void Save()
-    {
-        Directory.CreateDirectory(DataDir);
-        // 临时文件 + 原子替换：即使旧 config.json 被 SYSTEM 收紧过 ACL，
-        // 普通权限客户端仍可凭目录写权限完成保存，随后再补齐交互用户 ACL
-        var tmp = ConfigPath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
-        File.Move(tmp, ConfigPath, true);
-        SecureAcl.ProtectFile(ConfigPath);
-    }
-}
-
-public sealed class AuthorizedDevice
-{
-    public string Mac { get; set; } = "";   // 格式 AA:BB:CC:DD:EE:FF
-    public string Name { get; set; } = "";
-    public DateTime AddedAt { get; set; } = DateTime.Now;
-    public int LastRssi { get; set; } = -127;
-    public DateTime LastSeen { get; set; } = DateTime.MinValue;
-    public bool IsPaired { get; set; }
-    public uint ClassOfDevice { get; set; }
-
-    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
-    public string PairStatusText => IsPaired ? L.Get("status_paired") : L.Get("status_unpaired");
-    public string LinkStatusText => LinkOk ? L.Get("status_connected") : L.Get("status_not_connected");
-    public bool PairOk => IsPaired;
-    public bool LinkOk => LastRssi > -127;
-    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
-    public string RevokeText => L.Get("btn_revoke");
-
-    public string NormalizedMac => Mac.Replace(":", "").Replace("-", "").ToUpperInvariant();
-
-    public static bool TryNormalize(string input, out string normalized)
-    {
-        normalized = "";
-        var s = new string(input.Where(c => char.IsAsciiHexDigit(c)).ToArray()).ToUpperInvariant();
-        if (s.Length != 12) return false;
-        normalized = string.Join(":", Enumerable.Range(0, 6).Select(i => s.Substring(i * 2, 2)));
-        return true;
-    }
-}
-
-public sealed class DiscoveredDevice
-{
-    public string Mac { get; set; } = "";
-    public string Name { get; set; } = "";
-    public int Rssi { get; set; } = -127;
-    public bool Paired { get; set; }
-    public bool Connected { get; set; }
-    public string Source { get; set; } = ""; // 配对 / 广播 / 查询
-    public DateTime LastSeen { get; set; } = DateTime.Now;
-    public DateTime InquirySeen { get; set; } = DateTime.MinValue; // 仅经典蓝牙查询实际扫到时更新
-    public uint ClassOfDevice { get; set; }
-    public ulong BluetoothAddress { get; set; }
-    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
-    public string PairStatusText => Paired ? L.Get("status_paired") : L.Get("status_unpaired");
-    public string LinkStatusText => Connected ? L.Get("status_connected") : L.Get("status_not_connected");
-    public bool PairOk => Paired;
-    public bool LinkOk => Connected;
-    /// <summary>根据蓝牙设备类别、名称或厂商地址推断的最可能具体类型（始终给出一个类型）。</summary>
-    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
-    /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
-    public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
-    public string GrantText => L.Get("btn_grant");
-    /// <summary>固定槽位显示授权状态，避免扫描刷新时布局跳动。</summary>
-    public string AuthMarkText { get; set; } = "";
-    // 这两个画刷只供设置窗口的列表绑定使用；后台监控服务不引用 WPF 程序集，编译时排除以保持轻量
-#if BTUNLOCK_APP
-    public System.Windows.Media.Brush AuthBadgeBg { get; set; } = System.Windows.Media.Brushes.Transparent;
-    public System.Windows.Media.Brush AuthMarkFg { get; set; } = System.Windows.Media.Brushes.SlateGray;
-#endif
-    public bool CanGrant { get; set; } = true;
-}
-
-/// <summary>根据蓝牙 Class of Device、设备名称与 OUI 推断设备类型（不依赖任何外部数据库）。</summary>
-public static class BluetoothDeviceKind
-{
-    public static string Describe(uint cod, string name, string mac)
-    {
-        var major = (int)((cod >> 8) & 0x1F);
-        switch (major)
-        {
-            case 0x01: return L.Get("kind_pc");
-            case 0x02: return L.Get("kind_phone");
-            case 0x03: return L.Get("kind_network");
-            case 0x04: return L.Get("kind_audio");
-            case 0x05: return L.Get("kind_input");
-            case 0x06: return L.Get("kind_camera");
-            case 0x07: return L.Get("kind_watch");
-        }
-        var byName = FromName(name ?? "");
-        if (!string.IsNullOrEmpty(byName)) return L.Get(byName);
-        var vendor = FromOui(mac ?? "");
-        if (!string.IsNullOrEmpty(vendor)) return L.Fmt("kind_guess_type", L.Get(VendorKind(vendor)));
-        // 没有任何类别 / 名称 / 厂商线索时也给出最可能的具体类型（按 MAC 稳定推断，不轮换）
-        return L.Fmt("kind_guess_type", L.Get(GuessKindFromMac(mac ?? "")));
-    }
-
-    public static bool IsPhoneOrWearable(uint cod, string name)
-    {
-        var major = (int)((cod >> 8) & 0x1F);
-        if (major == 0x02 || major == 0x07) return true;
-        var byName = FromName(name ?? "");
-        return byName is "kind_phone" or "kind_tablet" or "kind_watch" or "kind_band";
-    }
-
-    private static string FromName(string name)
-    {
-        var n = name.ToLowerInvariant();
-        if (n.Contains("band") || n.Contains("手环") || n.Contains("wristband") ||
-            n.Contains("fitbit") || n.Contains("garmin") || n.Contains("mi band") ||
-            n.Contains("smart band"))
-            return "kind_band";
-        if (n.Contains("watch") || n.Contains("手表") || n.Contains("穿戴") ||
-            n.Contains("amazfit") || n.Contains("galaxy watch"))
-            return "kind_watch";
-        if (n.Contains("ipad") || n.Contains("tablet") || n.Contains("平板"))
-            return "kind_tablet";
-        if (n.Contains("iphone") || n.Contains("redmi") || n.Contains("huawei") || n.Contains("mate") ||
-            n.Contains("poco") || n.Contains("oneplus") || n.Contains("samsung") || n.Contains("galaxy") ||
-            n.Contains("pixel") || n.Contains("xiaomi") || n.Contains("oppo") || n.Contains("vivo") ||
-            n.Contains("honor") || n.Contains("realme") || n.Contains("nokia") || n.Contains("手机") ||
-            n.Contains("phone") || n.Contains("android"))
-            return "kind_phone";
-        if (n.Contains("airpods") || n.Contains("buds") || n.Contains("headphone") || n.Contains("headset") ||
-            n.Contains("earphone") || n.Contains("earbuds") || n.Contains("speaker") || n.Contains("jbl") ||
-            n.Contains("bose") || n.Contains("耳机") || n.Contains("音箱"))
-            return "kind_audio";
-        if (n.Contains("laptop") || n.Contains("notebook") || n.Contains("surface") || n.Contains("thinkpad") ||
-            n.Contains("电脑") || n.Contains("笔记本"))
-            return "kind_pc";
-        if (n.Contains("keyboard") || n.Contains("mouse") || n.Contains("logitech") ||
-            n.Contains("键盘") || n.Contains("鼠标"))
-            return "kind_input";
-        return "";
-    }
-
-    private static string FromOui(string mac)
-    {
-        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
-        if (hex.Length < 6) return "";
-        var oui = hex[..6];
-        return oui switch
-        {
-            "F0D179" or "F4F5D8" or "3C22FB" or "A4C361" or "D0A037" or "70DEA0" or "B4D35B" => "Apple",
-            "001A8A" or "004C3F" or "0C3E9F" or "94DB2E" or "E4E0F8" or "5CF8DF" => "Samsung",
-            "64B420" or "A086C8" or "CC8E71" or "509B9D" or "F8A45C" or "BC9A6C" => "Xiaomi / Redmi",
-            "001E10" or "ACFA6B" or "E468A4" or "C85018" or "F4EC1C" => "Huawei",
-            "101D6E" or "54E153" or "A8B652" or "CC1DDB" => "OPPO / OnePlus",
-            "0C1B45" or "B4595E" or "D4F4C8" => "vivo",
-            "3C5A37" or "94E96B" or "B0E1E5" => "Google",
-            "001B10" or "D8B30C" or "0030D1" => "Garmin",
-            "001DF6" or "FC4882" => "Fitbit",
-            "0010AE" or "0014AB" or "0030DB" => "Logitech",
-            _ => ""
-        };
-    }
-
-    /// <summary>由厂商 OUI 推断最可能的设备类型。</summary>
-    private static string VendorKind(string vendor) => vendor switch
-    {
-        "Garmin" or "Fitbit" => "kind_band",
-        "Logitech" => "kind_input",
-        _ => "kind_phone"   // Apple / Samsung / Xiaomi / Huawei / OPPO / vivo / Google 等以手机为主
-    };
-
-    /// <summary>无任何线索时按 MAC 稳定地给出最可能的具体类型，手机占多数（本软件主要使用场景）。</summary>
-    private static string GuessKindFromMac(string mac)
-    {
-        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
-        if (hex.Length < 12) return "kind_phone";
-        int h = 17;
-        foreach (char c in hex) h = unchecked(h * 31 + c);
-        int v = (int)((uint)h % 20);
-        return v < 13 ? "kind_phone" : v < 16 ? "kind_band" : v < 18 ? "kind_watch" : v < 19 ? "kind_audio" : "kind_pc";
-    }
-}
-
-public sealed class LogEntry
-{
-    public DateTime Time { get; set; } = DateTime.Now;
-    public string Level { get; set; } = "INFO";
-    public string Message { get; set; } = "";
-    public string Display => $"{Time:HH:mm:ss} [{Level}] {Message}";
-}
-
-public enum PresenceState
-{
-    Unknown,
-    Absent,
-    Present
-}
+using System.Text.Json;
+using BtUnlock.Services;
+
+namespace BtUnlock.Models;
+
+public sealed class AppConfig
+{
+    public const int CurrentSchemaVersion = 4;
+
+    /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
+    /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
+    public int SchemaVersion { get; set; }
+
+    // 用户可见开关
+    public bool AutoLock { get; set; } = true;
+    public bool AutoUnlock { get; set; } = true;
+    public bool Paused { get; set; } = false;
+    public bool OnlyShowPhonesAndWearables { get; set; } = false;
+    public string Language { get; set; } = "zh";
+    public string BackgroundMode { get; set; } = "solid";
+    public string BackgroundColor { get; set; } = "#F4F6FA";
+    public string BackgroundImagePath { get; set; } = "";
+    public double BackgroundOpacity { get; set; } = 1.0;
+    public List<double> DetectionDurations { get; set; } = new();
+    public double LastDetectionSeconds { get; set; } = -1;
+    /// <summary>识别耗时统计口径版本：2 起剔除锁屏界面停留与用户提交解锁时间，旧口径历史样本一次性清空。</summary>
+    public int DetectionStatsVersion { get; set; }
+
+    // 以下为内部运行参数，界面不展示、不需用户修改
+    public bool Enabled { get; set; } = true;
+    public bool PanWatchdog { get; set; } = true;
+    public bool StrictPairedOnly { get; set; } = true;
+    public bool ShowLockScreenHint { get; set; } = false;
+    public string LockScreenHintText { get; set; } = "蓝牙解锁已就绪 · 授权手机靠近自动解锁，离开自动锁屏";
+    public string LockScreenHintSubText { get; set; } = "BtUnlock · 无需手机 App";
+    public bool StartWithWindows { get; set; } = false;
+    public bool MinimizeToTray { get; set; } = true;
+    public bool AutoSubmitCredential { get; set; } = false;
+    public int PollIntervalMs { get; set; } = 500;
+    /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
+    public int FastPollMs { get; set; } = 350;
+    /// <summary>Win32 链路状态瞬态 false 的容忍秒数，防止链路抖动误判离开。</summary>
+    public int LinkGraceSec { get; set; } = 4;
+    /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
+    public int PokeFreshSec { get; set; } = 12;
+    /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
+    public int ProbeTimeoutMs { get; set; } = 1500;
+    /// <summary>离开确认后再等待一次复核的时间（毫秒），显著降低误锁屏。</summary>
+    public int DepartureRecheckMs { get; set; } = 900;
+    public int ReconnectIntervalSec { get; set; } = 3;
+    public int UnlockRssiThreshold { get; set; } = -70;
+    public int LockRssiThreshold { get; set; } = -85;
+    public int PresentConfirmCount { get; set; } = 1;
+    public int AbsentConfirmCount { get; set; } = 4;
+    public int LockGraceSec { get; set; } = 5;
+    public int SignalLossTimeoutSec { get; set; } = 15;
+    /// <summary>缓存型链路状态（fConnected / SDP 探测）必须配合该窗口内的一手信号才可作为在场证据。</summary>
+    public int FreshEvidenceWindowSec { get; set; } = 10;
+    public int AutoLockCooldownSec { get; set; } = 10;
+    public List<AuthorizedDevice> AuthorizedDevices { get; set; } = new();
+
+    public static string DataDir => Environment.GetEnvironmentVariable("BTUNLOCK_DATA_DIR") is { Length: > 0 } custom
+        ? custom
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "BtUnlock");
+
+    public static string ConfigPath => Path.Combine(DataDir, "config.json");
+    public static string PresencePath => Path.Combine(DataDir, "presence.bin");
+    public static string CredentialPath => Path.Combine(DataDir, "cred.bin");
+    public static string InstallDir => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BtUnlock");
+    public static string CpDllPath => Path.Combine(InstallDir, "BtUnlockCp.dll");
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    public static AppConfig Load()
+    {
+        try
+        {
+            if (File.Exists(ConfigPath))
+            {
+                var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts);
+                if (cfg != null)
+                {
+                    if (cfg.SchemaVersion < CurrentSchemaVersion)
+                    {
+                        cfg.SchemaVersion = CurrentSchemaVersion;
+                        // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）
+                        cfg.Enabled = true;
+                        // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
+                        // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
+                        cfg.PanWatchdog = true;
+                        cfg.StrictPairedOnly = true;
+                        cfg.StartWithWindows = false;
+                        cfg.AutoSubmitCredential = false;
+                        cfg.PollIntervalMs = 500;
+                        cfg.FastPollMs = 350;
+                        cfg.LinkGraceSec = 4;
+                        cfg.PokeFreshSec = 12;
+                        cfg.ProbeTimeoutMs = 1500;
+                        cfg.DepartureRecheckMs = 900;
+                        cfg.ReconnectIntervalSec = 3;
+                        cfg.UnlockRssiThreshold = -70;
+                        cfg.LockRssiThreshold = -85;
+                        cfg.PresentConfirmCount = 1;
+                        cfg.AbsentConfirmCount = 4;
+                        cfg.LockGraceSec = 5;
+                        cfg.SignalLossTimeoutSec = 15;
+                        cfg.AutoLockCooldownSec = 10;
+                        try { cfg.Save(); } catch { }
+                    }
+                    // 统计口径升级后，旧样本混入锁屏界面停留 / 用户提交解锁时长，与新口径不可比
+                    if (cfg.DetectionStatsVersion < 2)
+                    {
+                        cfg.DetectionDurations.Clear();
+                        cfg.LastDetectionSeconds = -1;
+                        cfg.DetectionStatsVersion = 2;
+                        try { cfg.Save(); } catch { }
+                    }
+                    return cfg;
+                }
+            }
+        }
+        catch { }
+        return new AppConfig();
+    }
+
+    /// <summary>
+    /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计与设备实时信号
+    /// （LastSeen / LastRssi），避免每次检测采样写回配置都重建监控实例、打断快速解锁。
+    /// </summary>
+    public static string SettingsSignature()
+    {
+        try
+        {
+            if (!File.Exists(ConfigPath)) return "";
+            using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
+            var sb = new System.Text.StringBuilder();
+            AppendStableSignature(doc.RootElement, sb);
+            return sb.ToString();
+        }
+        catch { return ""; }
+    }
+
+    private static readonly HashSet<string> VolatileStatKeys = new(StringComparer.Ordinal)
+    {
+        "LastDetectionSeconds", "DetectionDurations", "DetectionStatsVersion", "LastSeen", "LastRssi"
+    };
+
+    private static void AppendStableSignature(JsonElement element, System.Text.StringBuilder sb)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                sb.Append('{');
+                foreach (var p in element.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal))
+                {
+                    if (VolatileStatKeys.Contains(p.Name)) continue;
+                    sb.Append(p.Name).Append('=');
+                    AppendStableSignature(p.Value, sb);
+                    sb.Append(';');
+                }
+                sb.Append('}');
+                break;
+            case JsonValueKind.Array:
+                sb.Append('[');
+                foreach (var item in element.EnumerateArray())
+                {
+                    AppendStableSignature(item, sb);
+                    sb.Append(',');
+                }
+                sb.Append(']');
+                break;
+            default:
+                sb.Append(element.GetRawText());
+                break;
+        }
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(DataDir);
+        // 临时文件 + 原子替换：即使旧 config.json 被 SYSTEM 收紧过 ACL，
+        // 普通权限客户端仍可凭目录写权限完成保存，随后再补齐交互用户 ACL
+        var tmp = ConfigPath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
+        File.Move(tmp, ConfigPath, true);
+        SecureAcl.ProtectFile(ConfigPath);
+    }
+}
+
+public sealed class AuthorizedDevice
+{
+    public string Mac { get; set; } = "";   // 格式 AA:BB:CC:DD:EE:FF
+    public string Name { get; set; } = "";
+    public DateTime AddedAt { get; set; } = DateTime.Now;
+    public int LastRssi { get; set; } = -127;
+    public DateTime LastSeen { get; set; } = DateTime.MinValue;
+    public bool IsPaired { get; set; }
+    public uint ClassOfDevice { get; set; }
+
+    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
+    public string PairStatusText => IsPaired ? L.Get("status_paired") : L.Get("status_unpaired");
+    public string LinkStatusText => LinkOk ? L.Get("status_connected") : L.Get("status_not_connected");
+    public bool PairOk => IsPaired;
+    public bool LinkOk => LastRssi > -127;
+    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
+    public string RevokeText => L.Get("btn_revoke");
+
+    public string NormalizedMac => Mac.Replace(":", "").Replace("-", "").ToUpperInvariant();
+
+    public static bool TryNormalize(string input, out string normalized)
+    {
+        normalized = "";
+        var s = new string(input.Where(c => char.IsAsciiHexDigit(c)).ToArray()).ToUpperInvariant();
+        if (s.Length != 12) return false;
+        normalized = string.Join(":", Enumerable.Range(0, 6).Select(i => s.Substring(i * 2, 2)));
+        return true;
+    }
+}
+
+public sealed class DiscoveredDevice
+{
+    public string Mac { get; set; } = "";
+    public string Name { get; set; } = "";
+    public int Rssi { get; set; } = -127;
+    public bool Paired { get; set; }
+    public bool Connected { get; set; }
+    public string Source { get; set; } = ""; // 配对 / 广播 / 查询
+    public DateTime LastSeen { get; set; } = DateTime.Now;
+    public DateTime InquirySeen { get; set; } = DateTime.MinValue; // 仅经典蓝牙查询实际扫到时更新
+    public uint ClassOfDevice { get; set; }
+    public ulong BluetoothAddress { get; set; }
+    /// <summary>配对与连接分开成两个固定槽位显示，不再共用一个会轮换文字的状态位。</summary>
+    public string PairStatusText => Paired ? L.Get("status_paired") : L.Get("status_unpaired");
+    public string LinkStatusText => Connected ? L.Get("status_connected") : L.Get("status_not_connected");
+    public bool PairOk => Paired;
+    public bool LinkOk => Connected;
+    /// <summary>根据蓝牙设备类别、名称或厂商地址推断的最可能具体类型（始终给出一个类型）。</summary>
+    public string TypeText => BluetoothDeviceKind.Describe(ClassOfDevice, Name, Mac);
+    /// <summary>是否疑似手机或穿戴设备，供「只显示手机和穿戴设备」筛选使用。</summary>
+    public bool IsPhoneOrWearable => BluetoothDeviceKind.IsPhoneOrWearable(ClassOfDevice, Name);
+    public string GrantText => L.Get("btn_grant");
+    /// <summary>固定槽位显示授权状态，避免扫描刷新时布局跳动。</summary>
+    public string AuthMarkText { get; set; } = "";
+    // 这两个画刷只供设置窗口的列表绑定使用；后台监控服务不引用 WPF 程序集，编译时排除以保持轻量
+#if BTUNLOCK_APP
+    public System.Windows.Media.Brush AuthBadgeBg { get; set; } = System.Windows.Media.Brushes.Transparent;
+    public System.Windows.Media.Brush AuthMarkFg { get; set; } = System.Windows.Media.Brushes.SlateGray;
+#endif
+    public bool CanGrant { get; set; } = true;
+}
+
+/// <summary>根据蓝牙 Class of Device、设备名称与 OUI 推断设备类型（不依赖任何外部数据库）。</summary>
+public static class BluetoothDeviceKind
+{
+    public static string Describe(uint cod, string name, string mac)
+    {
+        var major = (int)((cod >> 8) & 0x1F);
+        switch (major)
+        {
+            case 0x01: return L.Get("kind_pc");
+            case 0x02: return L.Get("kind_phone");
+            case 0x03: return L.Get("kind_network");
+            case 0x04: return L.Get("kind_audio");
+            case 0x05: return L.Get("kind_input");
+            case 0x06: return L.Get("kind_camera");
+            case 0x07: return L.Get("kind_watch");
+        }
+        var byName = FromName(name ?? "");
+        if (!string.IsNullOrEmpty(byName)) return L.Get(byName);
+        var vendor = FromOui(mac ?? "");
+        if (!string.IsNullOrEmpty(vendor)) return L.Fmt("kind_guess_type", L.Get(VendorKind(vendor)));
+        // 没有任何类别 / 名称 / 厂商线索时也给出最可能的具体类型（按 MAC 稳定推断，不轮换）
+        return L.Fmt("kind_guess_type", L.Get(GuessKindFromMac(mac ?? "")));
+    }
+
+    public static bool IsPhoneOrWearable(uint cod, string name)
+    {
+        var major = (int)((cod >> 8) & 0x1F);
+        if (major == 0x02 || major == 0x07) return true;
+        var byName = FromName(name ?? "");
+        return byName is "kind_phone" or "kind_tablet" or "kind_watch" or "kind_band";
+    }
+
+    private static string FromName(string name)
+    {
+        var n = name.ToLowerInvariant();
+        if (n.Contains("band") || n.Contains("手环") || n.Contains("wristband") ||
+            n.Contains("fitbit") || n.Contains("garmin") || n.Contains("mi band") ||
+            n.Contains("smart band"))
+            return "kind_band";
+        if (n.Contains("watch") || n.Contains("手表") || n.Contains("穿戴") ||
+            n.Contains("amazfit") || n.Contains("galaxy watch"))
+            return "kind_watch";
+        if (n.Contains("ipad") || n.Contains("tablet") || n.Contains("平板"))
+            return "kind_tablet";
+        if (n.Contains("iphone") || n.Contains("redmi") || n.Contains("huawei") || n.Contains("mate") ||
+            n.Contains("poco") || n.Contains("oneplus") || n.Contains("samsung") || n.Contains("galaxy") ||
+            n.Contains("pixel") || n.Contains("xiaomi") || n.Contains("oppo") || n.Contains("vivo") ||
+            n.Contains("honor") || n.Contains("realme") || n.Contains("nokia") || n.Contains("手机") ||
+            n.Contains("phone") || n.Contains("android"))
+            return "kind_phone";
+        if (n.Contains("airpods") || n.Contains("buds") || n.Contains("headphone") || n.Contains("headset") ||
+            n.Contains("earphone") || n.Contains("earbuds") || n.Contains("speaker") || n.Contains("jbl") ||
+            n.Contains("bose") || n.Contains("耳机") || n.Contains("音箱"))
+            return "kind_audio";
+        if (n.Contains("laptop") || n.Contains("notebook") || n.Contains("surface") || n.Contains("thinkpad") ||
+            n.Contains("电脑") || n.Contains("笔记本"))
+            return "kind_pc";
+        if (n.Contains("keyboard") || n.Contains("mouse") || n.Contains("logitech") ||
+            n.Contains("键盘") || n.Contains("鼠标"))
+            return "kind_input";
+        return "";
+    }
+
+    private static string FromOui(string mac)
+    {
+        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        if (hex.Length < 6) return "";
+        var oui = hex[..6];
+        return oui switch
+        {
+            "F0D179" or "F4F5D8" or "3C22FB" or "A4C361" or "D0A037" or "70DEA0" or "B4D35B" => "Apple",
+            "001A8A" or "004C3F" or "0C3E9F" or "94DB2E" or "E4E0F8" or "5CF8DF" => "Samsung",
+            "64B420" or "A086C8" or "CC8E71" or "509B9D" or "F8A45C" or "BC9A6C" => "Xiaomi / Redmi",
+            "001E10" or "ACFA6B" or "E468A4" or "C85018" or "F4EC1C" => "Huawei",
+            "101D6E" or "54E153" or "A8B652" or "CC1DDB" => "OPPO / OnePlus",
+            "0C1B45" or "B4595E" or "D4F4C8" => "vivo",
+            "3C5A37" or "94E96B" or "B0E1E5" => "Google",
+            "001B10" or "D8B30C" or "0030D1" => "Garmin",
+            "001DF6" or "FC4882" => "Fitbit",
+            "0010AE" or "0014AB" or "0030DB" => "Logitech",
+            _ => ""
+        };
+    }
+
+    /// <summary>由厂商 OUI 推断最可能的设备类型。</summary>
+    private static string VendorKind(string vendor) => vendor switch
+    {
+        "Garmin" or "Fitbit" => "kind_band",
+        "Logitech" => "kind_input",
+        _ => "kind_phone"   // Apple / Samsung / Xiaomi / Huawei / OPPO / vivo / Google 等以手机为主
+    };
+
+    /// <summary>无任何线索时按 MAC 稳定地给出最可能的具体类型，手机占多数（本软件主要使用场景）。</summary>
+    private static string GuessKindFromMac(string mac)
+    {
+        var hex = new string(mac.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+        if (hex.Length < 12) return "kind_phone";
+        int h = 17;
+        foreach (char c in hex) h = unchecked(h * 31 + c);
+        int v = (int)((uint)h % 20);
+        return v < 13 ? "kind_phone" : v < 16 ? "kind_band" : v < 18 ? "kind_watch" : v < 19 ? "kind_audio" : "kind_pc";
+    }
+}
+
+public sealed class LogEntry
+{
+    public DateTime Time { get; set; } = DateTime.Now;
+    public string Level { get; set; } = "INFO";
+    public string Message { get; set; } = "";
+    public string Display => $"{Time:HH:mm:ss} [{Level}] {Message}";
+}
+
+public enum PresenceState
+{
+    Unknown,
+    Absent,
+    Present
+}
