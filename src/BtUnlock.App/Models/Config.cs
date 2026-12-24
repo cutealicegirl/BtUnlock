@@ -25,6 +25,8 @@ public sealed class AppConfig
     public double LastDetectionSeconds { get; set; } = -1;
     /// <summary>识别耗时统计口径版本：2 起剔除锁屏界面停留与用户提交解锁时间，旧口径历史样本一次性清空。</summary>
     public int DetectionStatsVersion { get; set; }
+    /// <summary>内部轮询调速版本：2 起采用更短的检测等待间隔，仅升级内部参数、不改动用户开关。</summary>
+    public int PollTuningVersion { get; set; }
 
     // 以下为内部运行参数，界面不展示、不需用户修改
     public bool Enabled { get; set; } = true;
@@ -36,9 +38,9 @@ public sealed class AppConfig
     public bool StartWithWindows { get; set; } = false;
     public bool MinimizeToTray { get; set; } = true;
     public bool AutoSubmitCredential { get; set; } = false;
-    public int PollIntervalMs { get; set; } = 500;
+    public int PollIntervalMs { get; set; } = 300;
     /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
-    public int FastPollMs { get; set; } = 350;
+    public int FastPollMs { get; set; } = 200;
     /// <summary>Win32 链路状态瞬态 false 的容忍秒数，防止链路抖动误判离开。</summary>
     public int LinkGraceSec { get; set; } = 4;
     /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
@@ -47,7 +49,7 @@ public sealed class AppConfig
     public int ProbeTimeoutMs { get; set; } = 1500;
     /// <summary>离开确认后再等待一次复核的时间（毫秒），显著降低误锁屏。</summary>
     public int DepartureRecheckMs { get; set; } = 900;
-    public int ReconnectIntervalSec { get; set; } = 3;
+    public int ReconnectIntervalSec { get; set; } = 2;
     public int UnlockRssiThreshold { get; set; } = -70;
     public int LockRssiThreshold { get; set; } = -85;
     public int PresentConfirmCount { get; set; } = 1;
@@ -96,13 +98,13 @@ public sealed class AppConfig
                         cfg.StrictPairedOnly = true;
                         cfg.StartWithWindows = false;
                         cfg.AutoSubmitCredential = false;
-                        cfg.PollIntervalMs = 500;
-                        cfg.FastPollMs = 350;
+                        cfg.PollIntervalMs = 300;
+                        cfg.FastPollMs = 200;
                         cfg.LinkGraceSec = 4;
                         cfg.PokeFreshSec = 12;
                         cfg.ProbeTimeoutMs = 1500;
                         cfg.DepartureRecheckMs = 900;
-                        cfg.ReconnectIntervalSec = 3;
+                        cfg.ReconnectIntervalSec = 2;
                         cfg.UnlockRssiThreshold = -70;
                         cfg.LockRssiThreshold = -85;
                         cfg.PresentConfirmCount = 1;
@@ -118,6 +120,15 @@ public sealed class AppConfig
                         cfg.DetectionDurations.Clear();
                         cfg.LastDetectionSeconds = -1;
                         cfg.DetectionStatsVersion = 2;
+                        try { cfg.Save(); } catch { }
+                    }
+                    // 仅升级内部轮询等待间隔，不动用户开关、安全窗口与授权设备
+                    if (cfg.PollTuningVersion < 2)
+                    {
+                        cfg.PollIntervalMs = 300;
+                        cfg.FastPollMs = 200;
+                        cfg.ReconnectIntervalSec = 2;
+                        cfg.PollTuningVersion = 2;
                         try { cfg.Save(); } catch { }
                     }
                     return cfg;
@@ -147,7 +158,8 @@ public sealed class AppConfig
 
     private static readonly HashSet<string> VolatileStatKeys = new(StringComparer.Ordinal)
     {
-        "LastDetectionSeconds", "DetectionDurations", "DetectionStatsVersion", "LastSeen", "LastRssi"
+        "LastDetectionSeconds", "DetectionDurations", "DetectionStatsVersion",
+        "PollTuningVersion", "LastSeen", "LastRssi"
     };
 
     private static void AppendStableSignature(JsonElement element, System.Text.StringBuilder sb)

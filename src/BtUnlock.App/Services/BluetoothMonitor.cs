@@ -211,7 +211,7 @@ public sealed class BluetoothMonitor : IDisposable
                     _bleSignals[mac] = (e.RawSignalStrengthInDBm, t);
                     // 授权设备的广播一到就立刻复检，省去等待整个轮询周期（节流避免广播风暴）
                     if (e.RawSignalStrengthInDBm >= _cfg.LockRssiThreshold &&
-                        (t - _bleFastAt).TotalMilliseconds >= 300 && IsAuthorizedMac(mac))
+                        (t - _bleFastAt).TotalMilliseconds >= 150 && IsAuthorizedMac(mac))
                     {
                         _bleFastAt = t;
                         // 真实收到授权设备的广播，才刷新「一手信号」时间戳；
@@ -289,8 +289,8 @@ public sealed class BluetoothMonitor : IDisposable
             if (Interlocked.CompareExchange(ref _forcePoll, 0, 1) == 1) continue;
             // 锁屏界面或尚未确认在场时进一步加快轮询，缩短靠近到可解锁的等待
             int interval = _sessionLocked || _state != PresenceState.Present
-                ? Math.Max(250, _cfg.FastPollMs)
-                : Math.Max(250, _cfg.PollIntervalMs);
+                ? Math.Max(150, _cfg.FastPollMs)
+                : Math.Max(150, _cfg.PollIntervalMs);
             try { await Task.Delay(interval, ct); }
             catch (OperationCanceledException) { break; }
         }
