@@ -1,0 +1,270 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace BtUnlock.Core;
+
+/// <summary>在场状态（纯数据，不依赖 WPF、Win32 或文件系统）。</summary>
+public enum PresenceState
+{
+    Unknown,
+    Absent,
+    Present
+}
+
+/// <summary>单台授权设备在本轮检测中的一手观测数据；时间均由调用方注入。</summary>
+public sealed record DeviceObservation(
+    string Key,                 // 12 位大写十六进制 MAC
+    bool Authorized,            // 是否在 config.json 的授权列表中
+    bool Paired,                // 本机 Windows 蓝牙实测配对状态
+    bool ConfigPaired,          // config.json 中记录的历史配对状态（仅兼容旧模式）
+    bool Connected,             // 本机 Win32 实测当前 ACL 链路连通
+    int Rssi,
+    DateTime LastSeen,          // 真实一手信号（广播 / 有效 RSSI / 实测连接）时间
+    DateTime? BleSeen,          // BLE 广播时间（只触发复检，不单独证明在场）
+    int BleRssi,
+    DateTime? PokeOkAt,         // SDP 探测成功时间（缓存型信息）
+    DateTime? LastConnectedAt   // 最近一次实测链路连通时间
+);
+
+public sealed record PresencePolicy(
+    bool Enabled,
+    bool Paused,
+    bool AutoUnlock,
+    bool AutoLock,
+    bool RadioAvailable,
+    bool RequireConnectedLink,
+    bool StrictPairedOnly,
+    int UnlockRssiThreshold,
+    int LockRssiThreshold,
+    int FreshEvidenceWindowSec,
+    int LinkGraceSec,
+    int PokeFreshSec,
+    int PresentConfirmCount,
+    int AbsentConfirmCount,
+    int LockGraceSec,
+    int SignalLossTimeoutSec,
+    int AutoLockCooldownSec,
+    int ReconnectRetryCount,
+    int ReconnectRetryIntervalSec,
+    int ProbeTimeoutMs
+);
+
+/// <summary>状态机内部记忆（全部为不可变值，便于单元测试与重放）。</summary>
+public sealed record PresenceMachineState(
+    PresenceState State = PresenceState.Unknown,
+    int PresentHits = 0,
+    int AbsentHits = 0,
+    DateTime LastPresent = default,
+    DateTime LastAnySignalAt = default,
+    DateTime LastAutoLock = default,
+    DateTime PendingLockAt = default,
+    bool Reconnecting = false,
+    int ReconnectAttempts = 0,
+    DateTime ReconnectStartedAt = default,
+    bool ReconnectExhausted = true
+);
+
+public sealed record PresenceTick(
+    PresencePolicy Policy,
+    IReadOnlyList<DeviceObservation> Devices,
+    bool WorkstationLocked,
+    bool StillPresentNow,
+    DateTime Now
+);
+
+public sealed record PresenceMachineResult(
+    PresenceMachineState Next,
+    bool Confirmed,
+    bool WeakNearby,
+    bool ShouldLock,
+    bool ShouldPresent,
+    string ActiveKey,
+    int ActiveRssi,
+    bool GateEnabled
+);
+
+/// <summary>
+/// 纯在场状态机：输入全部由调用方注入，不读取系统时间、配置、文件或硬件。
+/// RequireConnectedLink=true 时，只有已配对且实测链路连通的授权设备才能判为 Present；
+/// BLE 广播仅由调用方用于触发复检，绝不单独构成在场证据。
+/// </summary>
+public static class PresenceStateMachine
+{
+    public static PresenceMachineResult Step(PresenceTick tick, PresenceMachineState prev)
+    {
+        var p = tick.Policy;
+        var now = tick.Now;
+        bool active = p.Enabled && !p.Paused && p.RadioAvailable;
+
+        if (!active)
+        {
+            return new PresenceMachineResult(
+                new PresenceMachineState(State: PresenceState.Unknown, LastAutoLock: prev.LastAutoLock),
+                false, false, false, false, "", -127, false);
+        }
+
+        int freshWindow = Math.Max(2, p.FreshEvidenceWindowSec);
+        DateTime lastSignal = prev.LastAnySignalAt;
+        bool confirmed = false;
+        bool weakNearby = false;
+        string bestKey = "";
+        int bestRssi = -127;
+        var connectedNow = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var d in tick.Devices.Where(x => x.Authorized))
+        {
+            if (string.IsNullOrEmpty(d.Key)) continue;
+            bool pairedOk = p.RequireConnectedLink ? d.Paired : (d.Paired || d.ConfigPaired);
+            bool signalFresh = d.Rssi > -127 && d.LastSeen != default &&
+                               (now - d.LastSeen).TotalSeconds <= 10;
+            bool freshBle = d.BleSeen.HasValue &&
+                            (now - d.BleSeen.Value).TotalSeconds <= 3 &&
+                            d.BleRssi >= p.UnlockRssiThreshold;
+
+            // 仅真实一手观测刷新证据时间戳：RequireConnectedLink 下必须是实测的配对+连接；
+            // 旧模式下才允许有效 RSSI / 广播续期。状态机结论永不刷新该时间戳，避免自证循环。
+            if (p.RequireConnectedLink)
+            {
+                if (pairedOk && d.Connected)
+                {
+                    lastSignal = now;
+                    connectedNow.Add(d.Key);
+                }
+            }
+            else if ((pairedOk && d.Connected) ||
+                     (signalFresh && (pairedOk || !p.StrictPairedOnly)) ||
+                     (p.StrictPairedOnly && pairedOk && freshBle))
+            {
+                // 旧模式保留「授权设备真实 BLE 广播」作为一手证据；新模式下广播只触发复检
+                lastSignal = now;
+            }
+
+            bool evidenceFresh = lastSignal != default && (now - lastSignal).TotalSeconds <= freshWindow;
+            bool connected = p.RequireConnectedLink
+                ? connectedNow.Contains(d.Key)
+                : d.Connected || (d.LastConnectedAt.HasValue &&
+                                  (now - d.LastConnectedAt.Value).TotalSeconds <= Math.Max(0, p.LinkGraceSec));
+            bool pokeFresh = !p.RequireConnectedLink && d.PokeOkAt.HasValue &&
+                             (now - d.PokeOkAt.Value).TotalSeconds <= Math.Max(0, p.PokeFreshSec);
+            bool strongSignal = !p.RequireConnectedLink && signalFresh && d.Rssi >= p.UnlockRssiThreshold;
+            bool weakSignal = !p.RequireConnectedLink && signalFresh && d.Rssi >= p.LockRssiThreshold;
+
+            bool isConfirmed;
+            bool inHysteresis;
+            if (p.RequireConnectedLink)
+            {
+                // 新策略：实测配对 + 实测 ACL 连通是唯一在场判据；BLE 广播只触发上层复检。
+                isConfirmed = pairedOk && connected && evidenceFresh;
+                inHysteresis = false;
+            }
+            else
+            {
+                bool fastConfirm = p.StrictPairedOnly && freshBle;
+                isConfirmed = pairedOk && evidenceFresh &&
+                              (connected || pokeFresh || strongSignal || fastConfirm);
+                bool weakOk = p.StrictPairedOnly ? pairedOk : true;
+                inHysteresis = !isConfirmed && evidenceFresh &&
+                               ((weakOk && (weakSignal || freshBle)) || (pairedOk && pokeFresh));
+            }
+
+            if (isConfirmed)
+            {
+                if (bestKey.Length == 0 || d.Rssi > bestRssi)
+                {
+                    bestKey = d.Key;
+                    bestRssi = d.Rssi;
+                }
+                confirmed = true;
+            }
+            else if (inHysteresis)
+            {
+                weakNearby = true;
+            }
+        }
+
+        int presentHits = confirmed ? prev.PresentHits + 1 : 0;
+        int absentHits = confirmed || weakNearby ? 0 : prev.AbsentHits + 1;
+        DateTime lastPresent = confirmed ? now : prev.LastPresent;
+
+        // 离开前的限时重连确认（仅影响进入 Absent 的时机，不放松在场证据）
+        bool canReconnect = p.AutoLock && prev.State == PresenceState.Present && !confirmed && !weakNearby;
+        bool reconnecting = canReconnect;
+        int reconnectAttempts = reconnecting ? prev.ReconnectAttempts : 0;
+        DateTime reconnectStartedAt = reconnecting
+            ? (prev.Reconnecting ? prev.ReconnectStartedAt : now)
+            : default;
+        int maxRetries = Math.Max(1, p.ReconnectRetryCount);
+        double reconnectBudgetSec = maxRetries * Math.Max(1, p.ReconnectRetryIntervalSec) +
+                                    Math.Max(2, p.ProbeTimeoutMs / 1000) + 3;
+        bool reconnectExhausted = !reconnecting ||
+                                  reconnectAttempts >= maxRetries ||
+                                  (now - reconnectStartedAt).TotalSeconds >= reconnectBudgetSec;
+
+        var state = prev.State;
+        if (state != PresenceState.Present && presentHits >= Math.Max(1, p.PresentConfirmCount))
+            state = PresenceState.Present;
+        else if (state == PresenceState.Present)
+        {
+            bool absentEnough = reconnectExhausted &&
+                                absentHits >= Math.Max(1, p.AbsentConfirmCount) &&
+                                (now - lastPresent).TotalSeconds >= Math.Max(0, p.LockGraceSec);
+            bool signalLostTooLong = reconnectExhausted && !tick.WorkstationLocked &&
+                                     absentHits >= Math.Max(2, p.AbsentConfirmCount) &&
+                                     (now - lastPresent).TotalSeconds >= Math.Max(1, p.SignalLossTimeoutSec) &&
+                                     (now - lastSignal).TotalSeconds >= 5;
+            if (absentEnough || signalLostTooLong)
+                state = PresenceState.Absent;
+        }
+        else if (state == PresenceState.Unknown)
+            state = PresenceState.Absent;
+
+        // 锁屏前二次复核：调用方以最新实测链路确认手机仍在附近时取消离开与待执行锁屏
+        bool cancelledByRecheck = state == PresenceState.Absent && tick.StillPresentNow;
+        if (cancelledByRecheck)
+        {
+            state = PresenceState.Present;
+            absentHits = 0;
+            presentHits = Math.Max(presentHits, Math.Max(1, p.PresentConfirmCount));
+            lastPresent = now;
+        }
+
+        bool shouldLock = false;
+        DateTime pendingLockAt = cancelledByRecheck ? default : prev.PendingLockAt;
+        DateTime lastAutoLock = prev.LastAutoLock;
+        if (state == PresenceState.Absent && prev.State == PresenceState.Present &&
+            p.AutoLock && !tick.WorkstationLocked &&
+            (now - lastAutoLock).TotalSeconds >= Math.Max(0, p.AutoLockCooldownSec))
+        {
+            // 短延迟后由调用方做最后一次实测复核再锁屏
+            pendingLockAt = now.AddMilliseconds(900);
+        }
+        if (pendingLockAt != default && now >= pendingLockAt)
+        {
+            pendingLockAt = default;
+            if (state == PresenceState.Absent && p.AutoLock && !tick.WorkstationLocked &&
+                (now - lastAutoLock).TotalSeconds >= Math.Max(0, p.AutoLockCooldownSec) &&
+                !tick.StillPresentNow)
+            {
+                shouldLock = true;
+                lastAutoLock = now;
+            }
+        }
+
+        var next = new PresenceMachineState(
+            State: state,
+            PresentHits: presentHits,
+            AbsentHits: absentHits,
+            LastPresent: lastPresent,
+            LastAnySignalAt: lastSignal,
+            LastAutoLock: lastAutoLock,
+            PendingLockAt: pendingLockAt,
+            Reconnecting: reconnecting,
+            ReconnectAttempts: reconnectAttempts,
+            ReconnectStartedAt: reconnectStartedAt,
+            ReconnectExhausted: reconnectExhausted);
+
+        return new PresenceMachineResult(next, confirmed, weakNearby, shouldLock, true,
+            state == PresenceState.Present ? bestKey : "", bestRssi, true);
+    }
+}
