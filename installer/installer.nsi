@@ -5,7 +5,7 @@ Unicode true
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "4.0.0"
+!define APPVER "4.0.1"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -14,14 +14,14 @@ Unicode true
 Name "BtUnlock ${APPVER}"
 ; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案；
 ; 各模式的窗口标题在 .onGUIInit / un.onGUIInit 与自定义页面中按实际流程动态设置
-Caption "BtUnlock ${APPVER} 安装 / 维护"
+Caption "BtUnlock ${APPVER}"
 OutFile "..\dist\BtUnlock-Setup-${APPVER}.exe"
 InstallDir "$PROGRAMFILES64\BtUnlock"
 InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "4.0.0.0"
+VIProductVersion "4.0.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -41,18 +41,17 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_BGCOLOR "FFFFFF"
 !define MUI_ABORTWARNING
 !define MUI_UNABORTWARNING
-!define MUI_ABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 安装 / 维护向导吗？"
-!define MUI_UNABORTWARNING_TEXT "确定要退出 BtUnlock v${APPVER} 卸载程序吗？"
+!define MUI_ABORTWARNING_TEXT "确定退出安装？"
+!define MUI_UNABORTWARNING_TEXT "确定退出卸载？"
 !define MUI_CUSTOMFUNCTION_GUIINIT OnGuiInit
 !define MUI_CUSTOMFUNCTION_UNGUIINIT un.GuiInit
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock"
-!define MUI_WELCOMEPAGE_TITLE "欢迎安装 BtUnlock v${APPVER}"
-!define MUI_WELCOMEPAGE_TEXT "BtUnlock v${APPVER} 通过已授权蓝牙设备的靠近与离开，实现锁屏提交解锁与自动锁屏。$\r$\n$\r$\n免责声明：本软件不可用于生产环境、公用电脑或安全要求高的环境；蓝牙近接认证无法验证持设备者身份，仅限个人电脑使用，风险自负。"
-; 结束页直接列出版本号与项目地址，并保留可点击链接
-!define MUI_FINISHPAGE_TITLE "BtUnlock v${APPVER} 安装完成"
-!define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已安装完成，后台服务已启动。$\r$\n打开 BtUnlock 即可查看还差哪些设置就能使用完整的锁屏与解锁功能。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n设置一次即可，之后无需保持本窗口运行。"
-!define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
+!define MUI_WELCOMEPAGE_TITLE "BtUnlock v${APPVER}"
+!define MUI_WELCOMEPAGE_TEXT "已配对蓝牙设备靠近时解锁，离开时自动锁屏。$\r$\n仅用于个人电脑，请勿用于生产或高安全环境。"
+!define MUI_FINISHPAGE_TITLE "安装完成"
+!define MUI_FINISHPAGE_TEXT "已安装 BtUnlock v${APPVER}，后台监控已启动。$\r$\n打开主程序即可授权设备并设置密码。"
+!define MUI_FINISHPAGE_LINK "GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 
 Var /GLOBAL IsInstalled
@@ -61,7 +60,6 @@ Var /GLOBAL DetectedInstallDir
 Var /GLOBAL InstallMode
 Var /GLOBAL ModeDialog
 Var /GLOBAL ModeStatus
-Var /GLOBAL ModeHint
 Var /GLOBAL HintRepair
 Var /GLOBAL HintClean
 Var /GLOBAL HintUninstall
@@ -70,7 +68,6 @@ Var /GLOBAL RadioClean
 Var /GLOBAL RadioUninstall
 Var /GLOBAL CleanDialog
 Var /GLOBAL CleanTitle
-Var /GLOBAL CleanStatus
 Var /GLOBAL CleanHint
 ; 仅用于安装/卸载对话框视觉与进度反馈，不参与任何业务逻辑
 Var /GLOBAL CleanProgress
@@ -83,6 +80,7 @@ Var /GLOBAL FontTitle
 Var /GLOBAL FontBody
 Var /GLOBAL FontSmall
 Var /GLOBAL FontBold
+Var /GLOBAL UiDpi
 
 ; 首次安装：欢迎页 → 安装；已安装：维护方式页 → 按选择进入清理/卸载或安装，绝不混用文案
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreWelcome
@@ -99,7 +97,7 @@ Page custom PageUninstallOnly PageUninstallOnlyLeave
 !insertmacro MUI_PAGE_FINISH
 
 ; 独立卸载器：确认 → 正在卸载 → 卸载完成（全部使用卸载文案）
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "即将彻底卸载 BtUnlock v${APPVER}，清除全部数据与程序文件。$\r$\n点击 [卸载(U)] 开始卸载。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "卸载 BtUnlock v${APPVER} 及全部数据。"
 !define MUI_UNCONFIRMPAGE_TEXT_LOCATION "卸载目录: "
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW un.ShowUnConfirm
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -107,9 +105,9 @@ Page custom PageUninstallOnly PageUninstallOnlyLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 ; MUI2 在每次页面声明后会自动清空 MUI_FINISHPAGE_* 定义，
 ; 因此卸载完成页不会继承安装页的「打开 BtUnlock」勾选项
-!define MUI_FINISHPAGE_TITLE "BtUnlock v${APPVER} 已卸载"
-!define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}$\r$\n$\r$\n点击 [完成(F)] 关闭卸载程序。"
-!define MUI_FINISHPAGE_LINK "在浏览器中打开 GitHub 项目主页"
+!define MUI_FINISHPAGE_TITLE "卸载完成"
+!define MUI_FINISHPAGE_TEXT "BtUnlock v${APPVER} 已卸载，程序与数据已清除。"
+!define MUI_FINISHPAGE_LINK "GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 !insertmacro MUI_UNPAGE_FINISH
 
@@ -130,6 +128,8 @@ done:
 FunctionEnd
 
 Function .onInit
+    ; 高 DPI 感知：避免整窗被系统缩放成模糊位图
+    System::Call 'user32::SetProcessDPIAware()'
     SetRegView 64
     SetShellVarContext all
 
@@ -151,12 +151,28 @@ det_dir_done:
 not_installed:
 FunctionEnd
 
-; 仅界面美化：统一字体、颜色，隐藏 NSIS 默认水印
+Function un.onInit
+    System::Call 'user32::SetProcessDPIAware()'
+FunctionEnd
+
+; 仅界面美化：按实际 DPI 缩放字体，统一字号，隐藏 NSIS 默认水印
 Function InitInstallerUi
-    CreateFont $FontTitle "Microsoft YaHei UI" 11 700
-    CreateFont $FontBody  "Microsoft YaHei UI" 9 400
-    CreateFont $FontSmall "Microsoft YaHei UI" 8 400
-    CreateFont $FontBold  "Microsoft YaHei UI" 9 700
+    System::Call 'user32::GetDC(i0)i.r1'
+    System::Call 'gdi32::GetDeviceCaps(i$1, i88)i.r0'
+    System::Call 'user32::ReleaseDC(i0, i$1)'
+    StrCpy $UiDpi $0
+    IntOp $0 11 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontTitle "Microsoft YaHei UI" $0 700
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontBody  "Microsoft YaHei UI" $0 400
+    IntOp $0 8 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontBold  "Microsoft YaHei UI" $0 700
     System::Alloc 128
     Pop $MsgBuf
     GetDlgItem $0 $HWNDPARENT 1028
@@ -164,10 +180,22 @@ Function InitInstallerUi
 FunctionEnd
 
 Function un.InitInstallerUi
-    CreateFont $FontTitle "Microsoft YaHei UI" 11 700
-    CreateFont $FontBody  "Microsoft YaHei UI" 9 400
-    CreateFont $FontSmall "Microsoft YaHei UI" 8 400
-    CreateFont $FontBold  "Microsoft YaHei UI" 9 700
+    System::Call 'user32::GetDC(i0)i.r1'
+    System::Call 'gdi32::GetDeviceCaps(i$1, i88)i.r0'
+    System::Call 'user32::ReleaseDC(i0, i$1)'
+    StrCpy $UiDpi $0
+    IntOp $0 11 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontTitle "Microsoft YaHei UI" $0 700
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontBody  "Microsoft YaHei UI" $0 400
+    IntOp $0 8 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontBold  "Microsoft YaHei UI" $0 700
     GetDlgItem $0 $HWNDPARENT 1028
     ShowWindow $0 ${SW_HIDE}
 FunctionEnd
@@ -320,73 +348,69 @@ Function PageInstallMode
         Abort
     ${EndIf}
 
-    !insertmacro MUI_HEADER_TEXT "选择操作方式" "BtUnlock v${APPVER} 安装 / 维护"
+    ${If} $InstalledVersion == "旧版"
+        StrCpy $0 "旧版"
+    ${Else}
+        StrCpy $0 "v$InstalledVersion"
+    ${EndIf}
+    !insertmacro MUI_HEADER_TEXT "选择操作" "BtUnlock $0 → v${APPVER}"
+
     nsDialogs::Create 1018
     Pop $ModeDialog
     ${If} $ModeDialog == error
         Abort
     ${EndIf}
 
-    ${If} $InstalledVersion == "旧版"
-        StrCpy $0 "旧版"
-    ${Else}
-        StrCpy $0 "v$InstalledVersion"
-    ${EndIf}
-
-    ; 顶部品牌图标 + 分隔线，贴近主界面的轻量卡片风格
-    ${NSD_CreateBitmap} 0 0 44 44 ""
+    ; 顶部信息行
+    ${NSD_CreateBitmap} 0 0 48 48 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\icon-mode.bmp" $BmpHandle
-    ${NSD_CreateLabel} 30u 0 270u 12u "检测到已安装 BtUnlock $0（$DetectedInstallDir）"
+    ${NSD_CreateLabel} 34u 2u 246u 11u "BtUnlock $0"
     Pop $ModeStatus
     SendMessage $ModeStatus ${WM_SETFONT} $FontBold 0
     SetCtlColors $ModeStatus 111827 transparent
-    ${NSD_CreateLabel} 30u 12u 270u 11u "本次安装包版本 v${APPVER}，请选择本次操作方式："
+    ${NSD_CreateLabel} 34u 15u 246u 11u "升级至 v${APPVER}"
     Pop $2
     SendMessage $2 ${WM_SETFONT} $FontSmall 0
     SetCtlColors $2 6B7280 transparent
-    ${NSD_CreateLabel} 0 28u 100% 1 ""
+    ${NSD_CreateLabel} 0 36u 100% 1 ""
     Pop $2
     SetCtlColors $2 FFFFFF E9EDF3
 
-    ${NSD_CreateRadioButton} 6u 30u 100% 11u "修复安装（推荐）—— 保留授权设备、Windows 密码与全部设置"
+    ${NSD_CreateRadioButton} 0 42u 250u 11u "修复安装（推荐）"
     Pop $RadioRepair
     ${NSD_Check} $RadioRepair
     SendMessage $RadioRepair ${WM_SETFONT} $FontBody 0
-    ${NSD_CreateLabel} 18u 42u 100% 11u "覆盖升级到新版，原有设置全部保留，无需重新设置。"
+    ${NSD_CreateLabel} 16u 53u 250u 10u "保留设备、密码与设置"
     Pop $HintRepair
     SendMessage $HintRepair ${WM_SETFONT} $FontSmall 0
     SetCtlColors $HintRepair 6B7280 transparent
-    ${NSD_CreateBitmap} 284u 30u 12u 12u ""
+    ${NSD_CreateBitmap} 282u 42u 24 24 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\opt-repair.bmp" $BmpHandle
 
-    ${NSD_CreateRadioButton} 6u 56u 100% 11u "卸载后重装 —— 清空数据再安装新版"
+    ${NSD_CreateRadioButton} 0 68u 250u 11u "卸载后重装"
     Pop $RadioClean
     SendMessage $RadioClean ${WM_SETFONT} $FontBody 0
-    ${NSD_CreateLabel} 18u 68u 100% 11u "先彻底卸载并清除授权设备与密码，再安装新版，需要重新设置。"
+    ${NSD_CreateLabel} 16u 79u 250u 10u "清除全部数据后安装新版"
     Pop $HintClean
     SendMessage $HintClean ${WM_SETFONT} $FontSmall 0
     SetCtlColors $HintClean 6B7280 transparent
-    ${NSD_CreateBitmap} 284u 56u 12u 12u ""
+    ${NSD_CreateBitmap} 282u 68u 24 24 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\opt-clean.bmp" $BmpHandle
 
-    ${NSD_CreateRadioButton} 6u 82u 100% 11u "仅卸载 —— 从这台电脑移除 BtUnlock"
+    ${NSD_CreateRadioButton} 0 94u 250u 11u "仅卸载"
     Pop $RadioUninstall
     SendMessage $RadioUninstall ${WM_SETFONT} $FontBody 0
-    ${NSD_CreateLabel} 18u 94u 100% 11u "进入卸载流程（不会安装新版），服务、组件、密码与授权数据都会清除。"
+    ${NSD_CreateLabel} 16u 105u 250u 10u "移除程序与全部数据"
     Pop $HintUninstall
     SendMessage $HintUninstall ${WM_SETFONT} $FontSmall 0
     SetCtlColors $HintUninstall 6B7280 transparent
-    ${NSD_CreateBitmap} 284u 82u 12u 12u ""
+    ${NSD_CreateBitmap} 282u 94u 24 24 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\opt-uninstall.bmp" $BmpHandle
 
-    ${NSD_CreateLabel} 0 114u 100% 20u "修复安装覆盖到原目录并保留设置；卸载后重装可另选目录；$\r$\n选择「仅卸载」将执行卸载流程，不会出现安装页面。"
-    Pop $ModeHint
-    SendMessage $ModeHint ${WM_SETFONT} $FontSmall 0
-    SetCtlColors $ModeHint 6B7280 transparent
     nsDialogs::Show
 FunctionEnd
 
@@ -418,7 +442,7 @@ Function PageCleanReinstall
     ${EndIf}
 
     SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 卸载旧版"
-    !insertmacro MUI_HEADER_TEXT "卸载现有 BtUnlock" "清除旧版程序与全部数据，随后安装新版"
+    !insertmacro MUI_HEADER_TEXT "卸载旧版" "随后安装 v${APPVER}"
 
     nsDialogs::Create 1018
     Pop $CleanDialog
@@ -431,40 +455,40 @@ Function PageCleanReinstall
     ${Else}
         StrCpy $0 "v$InstalledVersion"
     ${EndIf}
-    ${NSD_CreateBitmap} 0 0 44 44 ""
+    ${NSD_CreateBitmap} 0 0 48 48 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\icon-clean.bmp" $BmpHandle
-    ${NSD_CreateLabel} 30u 0 270u 24u "即将卸载当前 BtUnlock $0 并清除全部数据$\r$\n（已保存的 Windows 密码、授权设备、设置与旧版程序文件）。"
+    ${NSD_CreateLabel} 34u 2u 246u 11u "卸载 BtUnlock $0"
     Pop $CleanTitle
     SendMessage $CleanTitle ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanTitle 111827 transparent
-    ${NSD_CreateLabel} 0 27u 100% 1 ""
+    ${NSD_CreateLabel} 34u 15u 246u 11u "清除旧版程序与数据"
+    Pop $2
+    SendMessage $2 ${WM_SETFONT} $FontSmall 0
+    SetCtlColors $2 6B7280 transparent
+    ${NSD_CreateLabel} 0 36u 100% 1 ""
     Pop $2
     SetCtlColors $2 FFFFFF E9EDF3
-    ${NSD_CreateLabel} 30u 31u 270u 44u "卸载内容：停止后台监控与客户端进程、删除开机任务、移除锁屏解锁组件、$\r$\n清除数据目录与日志、删除快捷方式与程序文件。$\r$\n$\r$\n点击 [下一步(N)] 开始卸载；卸载完成后将自动进入 BtUnlock v${APPVER} 安装向导。"
-    Pop $CleanStatus
-    SendMessage $CleanStatus ${WM_SETFONT} $FontSmall 0
-    SetCtlColors $CleanStatus 111827 transparent
-    ${NSD_CreateLabel} 0 78u 100% 18u "本阶段只执行卸载，不会安装任何文件；$\r$\n新版安装完成后需要重新授权设备并保存登录密码。"
-    Pop $CleanHint
-    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
-    SetCtlColors $CleanHint 6B7280 transparent
 
-    ; 实时卸载进度区：与安装页一致的平滑进度条 + 语义色状态
-    ${NSD_CreateLabel} 0 100u 235u 10u "准备卸载旧版 BtUnlock…"
+    ; 实时卸载进度区
+    ${NSD_CreateLabel} 0 48u 235u 11u "准备卸载…"
     Pop $CleanStepLabel
     SendMessage $CleanStepLabel ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanStepLabel 0369A1 transparent
-    ${NSD_CreateLabel} 240u 100u 60u 10u "0%"
+    ${NSD_CreateLabel} 240u 48u 60u 11u "0%"
     Pop $CleanPctLabel
     ${NSD_AddStyle} $CleanPctLabel ${SS_RIGHT}
     SendMessage $CleanPctLabel ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanPctLabel 0369A1 transparent
-    ${NSD_CreateProgressBar} 0 112u 100% 10u ""
+    ${NSD_CreateProgressBar} 0 62u 100% 12u ""
     Pop $CleanProgress
     ${NSD_AddStyle} $CleanProgress 0x1 ; PBS_SMOOTH
     ${NSD_ProgressBar_SetRange32} $CleanProgress 0 100
     ${NSD_ProgressBar_SetPos} $CleanProgress 0
+    ${NSD_CreateLabel} 0 78u 100% 10u "请稍候…"
+    Pop $CleanHint
+    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
+    SetCtlColors $CleanHint 6B7280 transparent
     nsDialogs::Show
 FunctionEnd
 
@@ -485,7 +509,7 @@ Function PageCleanReinstallLeave
     EnableWindow $0 1
     GetDlgItem $0 $HWNDPARENT 3
     EnableWindow $0 1
-    MessageBox MB_OK|MB_ICONINFORMATION "旧版 BtUnlock 与全部数据已清除。$\r$\n接下来将安装 BtUnlock v${APPVER}。"
+    MessageBox MB_OK|MB_ICONINFORMATION "旧版已清除，接下来安装 v${APPVER}。"
 FunctionEnd
 
 ; 仅卸载：全程只显示卸载文案，完成后直接退出，不会出现任何安装页面
@@ -495,7 +519,7 @@ Function PageUninstallOnly
     ${EndIf}
 
     SendMessage $HWNDPARENT ${WM_SETTEXT} 0 "STR:BtUnlock ${APPVER} 卸载向导"
-    !insertmacro MUI_HEADER_TEXT "卸载 BtUnlock" "彻底移除程序、组件与全部数据"
+    !insertmacro MUI_HEADER_TEXT "卸载 BtUnlock" "移除程序与全部数据"
 
     nsDialogs::Create 1018
     Pop $CleanDialog
@@ -511,40 +535,40 @@ Function PageUninstallOnly
     ${Else}
         StrCpy $0 "v$InstalledVersion"
     ${EndIf}
-    ${NSD_CreateBitmap} 0 0 44 44 ""
+    ${NSD_CreateBitmap} 0 0 48 48 ""
     Pop $1
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\icon-uninstall.bmp" $BmpHandle
-    ${NSD_CreateLabel} 30u 0 270u 24u "即将彻底卸载 BtUnlock $0$\r$\n并从这台电脑清除全部相关数据。"
+    ${NSD_CreateLabel} 34u 2u 246u 11u "卸载 BtUnlock $0"
     Pop $CleanTitle
     SendMessage $CleanTitle ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanTitle 111827 transparent
-    ${NSD_CreateLabel} 0 27u 100% 1 ""
+    ${NSD_CreateLabel} 34u 15u 246u 11u "移除程序、组件与全部数据"
+    Pop $2
+    SendMessage $2 ${WM_SETFONT} $FontSmall 0
+    SetCtlColors $2 6B7280 transparent
+    ${NSD_CreateLabel} 0 36u 100% 1 ""
     Pop $2
     SetCtlColors $2 FFFFFF E9EDF3
-    ${NSD_CreateLabel} 30u 31u 270u 44u "卸载内容：停止后台监控与客户端进程、删除开机任务、移除锁屏解锁组件、$\r$\n清除已保存的 Windows 密码、授权设备、设置与日志、删除快捷方式与程序文件。$\r$\n$\r$\n点击 [卸载(U)] 开始；本流程不会安装新版 BtUnlock。"
-    Pop $CleanStatus
-    SendMessage $CleanStatus ${WM_SETFONT} $FontSmall 0
-    SetCtlColors $CleanStatus 111827 transparent
-    ${NSD_CreateLabel} 0 78u 100% 12u "卸载完成后将显示结果提示并自动退出。"
-    Pop $CleanHint
-    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
-    SetCtlColors $CleanHint 6B7280 transparent
 
     ; 实时卸载进度区：红色语义色对应「移除 / 卸载」
-    ${NSD_CreateLabel} 0 96u 235u 10u "准备卸载 BtUnlock…"
+    ${NSD_CreateLabel} 0 48u 235u 11u "准备卸载…"
     Pop $CleanStepLabel
     SendMessage $CleanStepLabel ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanStepLabel DC2626 transparent
-    ${NSD_CreateLabel} 240u 96u 60u 10u "0%"
+    ${NSD_CreateLabel} 240u 48u 60u 11u "0%"
     Pop $CleanPctLabel
     ${NSD_AddStyle} $CleanPctLabel ${SS_RIGHT}
     SendMessage $CleanPctLabel ${WM_SETFONT} $FontBold 0
     SetCtlColors $CleanPctLabel DC2626 transparent
-    ${NSD_CreateProgressBar} 0 108u 100% 10u ""
+    ${NSD_CreateProgressBar} 0 62u 100% 12u ""
     Pop $CleanProgress
     ${NSD_AddStyle} $CleanProgress 0x1 ; PBS_SMOOTH
     ${NSD_ProgressBar_SetRange32} $CleanProgress 0 100
     ${NSD_ProgressBar_SetPos} $CleanProgress 0
+    ${NSD_CreateLabel} 0 78u 100% 10u "请稍候…"
+    Pop $CleanHint
+    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
+    SetCtlColors $CleanHint 6B7280 transparent
     nsDialogs::Show
 FunctionEnd
 
@@ -564,7 +588,7 @@ Function PageUninstallOnlyLeave
     EnableWindow $0 1
     GetDlgItem $0 $HWNDPARENT 3
     EnableWindow $0 1
-    MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已彻底卸载：后台服务、锁屏解锁组件、已保存密码、授权设备、设置、快捷方式与程序文件均已清除。$\r$\n$\r$\n开源项目地址：${PROJECT_URL}"
+    MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已卸载。"
     Quit
 FunctionEnd
 
@@ -575,7 +599,7 @@ Function CleanExistingInstallation
     SetRegView 64
 
     ; 仅更新进度条与状态文字，不改变下方任何清理命令及其执行顺序
-    Push "正在停止后台任务与进程…"
+    Push "停止后台进程…"
     Push 8
     Call CleanProgressStep
 
@@ -589,7 +613,7 @@ Function CleanExistingInstallation
     nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
     System::Call 'kernel32::Sleep(i 600)'
 
-    Push "正在卸载客户端与锁屏解锁组件…"
+    Push "移除锁屏组件…"
     Push 24
     Call CleanProgressStep
 
@@ -598,7 +622,7 @@ Function CleanExistingInstallation
         ExecWait '"$DetectedInstallDir\BtUnlock.exe" --uninstall --silent'
     skip_app_clean:
 
-    Push "正在清理系统组件登记…"
+    Push "清理系统登记…"
     Push 48
     Call CleanProgressStep
 
@@ -606,7 +630,7 @@ Function CleanExistingInstallation
     nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
     nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
 
-    Push "正在清除数据与日志…"
+    Push "清除数据与日志…"
     Push 64
     Call CleanProgressStep
 
@@ -619,7 +643,7 @@ Function CleanExistingInstallation
     RMDir "$SMPROGRAMS\BtUnlock"
     Delete "$DESKTOP\BtUnlock.lnk"
 
-    Push "正在删除旧程序文件…"
+    Push "删除程序文件…"
     Push 84
     Call CleanProgressStep
 
@@ -634,12 +658,12 @@ Function CleanExistingInstallation
     DeleteRegKey HKLM "SOFTWARE\WOW6432Node\BtUnlock"
     System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 
-    Push "旧版与全部数据已清除"
+    Push "卸载完成"
     Push 100
     Call CleanProgressStep
 FunctionEnd
 
-Section "BtUnlock 主程序、锁屏解锁组件与后台监控" SecMain
+Section "安装 BtUnlock" SecMain
     SectionIn RO
     SetShellVarContext all
 
