@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>3.1.7</Version>
+    <Version>3.1.8</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>

@@ -473,13 +473,11 @@ public sealed class BluetoothMonitor : IDisposable
             var rssi = info?.Rssi ?? -127;
             DateTime lastSeen = info?.LastSeen ?? DateTime.MinValue;
 
-            // 一手信号必须先于证据窗口计算：只有真实观测（BLE 广播 / 经典查询命中 / 有效 RSSI）
-            // 才能刷新时间戳。缓存型链路状态、状态机结论都不得刷新它，否则会形成自证循环
+            // 一手实时证据先于证据窗口计算。允许刷新 _lastAnySignalAt 的只有三类真实观测：
+            // 授权设备 BLE 广播、有效 RSSI 采样、BluetoothGetDeviceInfo 实测的当前 ACL 连接。
+            // 状态机结论与经典查询返回的设备容器缓存一律不得刷新，避免自证循环。
             bool signalFresh = rssi > -127 && (now - lastSeen).TotalSeconds <= 10;
             if (signalFresh) _lastAnySignalAt = now;
-            // fConnected 与 SDP 探测结果可能来自 Windows 蓝牙栈注册表 / WinRT 缓存，
-            // 手机关掉蓝牙后仍会长时间保持 true；必须配合该窗口内的一手信号才可作为在场证据。
-            bool evidenceFresh = (now - _lastAnySignalAt).TotalSeconds <= Math.Max(2, _cfg.FreshEvidenceWindowSec);
 
             // 实时同步配对状态与设备类别（授权时可能尚未配对，之后在系统蓝牙里配对成功）
             if (info != null)
@@ -492,15 +490,19 @@ public sealed class BluetoothMonitor : IDisposable
                 }
             }
 
-            // 实时刷新该设备的链路连接状态；容忍 Win32 偶发瞬态 false（3 秒），防止误锁
+            // 实时刷新该设备的链路连接状态；容忍 Win32 偶发瞬态 false，防止误锁
             bool connected = info?.Connected == true;
             if (info != null && (dev.IsPaired || info.Paired))
             {
                 var fresh = Win32Bluetooth.RefreshDevice(info.BluetoothAddress);
                 if (fresh != null) connected = fresh.Value.Connected;
             }
-            // 缓存型 fConnected 每轮都可能为 true，只有窗口内真有一手信号时才允许续期，
-            // 否则手机蓝牙关闭后 linkLive 会被缓存状态无限续命
+            // 实测到授权手机当前链路连通，属于一手实时证据：已连接但静止的手机可能不再发广播，
+            // 2.0 正是以该链路状态判定在场、手机关蓝牙后及时判离开。
+            // 这里每轮由 Win32 实测刷新，不是状态机自证；手机蓝牙关闭后 fConnected 归零，
+            // 本行立即停止执行，证据窗口与锁屏组件时间戳随之自然过期。
+            if (connected) _lastAnySignalAt = now;
+            bool evidenceFresh = (now - _lastAnySignalAt).TotalSeconds <= Math.Max(2, _cfg.FreshEvidenceWindowSec);
             if (connected && evidenceFresh) _lastConnectedAt[key] = now;
             bool linkLive = connected || (now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds <= _cfg.LinkGraceSec;
             if (linkLive) linked = true;
@@ -519,7 +521,7 @@ public sealed class BluetoothMonitor : IDisposable
 
             // 明确在场：严格模式必须先通过 Windows 配对校验，再结合真实链路 / 重连 / 强信号判断；
             // 未配对设备即使伪造授权 MAC 与强广播也不能被认定为授权手机在场。
-            // 所有分支都受 evidenceFresh 约束（只由 BLE 广播 / 有效 RSSI 刷新），
+            // 所有分支都受 evidenceFresh 约束（只由 BLE 广播 / 有效 RSSI / 实测链路连通刷新），
             // 手机蓝牙关闭后不再有任何缓存型状态能把自己续成「在场」。
             bool fastConfirm = _sessionLocked && freshBle;
             bool confirmed = pairedOk && evidenceFresh && (linkLive || pokeFresh || strongSignal ||
@@ -714,15 +716,8 @@ public sealed class BluetoothMonitor : IDisposable
             // 严格模式下未配对设备的广播不能作为「仍在附近」的复核依据
             if (_cfg.StrictPairedOnly && !pairedOk) continue;
 
-            // 该设备必须真的在射频层出现过：新鲜 BLE 广播，或本轮采样的有效 RSSI。
-            // 没有这一条，Windows 设备容器缓存 / fConnected / WinRT 缓存服务列表
-            // 会在手机蓝牙已关闭时把「锁屏前复核」变成永不锁屏。
-            bool liveRadio = (_bleSignals.TryGetValue(DeviceKeyExt.AuthMacFormat(key), out var sig) &&
-                              (now - sig.Seen).TotalSeconds <= 3.5 && sig.Rssi >= _cfg.LockRssiThreshold) ||
-                             (info != null && info.Rssi > -127 &&
-                              (now - info.LastSeen).TotalSeconds <= 3.5 && info.Rssi >= _cfg.LockRssiThreshold);
-            if (!liveRadio) continue;
-
+            // 静止的已连接手机可能已不再发送广播，但实测 fConnected / 连接宽限仍证明它在场；
+            // 手机蓝牙关闭后两者一起消失，开头的一手证据窗口也会随即过期，不会取消自动锁屏。
             if (_pokeOk.TryGetValue(key, out var pokeAt) && (now - pokeAt).TotalSeconds <= 8)
                 return true;
             if ((now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds <= _cfg.LinkGraceSec)
@@ -736,6 +731,13 @@ public sealed class BluetoothMonitor : IDisposable
                 }
                 catch { }
             }
+            // 新鲜 BLE 广播 / 有效 RSSI 同样可作为「仍在附近」的实时复核依据
+            if (_bleSignals.TryGetValue(DeviceKeyExt.AuthMacFormat(key), out var sig) &&
+                (now - sig.Seen).TotalSeconds <= 3.5 && sig.Rssi >= _cfg.LockRssiThreshold)
+                return true;
+            if (info != null && info.Rssi > -127 &&
+                (now - info.LastSeen).TotalSeconds <= 3.5 && info.Rssi >= _cfg.LockRssiThreshold)
+                return true;
         }
         return false;
     }
