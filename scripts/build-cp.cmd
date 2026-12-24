@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-setlocal
+setlocal EnableDelayedExpansion
 echo ============================================================
 echo  BtUnlock 凭据提供程序 DLL 编译脚本
 echo  要求：Visual Studio 2022 Build Tools + C++ 桌面开发 + Windows 11 SDK
@@ -16,7 +16,7 @@ set "OUTDIR=%~dp0..\publish"
 if not exist "%OUTDIR%" mkdir "%OUTDIR%"
 
 if defined VSDIR (
-    call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" >nul
+    call "!VSDIR!\VC\Auxiliary\Build\vcvars64.bat" >nul
     if errorlevel 1 (
         echo [错误] 初始化 MSVC x64 环境失败
         pause
@@ -26,11 +26,14 @@ if defined VSDIR (
     cl /nologo /EHsc /std:c++17 /O2 /utf-8 /DUNICODE /D_UNICODE /LD ^
        BtUnlockCp.cpp BtUnlockCp.def ^
        /link /OUT:"%OUTDIR%\BtUnlockCp.dll" advapi32.lib shlwapi.lib ole32.lib user32.lib gdi32.lib crypt32.lib windowscodecs.lib
-    set "RC=%ERRORLEVEL%"
+    set "RC=!ERRORLEVEL!"
     popd
 ) else (
     set "ZIG="
-    where zig.exe >nul 2>&1 && set "ZIG=zig.exe"
+    if exist "%~dp0..\tools\zig\zig-windows-x86_64-0.13.0\zig.exe" set "ZIG=%~dp0..\tools\zig\zig-windows-x86_64-0.13.0\zig.exe"
+    if not defined ZIG (
+        where zig.exe >nul 2>&1 && set "ZIG=zig.exe"
+    )
     if not defined ZIG (
         for /d %%Z in ("%TEMP%\zig\zig-windows-x86_64-*") do (
             if exist "%%~Z\zig.exe" set "ZIG=%%~Z\zig.exe"
@@ -49,19 +52,19 @@ if defined VSDIR (
         pause
         exit /b 1
     )
-    echo [信息] 使用便携编译器：%ZIG%
+    echo [信息] 使用便携编译器：!ZIG!
     pushd "%SRCDIR%"
-    "%ZIG%" c++ -target x86_64-windows-gnu -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_CRT_SECURE_NO_WARNINGS ^
+    "!ZIG!" c++ -target x86_64-windows-gnu -std=c++17 -O2 -shared -DUNICODE -D_UNICODE -DWIN32 -D_CRT_SECURE_NO_WARNINGS ^
        BtUnlockCp.cpp BtUnlockCp.def -o "%OUTDIR%\BtUnlockCp.dll" ^
        -lkernel32 -ladvapi32 -luser32 -lgdi32 -lole32 -loleaut32 -lcrypt32 -lshlwapi -lwindowscodecs
-    set "RC=%ERRORLEVEL%"
+    set "RC=!ERRORLEVEL!"
     popd
 )
 
-if "%RC%" NEQ "0" (
-    echo [错误] 编译失败，错误码 %RC%
+if "!RC!" NEQ "0" (
+    echo [错误] 编译失败，错误码 !RC!
     pause
-    exit /b %RC%
+    exit /b !RC!
 )
 
 echo.
