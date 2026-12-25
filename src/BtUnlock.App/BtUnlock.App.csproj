@@ -18,6 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Core\PresenceStateMachine.cs" />
+    <Compile Include="..\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="Core\ReconnectTextDebouncer.cs" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />

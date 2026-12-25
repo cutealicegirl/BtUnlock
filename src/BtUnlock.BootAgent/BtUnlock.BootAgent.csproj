@@ -18,6 +18,7 @@
     <Compile Include="..\BtUnlock.App\Services\PresenceStore.cs" Link="Shared\Services\PresenceStore.cs" />
     <Compile Include="..\BtUnlock.App\Services\AgentStateStore.cs" Link="Shared\Services\AgentStateStore.cs" />
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Shared\Core\PresenceStateMachine.cs" />
+    <Compile Include="..\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="Shared\Core\ReconnectTextDebouncer.cs" />
     <Compile Include="..\BtUnlock.App\Services\Win32Bluetooth.cs" Link="Shared\Services\Win32Bluetooth.cs" />
     <Compile Include="..\BtUnlock.App\Services\Dpapi.cs" Link="Shared\Services\Dpapi.cs" />
     <Compile Include="..\BtUnlock.App\Services\SecureAcl.cs" Link="Shared\Services\SecureAcl.cs" />

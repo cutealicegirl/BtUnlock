@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\BtUnlock.Core\PresenceStateMachine.cs" Link="PresenceStateMachine.cs" />
+    <Compile Include="..\..\src\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="ReconnectTextDebouncer.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />

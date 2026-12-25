@@ -123,7 +123,7 @@ public static class PresenceStateMachine
                             d.BleRssi >= p.UnlockRssiThreshold;
 
             // 仅真实一手观测刷新证据时间戳：RequireConnectedLink 下必须是实测的配对+连接；
-            // 旧模式下才允许有效 RSSI / 广播续期。状态机结论永不刷新该时间戳，避免自证循环。
+            // 旧模式下才允许有效 RSSI / 广播续期。状态机结论与链路宽限永不刷新该时间戳，避免自证循环。
             if (p.RequireConnectedLink)
             {
                 if (pairedOk && d.Connected)
@@ -140,9 +140,18 @@ public static class PresenceStateMachine
                 lastSignal = now;
             }
 
+            // 链路宽限（仅 RequireConnectedLink）：已配对设备在最后一次实测连接后
+            // LinkGraceSec 内仍视为在场。蓝牙无线电关闭、检测暂停（调用方直接复位状态机）
+            // 或取消授权（仅遍历 Authorized 观测）时立即失效。
+            int graceSec = Math.Max(0, p.LinkGraceSec);
+            bool linkGraceOk = p.RequireConnectedLink && pairedOk && !d.Connected &&
+                               d.LastConnectedAt.HasValue &&
+                               d.LastConnectedAt.Value <= now &&
+                               (now - d.LastConnectedAt.Value).TotalSeconds <= graceSec;
+
             bool evidenceFresh = lastSignal != default && (now - lastSignal).TotalSeconds <= freshWindow;
             bool connected = p.RequireConnectedLink
-                ? connectedNow.Contains(d.Key)
+                ? (connectedNow.Contains(d.Key) || linkGraceOk)
                 : d.Connected || (d.LastConnectedAt.HasValue &&
                                   (now - d.LastConnectedAt.Value).TotalSeconds <= Math.Max(0, p.LinkGraceSec));
             bool pokeFresh = !p.RequireConnectedLink && d.PokeOkAt.HasValue &&
@@ -154,8 +163,9 @@ public static class PresenceStateMachine
             bool inHysteresis;
             if (p.RequireConnectedLink)
             {
-                // 新策略：实测配对 + 实测 ACL 连通是唯一在场判据；BLE 广播只触发上层复检。
-                isConfirmed = pairedOk && connected && evidenceFresh;
+                // 新策略：实测配对 + 实测 ACL 连通（或 6 秒内最近一次实测连接的宽限）才判在场；
+                // BLE 广播只触发上层复检，宽限期不刷新 LastAnySignalAt。
+                isConfirmed = pairedOk && (connectedNow.Contains(d.Key) ? evidenceFresh : linkGraceOk);
                 inHysteresis = false;
             }
             else
@@ -267,4 +277,23 @@ public static class PresenceStateMachine
         return new PresenceMachineResult(next, confirmed, weakNearby, shouldLock, true,
             state == PresenceState.Present ? bestKey : "", bestRssi, true);
     }
+
+    /// <summary>
+    /// 异步探测失败时累加重连尝试次数。计数只存在于 PresenceMachineState，
+    /// 由调用方在锁内基于最新状态做函数式更新，不再被每轮轮询的 Step 覆盖。
+    /// 非重连阶段到达的迟到回调直接忽略，避免污染下一次重连周期。
+    /// </summary>
+    public static PresenceMachineState RecordReconnectAttempt(PresenceMachineState state, DateTime now)
+    {
+        if (state.State != PresenceState.Present || !state.Reconnecting) return state;
+        return state with
+        {
+            ReconnectAttempts = state.ReconnectAttempts + 1,
+            ReconnectStartedAt = state.ReconnectStartedAt == default ? now : state.ReconnectStartedAt
+        };
+    }
+
+    /// <summary>探测成功或连接恢复时清零重连尝试次数。</summary>
+    public static PresenceMachineState ResetReconnectAttempts(PresenceMachineState state) =>
+        state with { ReconnectAttempts = 0 };
 }
