@@ -1209,8 +1209,10 @@ public:
             m_deniedTick.store(now);
             m_deniedLogged.store(true);
             CpLog("Unlock link clicked: not ready (ready=%d), show hint only", (int)m_ready.load());
-            // 仅状态文案变化，用 SetFieldString 局部刷新，避免重新枚举磁贴
-            if (m_pCred) m_pCred->UpdateStatusText(ComputeStatusText());
+            // 拒绝提示必须可靠刷新静态状态行：走一次重新枚举并同步签名，避免 SetFieldString 不重绘
+            m_lastEnumSig.store(ComputeEnumSig());
+            if (m_pCred) m_pCred->CacheStatusText(ComputeStatusText());
+            NotifyCredentialsChanged();
             return;
         }
         m_deniedTick.store(0);
@@ -1219,14 +1221,30 @@ public:
         if (HasEvents())
         {
             // 自动提交确实需要重新枚举；先同步枚举签名避免 worker 再重复触发一次
-            m_lastEnumSig.store((ShouldAutoLogonNow() ? 1u : 0u) |
-                                (m_visible.load() ? 2u : 0u) |
-                                (m_detectionPaused.load() ? 4u : 0u) |
-                                (m_radioOff.load() ? 8u : 0u));
+            m_lastEnumSig.store(ComputeEnumSig());
             if (m_pCred) m_pCred->CacheStatusText(ComputeStatusText());
             NotifyCredentialsChanged();
         }
         else m_submitRequested.store(false);
+    }
+    /// <summary>
+    /// 影响状态行或磁贴/按钮渲染的离散状态签名。
+    /// 只有这些状态发生边沿变化时才重新枚举；稳定期间仍由 SetFieldString 做局部文字刷新，避免频繁重建磁贴。
+    /// </summary>
+    uint32_t ComputeEnumSig() const
+    {
+        ULONGLONG now = GetTickCount64();
+        bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
+        bool denied = m_deniedTick.load() != 0 && (now - m_deniedTick.load() < kDeniedShowMs);
+        return (ShouldAutoLogonNow() ? 1u : 0u) |
+               (m_visible.load() ? 2u : 0u) |
+               (m_detectionPaused.load() ? 4u : 0u) |
+               (m_radioOff.load() ? 8u : 0u) |
+               (m_ready.load() ? 16u : 0u) |
+               (m_reconnectTextVisible.load() ? 32u : 0u) |
+               (m_autoSubmit.load() ? 64u : 0u) |
+               (inCooldown ? 128u : 0u) |
+               (denied ? 256u : 0u);
     }
     std::wstring ComputeStatusText() const
     {
@@ -1404,12 +1422,9 @@ private:
             CpLog("Unlock denied hint expired");
         }
         m_ready.store(ready);
-        // 仅当影响 GetCredentialCount(pbAutoLogonWithDefault) 或磁贴标题（paused/radioOff）时才重新枚举；
-        // 纯状态行文案变化用 SetFieldString 局部更新，避免锁屏界面反复重建磁贴导致闪烁。
-        uint32_t enumSig = (ShouldAutoLogonNow() ? 1u : 0u) |
-                           (m_visible.load() ? 2u : 0u) |
-                           (paused ? 4u : 0u) |
-                           (radioOff ? 8u : 0u);
+        // 可解锁状态切换（ready/去抖重连文案/冷却与拒绝提示边沿）必须重新枚举，
+        // 保证 LogonUI 立即重绘静态状态行；状态稳定期间仍走 SetFieldString 局部更新避免闪烁。
+        uint32_t enumSig = ComputeEnumSig();
         std::wstring status = ComputeStatusText();
         if (enumSig != m_lastEnumSig.exchange(enumSig))
         {
@@ -1435,8 +1450,8 @@ private:
             CpLog("worker thread started");
             while (!m_stop.load())
             {
-                // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁的等待
-                std::this_thread::sleep_for(std::chrono::milliseconds(400));
+                // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁与状态文案更新的等待
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
                 try { Evaluate(); }
                 catch (...)
                 {

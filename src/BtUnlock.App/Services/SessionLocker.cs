@@ -15,6 +15,7 @@ public static class SessionLocker
     private const int SecurityImpersonation = 2;
     private const int TokenPrimary = 1;
     private const uint CREATE_NO_WINDOW = 0x08000000;
+    private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const int UOI_NAME = 2;
     private static DateTime _lastInteractiveLockRequest = DateTime.MinValue;
 
@@ -261,6 +262,74 @@ public static class SessionLocker
         }
     }
 
+    /// <summary>
+    /// 以 SYSTEM 身份在已登录的交互用户会话中启动隐藏子进程（如离场预警托盘气泡）。
+    /// 仅投递到未锁屏的 Active 会话；与桌面客户端是否运行无关。
+    /// </summary>
+    public static bool LaunchInUserSession(string exePath, string arguments, Logger? log = null)
+    {
+        foreach (int sid in GetTargetSessions())
+        {
+            if (IsLogonUiRunningIn(sid)) continue; // 已锁屏，无需桌面气泡
+            if (LaunchInSession(sid, exePath, arguments, log)) return true;
+        }
+        return false;
+    }
+
+    private static bool LaunchInSession(int sessionId, string exePath, string arguments, Logger? log)
+    {
+        if (!WTSQueryUserToken((uint)sessionId, out IntPtr userToken))
+        {
+            log?.Warn($"WTSQueryUserToken(session={sessionId}) 失败 err={Marshal.GetLastWin32Error()}");
+            return false;
+        }
+
+        IntPtr primaryToken = IntPtr.Zero;
+        IntPtr env = IntPtr.Zero;
+        try
+        {
+            if (!DuplicateTokenEx(userToken, TOKEN_ALL_ACCESS, IntPtr.Zero,
+                    SecurityImpersonation, TokenPrimary, out primaryToken))
+            {
+                log?.Warn($"DuplicateTokenEx 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+            if (!CreateEnvironmentBlock(out env, primaryToken, false))
+            {
+                log?.Warn($"CreateEnvironmentBlock 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+
+            string cmdLine = $"\"{exePath}\" {arguments}";
+            var si = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = @"winsta0\default"
+            };
+            if (!CreateProcessAsUserW(primaryToken, exePath, cmdLine,
+                    IntPtr.Zero, IntPtr.Zero, false, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    env, null, ref si, out PROCESS_INFORMATION pi))
+            {
+                log?.Warn($"CreateProcessAsUser(session={sessionId}) 启动通知失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+            if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"向会话 {sessionId} 投递通知异常：{ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+            if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
+            CloseHandle(userToken);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct WTS_SESSION_INFO
     {
@@ -323,6 +392,12 @@ public static class SessionLocker
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool CreateEnvironmentBlock(out IntPtr lpEnvironment, IntPtr hToken, bool bInherit);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    private static extern bool DestroyEnvironmentBlock(IntPtr lpEnvironment);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
