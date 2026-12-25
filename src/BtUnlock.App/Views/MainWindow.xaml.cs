@@ -1301,24 +1301,22 @@ public partial class MainWindow : Window
         }
         bool reconnecting = App.Monitor.UiReconnecting;
         bool departing = App.Monitor.UiDepartureWarning;
+        // 当前状态只表达「设备在场 / 离场 / 预警」本身，不与「自动解锁整体就绪」混为一谈：
+        // 就绪度由下方「自动解锁」徽章单独承担，避免「设备在附近，已解锁」被涂成红色矛盾色。
         string stateKey = radioOff ? "StateError"
-            : paused ? "StateWarn"
-            : !ready ? "StateError"
-            : departing ? "StateWarn"
-            : reconnecting ? "StateInfo"
+            : paused || departing ? "StateWarn"
+            : reconnecting || st == PresenceState.Absent ? "StateInfo"
             : st == PresenceState.Present ? "StateOk" : "StateWarn";
-        // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/缺失
+        // 图标使用固定静态四色：绿=正常/在场、蓝=检测中/信息、黄=检测关闭/即将锁定、红=异常/缺失
         string iconKey = radioOff ? "IconError"
-            : paused ? "IconPaused"
-            : !ready ? "IconError"
-            : departing ? "IconInfo"
-            : reconnecting ? "IconInfo"
+            : paused || departing ? "IconPaused"
+            : reconnecting || st == PresenceState.Absent ? "IconInfo"
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
-        // 同一状态卡片内按功能分层：状态标题随状态变色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
+        // 同一状态卡片内按功能分层：主标题与圆点同色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
         SetStateBrush(StatusDetail, radioOff ? "StateError" : paused || departing ? "StateWarn"
-            : st == PresenceState.Absent ? "StateMuted" : "StateInfo");
+            : "StateMuted");
         StatusTitle.Text = radioOff ? L.Get("status_radio_off")
             : paused ? L.Get("status_paused_alert")
             : departing ? L.Get("status_departing")
