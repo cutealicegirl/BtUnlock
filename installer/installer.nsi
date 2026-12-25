@@ -854,9 +854,31 @@ Section "安装 BtUnlock" SecMain
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
 
     ; 5. 数据目录与权限：仅 SYSTEM 与 Administrators，禁用继承、清除旧 ACL，所有者 Administrators
+    ; 授权与 /setowner 拆成两条命令并分别检查返回值，任一失败立即中止安装（fail-closed）
     DetailPrint "正在收紧数据目录权限…"
     CreateDirectory "$APPDATA\BtUnlock"
-    nsExec::ExecToLog 'icacls "$APPDATA\BtUnlock" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F /setowner *S-1-5-32-544 /T /Q'
+    nsExec::ExecToStack 'icacls "$APPDATA\BtUnlock" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F /T /Q'
+    Pop $1
+    Pop $2
+    Push "acl grant rc=$1 out=$2"
+    Call FileWriteSetupLog
+    StrCmp $1 "0" 0 acl_grant_failed
+    nsExec::ExecToStack 'icacls "$APPDATA\BtUnlock" /setowner *S-1-5-32-544 /T /Q'
+    Pop $1
+    Pop $2
+    Push "acl setowner rc=$1 out=$2"
+    Call FileWriteSetupLog
+    StrCmp $1 "0" 0 acl_owner_failed
+    Goto acl_done
+acl_grant_failed:
+    DetailPrint "数据目录授权失败（icacls 退出码 $1）"
+    MessageBox MB_OK|MB_ICONSTOP "无法为数据目录设置 SYSTEM / Administrators 权限（退出码 $1）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    Abort
+acl_owner_failed:
+    DetailPrint "数据目录所有者设置失败（icacls 退出码 $1）"
+    MessageBox MB_OK|MB_ICONSTOP "无法将数据目录所有者设为 Administrators（退出码 $1）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    Abort
+acl_done:
 
     ; 6. 注册开机后台监控计划任务（SYSTEM、开机触发、无时长限制）
     ; 任务 XML 放在受保护的安装目录，避免用户可写的临时目录被替换后提权导入
