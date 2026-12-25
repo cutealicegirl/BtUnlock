@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "6.2.0"
+!define APPVER "6.2.1"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -26,7 +26,7 @@ SetCompressor /SOLID lzma
 ; 64 MB 字典在 solid LZMA 下进一步压缩自包含运行时，安装期内存开销可控
 SetCompressorDictSize 64
 
-VIProductVersion "6.2.0.0"
+VIProductVersion "6.2.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -177,36 +177,19 @@ Function InitInstallerUi
     System::Call 'gdi32::GetDeviceCaps(i$1, i88)i.r0'
     System::Call 'user32::ReleaseDC(i0, i$1)'
     StrCpy $UiDpi $0
-    IntOp $0 14 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontTitle "Microsoft YaHei UI" $0 700
-    IntOp $0 12 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontBody  "Microsoft YaHei UI" $0 400
-    IntOp $0 11 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontSmall "Microsoft YaHei UI" $0 400
-    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
-    IntOp $0 9 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
-    ; 进度页文件枚举详情列表（1016）比状态行再小一号，随 DPI 缩放
-    IntOp $0 8 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontDetail "Microsoft YaHei UI" $0 400
-    IntOp $0 12 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontBold  "Microsoft YaHei UI" $0 700
+    ; NSIS CreateFont 的高度参数已是「磅值」，内部会按系统 DPI 换算为像素；
+    ; 这里绝不能再乘 UiDpi/96，否则高 DPI 下字体被二次放大。
+    CreateFont $FontTitle  "Microsoft YaHei UI" 14 700
+    CreateFont $FontBody   "Microsoft YaHei UI" 12 400
+    CreateFont $FontSmall  "Microsoft YaHei UI" 11 400
+    ; 安装/卸载进度页状态行（1006）与文件枚举详情列表（1016）采用通行小字号
+    CreateFont $FontStatus "Microsoft YaHei UI" 8 400
+    CreateFont $FontDetail "Microsoft YaHei UI" 7 400
+    CreateFont $FontBold   "Microsoft YaHei UI" 12 700
     ; 「选择操作」页专用小字号，配合更高的控件高度避免高 DPI 下裁切或拥挤
-    IntOp $0 11 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontModeTitle "Microsoft YaHei UI" $0 700
-    IntOp $0 9 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontModeBody  "Microsoft YaHei UI" $0 400
-    IntOp $0 9 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontModeSmall "Microsoft YaHei UI" $0 400
+    CreateFont $FontModeTitle "Microsoft YaHei UI" 11 700
+    CreateFont $FontModeBody  "Microsoft YaHei UI" 9 400
+    CreateFont $FontModeSmall "Microsoft YaHei UI" 9 400
     System::Alloc 128
     Pop $MsgBuf
     GetDlgItem $0 $HWNDPARENT 1028
@@ -218,26 +201,13 @@ Function un.InitInstallerUi
     System::Call 'gdi32::GetDeviceCaps(i$1, i88)i.r0'
     System::Call 'user32::ReleaseDC(i0, i$1)'
     StrCpy $UiDpi $0
-    IntOp $0 14 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontTitle "Microsoft YaHei UI" $0 700
-    IntOp $0 12 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontBody  "Microsoft YaHei UI" $0 400
-    IntOp $0 11 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontSmall "Microsoft YaHei UI" $0 400
-    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
-    IntOp $0 9 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
-    ; 进度页文件枚举详情列表（1016）比状态行再小一号，随 DPI 缩放
-    IntOp $0 8 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontDetail "Microsoft YaHei UI" $0 400
-    IntOp $0 12 * $UiDpi
-    IntOp $0 $0 / 96
-    CreateFont $FontBold  "Microsoft YaHei UI" $0 700
+    ; 与安装向导一致：CreateFont 直接按磅值创建，由系统自动完成 DPI 换算
+    CreateFont $FontTitle  "Microsoft YaHei UI" 14 700
+    CreateFont $FontBody   "Microsoft YaHei UI" 12 400
+    CreateFont $FontSmall  "Microsoft YaHei UI" 11 400
+    CreateFont $FontStatus "Microsoft YaHei UI" 8 400
+    CreateFont $FontDetail "Microsoft YaHei UI" 7 400
+    CreateFont $FontBold   "Microsoft YaHei UI" 12 700
     GetDlgItem $0 $HWNDPARENT 1028
     ShowWindow $0 ${SW_HIDE}
 FunctionEnd
