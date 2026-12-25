@@ -1320,16 +1320,29 @@ public partial class MainWindow : Window
         // 同一状态卡片内按功能分层：主标题与圆点同色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
         SetStateBrush(StatusDetail, radioOff ? "StateError" : paused || departing ? "StateWarn"
             : "StateMuted");
+        // 提示文字随具体条件动态变化：列出真正缺失的设置项，不套用笼统文案
+        var setupMissing = new List<string>();
+        if (radioOff) setupMissing.Add(L.Get("todo_radio"));
+        if (paused) setupMissing.Add(L.Get("todo_detection_switch"));
+        if (!credOk) setupMissing.Add(L.Get("todo_cred"));
+        if (!cpOk) setupMissing.Add(L.Get("todo_cp"));
+        if (!bgOk) setupMissing.Add(L.Get("todo_bg"));
+        if (authCount == 0) setupMissing.Add(L.Get("todo_auth"));
+        if (!App.Config.AutoUnlock) setupMissing.Add(L.Get("todo_unlock_switch"));
+        string readyHint = setupMissing.Count == 0 ? L.Get("ready_yes")
+            : setupMissing.Count == 1 ? L.Fmt("ready_setup_one", setupMissing[0])
+            : L.Fmt("ready_setup_many", setupMissing.Count);
+
         StatusTitle.Text = radioOff ? L.Get("status_radio_off")
             : paused ? L.Get("status_paused_alert")
             : departing ? L.Get("status_departing")
             : reconnecting ? L.Get("status_reconnecting")
-            : st == PresenceState.Present ? L.Get("status_present")
+            : st == PresenceState.Present
+                ? (!ready ? L.Get("status_present_not_ready") : L.Get("status_present"))
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
-        StatusDetail.Text = App.Monitor.Detail;
+        StatusDetail.Text = !ready && !radioOff && !paused ? readyHint : App.Monitor.Detail;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
-        StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_off")
-            : ready ? L.Get("ready_yes") : L.Get("ready_no"));
+        StatusReady.Text = L.Fmt("status_ready", readyHint);
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
         SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn")
             : ready ? "StateOk" : "StateWarn");
