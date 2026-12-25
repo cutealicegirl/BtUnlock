@@ -162,7 +162,8 @@ public static class InstallationService
     {
         if (!IsAdmin()) return (false, "请以管理员身份运行安装");
         Directory.CreateDirectory(AppConfig.DataDir);
-        SecureAcl.ProtectDirectory(AppConfig.DataDir);
+        if (!SecureAcl.ProtectDirectory(AppConfig.DataDir))
+            return (false, "无法收紧数据目录权限，请检查 " + AppConfig.DataDir + " 的 ACL 后重试");
         var messages = new List<string>();
         // 升级/修复安装一律删除旧 cred.bin（不读取其内容），要求重新输入登录密码
         bool hadCred = CredentialService.HasCredential;

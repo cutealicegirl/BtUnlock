@@ -64,13 +64,21 @@ public partial class App : System.Windows.Application
             Shutdown();
             return;
         }
+        if (args.Contains("--protect-data-dir"))
+        {
+            // 供安装包调用：使用与密码保存闸门相同的 ACL 引擎收紧并回读核验数据目录。
+            // 不依赖 icacls /T 递归遍历（其遇到高频替换的状态文件可能报「句柄无效」）。
+            var ok = SecureAcl.EnsureDataDirectoryLockedDown(Log);
+            Shutdown(ok ? 0 : 1); // WPF Shutdown() 会重置 ExitCode，必须显式传入退出码
+            return;
+        }
         if (args.Contains("--install") || args.Contains("--elevate-install"))
         {
             var r = InstallationService.FullInstall();
             if (!silent)
                 MessageBox.Show(r.Message, "BtUnlock 安装", MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            Shutdown();
+            Shutdown(r.Ok ? 0 : 1);
             return;
         }
         if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall") || args.Contains("--uninstall-full"))

@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using System.Threading;
 using BtUnlock.Models;
 
 namespace BtUnlock.Services;
@@ -57,6 +58,7 @@ public static class SecureAcl
 
     public static bool ProtectFile(string path, Logger? log = null)
     {
+        bool ok = false;
         try
         {
             EnablePrivilege("SeTakeOwnershipPrivilege");
@@ -69,9 +71,44 @@ public static class SecureAcl
             ClearRules(fs);
             AddAllowed(fs, isDirectory: false);
             fi.SetAccessControl(fs);
-            return IsProtected(fi.FullName);
+            ok = IsProtected(fi.FullName);
         }
-        catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); return false; }
+        catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); }
+        // presence.bin / state.json 是后台代理高频原子替换的可重建状态缓存，
+        // 被占用或处于删除挂起时可能出现「句柄无效」；宁可删除过期缓存由代理重建，
+        // 也不能因单个瞬态文件阻断安装或密码保存。目录 ACL 已禁用继承且仅授权 SYSTEM/Administrators，
+        // 新建文件自动继承同一权限，锁屏组件另有 10 秒时效校验（fail-closed）。
+        if (!ok && IsTransientStateFile(path) && TryRemoveTransient(path))
+        {
+            log?.Warn("已删除无法收紧权限的瞬态状态文件：" + Path.GetFileName(path));
+            return true;
+        }
+        return ok;
+    }
+
+    private static bool IsTransientStateFile(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Equals("presence.bin", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("presence.bin.tmp", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("state.json", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("state.json.tmp", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryRemoveTransient(string path)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return true;
+                File.Delete(path);
+                if (!File.Exists(path)) return true;
+            }
+            catch { }
+            Thread.Sleep(100);
+        }
+        try { return !File.Exists(path); } catch { return false; }
     }
 
     /// <summary>写入密码前的最终闸门：先重新收紧目录与密码文件，再回读核验实际 ACL。</summary>

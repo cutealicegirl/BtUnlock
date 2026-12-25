@@ -853,12 +853,14 @@ Section "安装 BtUnlock" SecMain
     ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
     DetailPrint "正在注册凭据提供程序…"
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
+    StrCmp $0 "0" 0 install_failed
 
     ; 5. 数据目录与权限：仅 SYSTEM 与 Administrators，禁用继承、清除旧 ACL，所有者 Administrators
-    ; --install --silent 会启动后台代理，代理通过 presence.bin.tmp -> presence.bin 原子替换写状态；
-    ; 先暂停代理再收紧 ACL，避免 icacls /T 遍历撞上文件替换报「句柄无效」(退出码 6)。
-    ; 授权与 /setowner 拆成两条命令并分别检查返回值，短暂重试仅用于吸收瞬态文件竞态，
-    ; 重试后仍失败立即中止安装（fail-closed）。步骤 6 会重新创建并启动后台任务。
+    ; --install --silent 会启动后台代理，代理通过 presence.bin.tmp -> presence.bin 原子替换写状态。
+    ; icacls /T 递归遍历遇到被占用/删除挂起的状态文件会稳定报「句柄无效」(退出码 6)，
+    ; 因此改用客户端内置 SecureAcl（与密码保存闸门同源，启用 SeTakeOwnership/SeRestorePrivilege，
+    ; 并对可重建的瞬态状态文件做删除/跳过处理），收紧后回读核验；失败立即中止（fail-closed）。
+    ; 步骤 6 会重新创建并启动后台任务。
     DetailPrint "正在暂停后台服务以收紧数据目录权限…"
     nsExec::Exec 'schtasks /End /TN "BtUnlockBootMonitor"'
     nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
@@ -866,37 +868,18 @@ Section "安装 BtUnlock" SecMain
 
     DetailPrint "正在收紧数据目录权限…"
     CreateDirectory "$APPDATA\BtUnlock"
-    StrCpy $3 "3"
-acl_retry:
-    StrCpy $4 "grant"
-    nsExec::ExecToStack 'icacls "$APPDATA\BtUnlock" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F /T /Q'
-    Pop $1
-    Pop $2
-    Push "acl grant rc=$1 out=$2"
+    ExecWait '"$INSTDIR\BtUnlock.exe" --protect-data-dir --silent' $0
+    Push "protect-data-dir rc=$0"
     Call FileWriteSetupLog
-    StrCmp $1 "0" 0 acl_attempt_failed
-    StrCpy $4 "owner"
-    nsExec::ExecToStack 'icacls "$APPDATA\BtUnlock" /setowner *S-1-5-32-544 /T /Q'
-    Pop $1
-    Pop $2
-    Push "acl setowner rc=$1 out=$2"
-    Call FileWriteSetupLog
-    StrCmp $1 "0" 0 acl_attempt_failed
+    StrCmp $0 "0" 0 acl_failed
     Goto acl_done
-acl_attempt_failed:
-    IntOp $3 $3 - 1
-    StrCmp $3 0 acl_failed_dispatch
-    Sleep 400
-    Goto acl_retry
-acl_failed_dispatch:
-    StrCmp $4 "grant" acl_grant_failed acl_owner_failed
-acl_grant_failed:
-    DetailPrint "数据目录授权失败（icacls 退出码 $1）"
-    MessageBox MB_OK|MB_ICONSTOP "无法为数据目录设置 SYSTEM / Administrators 权限（退出码 $1）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+install_failed:
+    DetailPrint "凭据提供程序注册失败（退出码 $0）"
+    MessageBox MB_OK|MB_ICONSTOP "安装例程执行失败（退出码 $0），安装已中止。$\r$\n请检查 $APPDATA\BtUnlock 的 ACL 后重试。"
     Abort
-acl_owner_failed:
-    DetailPrint "数据目录所有者设置失败（icacls 退出码 $1）"
-    MessageBox MB_OK|MB_ICONSTOP "无法将数据目录所有者设为 Administrators（退出码 $1）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+acl_failed:
+    DetailPrint "数据目录权限收紧失败（退出码 $0）"
+    MessageBox MB_OK|MB_ICONSTOP "无法将数据目录权限收紧为 SYSTEM / Administrators（退出码 $0）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
     Abort
 acl_done:
 
