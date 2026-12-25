@@ -1318,21 +1318,24 @@ public partial class MainWindow : Window
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
         // 同一状态卡片内按功能分层：主标题与圆点同色，授权设备数用紫色，就绪结论用绿/琥珀
-        // 提示文字随具体条件动态变化：列出真正缺失的设置项，不套用笼统文案
+        // 提示文字随具体条件动态变化；横幅已完整说明检测关闭/蓝牙未开启时，
+        // 状态卡片不再重复列出这两项原因，由「暂不可用」统一收口
         var setupMissing = new List<string>();
-        if (radioOff) setupMissing.Add(L.Get("todo_radio"));
-        if (paused) setupMissing.Add(L.Get("todo_detection_switch"));
-        if (!credOk) setupMissing.Add(L.Get("todo_cred"));
-        if (!cpOk) setupMissing.Add(L.Get("todo_cp"));
-        if (!bgOk) setupMissing.Add(L.Get("todo_bg"));
-        if (authCount == 0) setupMissing.Add(L.Get("todo_auth"));
-        if (!App.Config.AutoUnlock) setupMissing.Add(L.Get("todo_unlock_switch"));
-        string readyHint = setupMissing.Count == 0 ? L.Get("ready_yes")
+        if (!alert)
+        {
+            if (!credOk) setupMissing.Add(L.Get("todo_cred"));
+            if (!cpOk) setupMissing.Add(L.Get("todo_cp"));
+            if (!bgOk) setupMissing.Add(L.Get("todo_bg"));
+            if (authCount == 0) setupMissing.Add(L.Get("todo_auth"));
+            if (!App.Config.AutoUnlock) setupMissing.Add(L.Get("todo_unlock_switch"));
+        }
+        string readyHint = alert ? L.Get("ready_paused")
+            : setupMissing.Count == 0 ? L.Get("ready_yes")
             : setupMissing.Count == 1 ? L.Fmt("ready_setup_one", setupMissing[0])
             : L.Fmt("ready_setup_many", setupMissing.Count);
 
-        StatusTitle.Text = radioOff ? L.Get("status_radio_off")
-            : paused ? L.Get("status_paused_alert")
+        StatusTitle.Text = radioOff ? L.Get("status_alert_radio")
+            : paused ? L.Get("status_alert_paused")
             : departing ? L.Get("status_departing")
             : reconnecting ? L.Get("status_reconnecting")
             : st == PresenceState.Present
@@ -1370,14 +1373,11 @@ public partial class MainWindow : Window
             SetStateBrush(DetectNote, "StateMuted");
         }
 
-        var missing = new List<string>();
-        if (!cpOk) missing.Add(L.Get("install_missing_item"));
-        if (!bgOk) missing.Add(L.Get("install_missing_bg"));
-        if (!credOk) missing.Add(L.Get("install_missing_cred"));
-        if (authCount == 0) missing.Add(L.Get("install_missing_auth"));
+        // 明细已在下方逐行展示，摘要只给出步数，不再重复列举同一批项目名
+        int missingCount = (cpOk ? 0 : 1) + (bgOk ? 0 : 1) + (credOk ? 0 : 1) + (authCount == 0 ? 1 : 0);
         InstallSummary.Text = ready
             ? "✔ " + L.Get("install_summary_ok")
-            : L.Fmt("install_summary_missing", missing.Count, string.Join("、", missing));
+            : L.Fmt("install_summary_missing", missingCount);
         SetStateBrush(InstallSummary, ready ? "StateOk" : "StateWarn");
         InstallDetected.Text = !inst.Installed
             ? L.Get("install_detect_none")
@@ -1405,13 +1405,13 @@ public partial class MainWindow : Window
             InstallStatus.Inlines.Add(run);
             if (i < installLines.Length - 1) InstallStatus.Inlines.Add(new LineBreak());
         }
-        RefreshTodo(cpOk, bgOk, credOk, authCount, paused);
+        RefreshTodo(cpOk, bgOk, credOk, authCount, alert);
     }
 
     private string _lastTodoSig = "";
 
     /// <summary>当前状态页：列出实现完整锁屏 / 解锁功能还差哪些设置，可一键跳转到对应页面。</summary>
-    private void RefreshTodo(bool cpOk, bool bgOk, bool credOk, int authCount, bool paused)
+    private void RefreshTodo(bool cpOk, bool bgOk, bool credOk, int authCount, bool alert)
     {
         var c = App.Config;
         var rows = new (bool Done, string Key, int Tab)[]
@@ -1421,14 +1421,16 @@ public partial class MainWindow : Window
             (credOk, "todo_cred", 2),
             (authCount > 0, "todo_auth", 1),
             (c.AutoUnlock, "todo_unlock_switch", 0),
-            (!paused, "todo_detection_switch", 0),
             (c.AutoLock, "todo_autolock_switch", 0)
         };
-        var sig = L.Language + "#" + string.Concat(rows.Select(r => r.Done ? "1" : "0"));
+        // 检测关闭 / 电脑蓝牙未开启由顶部横幅统一说明并提供恢复入口，清单不再重复同一项
+        if (!alert) rows = rows.Append((true, "todo_detection_switch", 0)).ToArray();
+        var sig = L.Language + "#" + (alert ? "A" : "N") + string.Concat(rows.Select(r => r.Done ? "1" : "0"));
         if (sig == _lastTodoSig) return;
         _lastTodoSig = sig;
         int left = rows.Count(r => !r.Done);
-        TodoCount.Text = left == 0 ? "✔ " + L.Get("todo_done") : L.Fmt("todo_remaining", left);
+        // 数量已在「自动解锁」结论中给出，这里只在全部完成时给出简洁徽标，避免同屏重复
+        TodoCount.Text = left == 0 ? "✔ " + L.Get("todo_done") : "";
         SetStateBrush(TodoCount, left == 0 ? "StateOk" : "StateWarn");
         var res = Application.Current.Resources;
         var doneBrush = res["StateOk"] as Brush ?? Brushes.Green;
