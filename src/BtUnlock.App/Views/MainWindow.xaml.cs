@@ -1300,24 +1300,28 @@ public partial class MainWindow : Window
             BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
         }
         bool reconnecting = App.Monitor.UiReconnecting;
+        bool departing = App.Monitor.UiDepartureWarning;
         string stateKey = radioOff ? "StateError"
             : paused ? "StateWarn"
             : !ready ? "StateError"
+            : departing ? "StateWarn"
             : reconnecting ? "StateInfo"
             : st == PresenceState.Present ? "StateOk" : "StateWarn";
         // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/缺失
         string iconKey = radioOff ? "IconError"
             : paused ? "IconPaused"
             : !ready ? "IconError"
+            : departing ? "IconInfo"
             : reconnecting ? "IconInfo"
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
         // 同一状态卡片内按功能分层：状态标题随状态变色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
-        SetStateBrush(StatusDetail, radioOff ? "StateError" : paused ? "StateWarn"
+        SetStateBrush(StatusDetail, radioOff ? "StateError" : paused || departing ? "StateWarn"
             : st == PresenceState.Absent ? "StateMuted" : "StateInfo");
         StatusTitle.Text = radioOff ? L.Get("status_radio_off")
             : paused ? L.Get("status_paused_alert")
+            : departing ? L.Get("status_departing")
             : reconnecting ? L.Get("status_reconnecting")
             : st == PresenceState.Present ? L.Get("status_present")
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");

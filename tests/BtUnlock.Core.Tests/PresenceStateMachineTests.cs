@@ -9,14 +9,16 @@ public sealed class PresenceStateMachineTests
 
     private static PresencePolicy Policy(bool requireConnected = true, bool enabled = true,
         bool paused = false, bool radio = true, bool autoLock = true, int absentConfirm = 2,
-        int lockGrace = 5, int cooldown = 10, int linkGrace = 6) => new(
+        int lockGrace = 5, int cooldown = 10, int linkGrace = 3,
+        int warnSec = 3, int countdownSec = 2) => new(
         Enabled: enabled, Paused: paused, AutoUnlock: true, AutoLock: autoLock,
         RadioAvailable: radio, RequireConnectedLink: requireConnected,
         StrictPairedOnly: true, UnlockRssiThreshold: -70, LockRssiThreshold: -85,
         FreshEvidenceWindowSec: 10, LinkGraceSec: linkGrace, PokeFreshSec: 12,
         PresentConfirmCount: 1, AbsentConfirmCount: absentConfirm,
         LockGraceSec: lockGrace, SignalLossTimeoutSec: 15, AutoLockCooldownSec: cooldown,
-        ReconnectRetryCount: 1, ReconnectRetryIntervalSec: 1, ProbeTimeoutMs: 1500);
+        ReconnectRetryCount: 1, ReconnectRetryIntervalSec: 1, ProbeTimeoutMs: 1500,
+        DepartureWarningSec: warnSec, LockCountdownSec: countdownSec);
 
     private static DeviceObservation Obs(bool paired = true, bool connected = true, int rssi = -55,
         bool ble = false, DateTime? bleSeen = null, DateTime? poke = null, DateTime? lastConnected = null) => new(
@@ -88,8 +90,8 @@ public sealed class PresenceStateMachineTests
         for (int sec = 0; sec <= 24; sec++)
         {
             var now = T0.AddSeconds(sec);
-            // 每 4 秒实测连通 1 秒，其余 3 秒链路瞬断，全部落在 6 秒宽限内
-            bool connected = sec % 4 == 0;
+            // 每 3 秒实测连通 1 秒，其余 2 秒链路瞬断，全部落在 3 秒宽限内
+            bool connected = sec % 3 == 0;
             if (connected) lastConnected = now;
             var obs = Obs(paired: true, connected: connected,
                 rssi: connected ? -55 : -127, lastConnected: lastConnected);
@@ -120,9 +122,9 @@ public sealed class PresenceStateMachineTests
             var now = T0.AddSeconds(sec);
             var r = PresenceStateMachine.Step(Tick(p, new[] { gone }, now), state);
             state = r.Next;
-            if (sec <= 6)
+            if (sec <= 2)
             {
-                Assert.True(r.Confirmed, $"t={sec}s should be inside 6s link grace");
+                Assert.True(r.Confirmed, $"t={sec}s should be inside 3s link grace");
                 Assert.Equal(PresenceState.Present, state.State);
                 Assert.Equal(T0, state.LastAnySignalAt);
             }
@@ -259,5 +261,95 @@ public sealed class PresenceStateMachineTests
         Assert.False(r.Confirmed);
         Assert.False(r.ShouldPresent);
         Assert.False(r.ShouldLock);
+    }
+
+    [Fact]
+    public void DepartureWarning_At3Seconds_ThenLocks2SecondsLater()
+    {
+        var p = Policy(requireConnected: true, absentConfirm: 1, lockGrace: 0, cooldown: 0);
+        var connected = Obs(paired: true, connected: true, lastConnected: T0);
+        var state = PresenceStateMachine.Step(Tick(p, new[] { connected }, T0),
+            new PresenceMachineState()).Next;
+        Assert.Equal(PresenceState.Present, state.State);
+
+        var gone = Obs(paired: true, connected: false, rssi: -127, lastConnected: T0);
+        foreach (int sec in new[] { 1, 2 })
+        {
+            var r = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(sec)), state);
+            state = r.Next;
+            Assert.False(r.DepartureWarning, $"t={sec}s should still wait");
+            Assert.False(r.ShouldLock);
+            Assert.Equal(PresenceState.Present, state.State);
+        }
+
+        foreach (int sec in new[] { 3, 4 })
+        {
+            var r = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(sec)), state);
+            state = r.Next;
+            Assert.True(r.DepartureWarning, $"t={sec}s should show departure warning");
+            Assert.False(r.ShouldLock, $"t={sec}s must wait full 2-second countdown");
+            Assert.Equal(PresenceState.Absent, state.State);
+        }
+
+        var at5 = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(5)), state);
+        Assert.True(at5.ShouldLock, "t=5s should lock after 3s + 2s");
+        Assert.False(at5.DepartureWarning);
+    }
+
+    [Fact]
+    public void DepartureWarning_CancelledWhenDeviceReturnsDuringCountdown()
+    {
+        var p = Policy(requireConnected: true, absentConfirm: 1, lockGrace: 0, cooldown: 0);
+        var connected = Obs(paired: true, connected: true);
+        var state = PresenceStateMachine.Step(Tick(p, new[] { connected }, T0),
+            new PresenceMachineState()).Next;
+        var gone = Obs(paired: true, connected: false, rssi: -127);
+
+        var at3 = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(3)), state);
+        Assert.True(at3.DepartureWarning);
+        var back = Obs(paired: true, connected: true, lastConnected: T0.AddSeconds(4));
+        var at4 = PresenceStateMachine.Step(Tick(p, new[] { back }, T0.AddSeconds(4)), at3.Next);
+        Assert.Equal(PresenceState.Present, at4.Next.State);
+        Assert.False(at4.DepartureWarning);
+        Assert.Equal(default, at4.Next.PendingLockAt);
+
+        // 设备持续在场，原 2 秒锁定倒计时彻底作废
+        var check = PresenceStateMachine.Step(Tick(p, new[] { back }, T0.AddSeconds(8)), at4.Next);
+        Assert.False(check.ShouldLock);
+        Assert.False(check.DepartureWarning);
+    }
+
+    [Fact]
+    public void DepartureWarning_NotShownWhenAutoLockDisabled()
+    {
+        var p = Policy(requireConnected: true, autoLock: false, absentConfirm: 1, lockGrace: 0, cooldown: 0);
+        var state = PresenceStateMachine.Step(Tick(p, new[] { Obs(paired: true, connected: true) }, T0),
+            new PresenceMachineState()).Next;
+        var gone = Obs(paired: true, connected: false, rssi: -127);
+        for (int sec = 1; sec <= 12; sec++)
+        {
+            var r = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(sec)), state);
+            state = r.Next;
+            Assert.False(r.DepartureWarning);
+            Assert.False(r.ShouldLock);
+        }
+        Assert.Equal(PresenceState.Absent, state.State);
+    }
+
+    [Fact]
+    public void DepartureWarning_CancelledByStillPresentRecheck()
+    {
+        var p = Policy(requireConnected: true, absentConfirm: 1, lockGrace: 0, cooldown: 0);
+        var state = PresenceStateMachine.Step(Tick(p, new[] { Obs(paired: true, connected: true) }, T0),
+            new PresenceMachineState()).Next;
+        var gone = Obs(paired: true, connected: false, rssi: -127);
+        for (int sec = 1; sec <= 4; sec++)
+            state = PresenceStateMachine.Step(Tick(p, new[] { gone }, T0.AddSeconds(sec)), state).Next;
+
+        var recheck = PresenceStateMachine.Step(
+            Tick(p, new[] { gone }, T0.AddSeconds(5), stillPresent: true), state);
+        Assert.False(recheck.ShouldLock);
+        Assert.False(recheck.DepartureWarning);
+        Assert.Equal(PresenceState.Present, recheck.Next.State);
     }
 }

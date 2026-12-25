@@ -47,7 +47,9 @@ public sealed record PresencePolicy(
     int AutoLockCooldownSec,
     int ReconnectRetryCount,
     int ReconnectRetryIntervalSec,
-    int ProbeTimeoutMs
+    int ProbeTimeoutMs,
+    int DepartureWarningSec,
+    int LockCountdownSec
 );
 
 /// <summary>状态机内部记忆（全部为不可变值，便于单元测试与重放）。</summary>
@@ -62,7 +64,8 @@ public sealed record PresenceMachineState(
     bool Reconnecting = false,
     int ReconnectAttempts = 0,
     DateTime ReconnectStartedAt = default,
-    bool ReconnectExhausted = true
+    bool ReconnectExhausted = true,
+    bool DepartureWarning = false
 );
 
 public sealed record PresenceTick(
@@ -81,7 +84,8 @@ public sealed record PresenceMachineResult(
     bool ShouldPresent,
     string ActiveKey,
     int ActiveRssi,
-    bool GateEnabled
+    bool GateEnabled,
+    bool DepartureWarning
 );
 
 /// <summary>
@@ -101,7 +105,7 @@ public static class PresenceStateMachine
         {
             return new PresenceMachineResult(
                 new PresenceMachineState(State: PresenceState.Unknown, LastAutoLock: prev.LastAutoLock),
-                false, false, false, false, "", -127, false);
+                false, false, false, false, "", -127, false, false);
         }
 
         int freshWindow = Math.Max(2, p.FreshEvidenceWindowSec);
@@ -147,7 +151,7 @@ public static class PresenceStateMachine
             bool linkGraceOk = p.RequireConnectedLink && pairedOk && !d.Connected &&
                                d.LastConnectedAt.HasValue &&
                                d.LastConnectedAt.Value <= now &&
-                               (now - d.LastConnectedAt.Value).TotalSeconds <= graceSec;
+                               (now - d.LastConnectedAt.Value).TotalSeconds < graceSec;
 
             bool evidenceFresh = lastSignal != default && (now - lastSignal).TotalSeconds <= freshWindow;
             bool connected = p.RequireConnectedLink
@@ -163,7 +167,7 @@ public static class PresenceStateMachine
             bool inHysteresis;
             if (p.RequireConnectedLink)
             {
-                // 新策略：实测配对 + 实测 ACL 连通（或 6 秒内最近一次实测连接的宽限）才判在场；
+                // 新策略：实测配对 + 实测 ACL 连通（或 LinkGraceSec 内最近一次实测连接的宽限）才判在场；
                 // BLE 广播只触发上层复检，宽限期不刷新 LastAnySignalAt。
                 isConfirmed = pairedOk && (connectedNow.Contains(d.Key) ? evidenceFresh : linkGraceOk);
                 inHysteresis = false;
@@ -197,8 +201,20 @@ public static class PresenceStateMachine
         int absentHits = confirmed || weakNearby ? 0 : prev.AbsentHits + 1;
         DateTime lastPresent = confirmed ? now : prev.LastPresent;
 
-        // 离开前的限时重连确认（仅影响进入 Absent 的时机，不放松在场证据）
-        bool canReconnect = p.AutoLock && prev.State == PresenceState.Present && !confirmed && !weakNearby;
+        // 离场计时锚定最后一次一手检测证据（链路宽限期不刷新 LastAnySignalAt）：
+        // 检测不到仅预留 DepartureWarningSec（默认 3 秒），满 3 秒仍未确认在场即进入离场预警，
+        // 再过 LockCountdownSec（默认 2 秒）且锁屏前复核仍未发现设备时执行锁屏。
+        int warnSec = Math.Max(1, p.DepartureWarningSec);
+        int countdownSec = Math.Max(1, p.LockCountdownSec);
+        bool hasEvidence = lastSignal != default;
+        double sinceEvidence = hasEvidence ? (now - lastSignal).TotalSeconds : double.PositiveInfinity;
+        bool noDevice = !confirmed && !weakNearby;
+        bool leaveWindowElapsed = noDevice && hasEvidence && sinceEvidence >= warnSec;
+
+        // 离开前的限时重连确认：预警与倒计时期间仍持续主动重连，
+        // 但绝不延长 3s + 2s 的锁定时间表；计数仍只存在于 PresenceMachineState。
+        bool canReconnect = p.AutoLock && noDevice &&
+                            (prev.State == PresenceState.Present || prev.DepartureWarning);
         bool reconnecting = canReconnect;
         int reconnectAttempts = reconnecting ? prev.ReconnectAttempts : 0;
         DateTime reconnectStartedAt = reconnecting
@@ -216,14 +232,7 @@ public static class PresenceStateMachine
             state = PresenceState.Present;
         else if (state == PresenceState.Present)
         {
-            bool absentEnough = reconnectExhausted &&
-                                absentHits >= Math.Max(1, p.AbsentConfirmCount) &&
-                                (now - lastPresent).TotalSeconds >= Math.Max(0, p.LockGraceSec);
-            bool signalLostTooLong = reconnectExhausted && !tick.WorkstationLocked &&
-                                     absentHits >= Math.Max(2, p.AbsentConfirmCount) &&
-                                     (now - lastPresent).TotalSeconds >= Math.Max(1, p.SignalLossTimeoutSec) &&
-                                     (now - lastSignal).TotalSeconds >= 5;
-            if (absentEnough || signalLostTooLong)
+            if (leaveWindowElapsed)
                 state = PresenceState.Absent;
         }
         else if (state == PresenceState.Unknown)
@@ -239,16 +248,13 @@ public static class PresenceStateMachine
             lastPresent = now;
         }
 
+        bool warning = leaveWindowElapsed && p.AutoLock && !tick.WorkstationLocked && !cancelledByRecheck;
         bool shouldLock = false;
-        DateTime pendingLockAt = cancelledByRecheck ? default : prev.PendingLockAt;
+        DateTime pendingLockAt = (cancelledByRecheck || state == PresenceState.Present)
+            ? default : prev.PendingLockAt;
+        if (warning && pendingLockAt == default)
+            pendingLockAt = now.AddSeconds(countdownSec);
         DateTime lastAutoLock = prev.LastAutoLock;
-        if (state == PresenceState.Absent && prev.State == PresenceState.Present &&
-            p.AutoLock && !tick.WorkstationLocked &&
-            (now - lastAutoLock).TotalSeconds >= Math.Max(0, p.AutoLockCooldownSec))
-        {
-            // 短延迟后由调用方做最后一次实测复核再锁屏
-            pendingLockAt = now.AddMilliseconds(900);
-        }
         if (pendingLockAt != default && now >= pendingLockAt)
         {
             pendingLockAt = default;
@@ -261,6 +267,7 @@ public static class PresenceStateMachine
             }
         }
 
+        bool showWarning = warning && !shouldLock;
         var next = new PresenceMachineState(
             State: state,
             PresentHits: presentHits,
@@ -272,10 +279,11 @@ public static class PresenceStateMachine
             Reconnecting: reconnecting,
             ReconnectAttempts: reconnectAttempts,
             ReconnectStartedAt: reconnectStartedAt,
-            ReconnectExhausted: reconnectExhausted);
+            ReconnectExhausted: reconnectExhausted,
+            DepartureWarning: showWarning);
 
         return new PresenceMachineResult(next, confirmed, weakNearby, shouldLock, true,
-            state == PresenceState.Present ? bestKey : "", bestRssi, true);
+            state == PresenceState.Present ? bestKey : "", bestRssi, true, showWarning);
     }
 
     /// <summary>
