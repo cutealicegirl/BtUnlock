@@ -124,9 +124,15 @@ public sealed class BluetoothMonitor : IDisposable
         StatsChanged?.Invoke();
     }
 
-    /// <summary>会话解锁、暂停或蓝牙关闭：作废本次锁屏周期，不计样本。</summary>
-    private void CancelDetectionCycle(string reason)
+    /// <summary>会话解锁、暂停或蓝牙关闭：作废本次锁屏周期，不计样本。
+    /// 若会话已解锁且放行快照此前已写出，说明 CP 已读到放行快照并完成解锁，立即补记样本避免丢样本。</summary>
+    private void CancelDetectionCycle(string reason, bool snapshotAlreadyDelivered = false)
     {
+        if (snapshotAlreadyDelivered && _lockCycleActive && _stats.Running && _stats.UnlockableSnapshotWritten)
+        {
+            CompleteDetectionCycle(reason + "（放行快照已生效）");
+            return;
+        }
         _stats.Cancel();
         _lockCycleActive = false;
         _lockCycleSampled = false;
@@ -147,10 +153,13 @@ public sealed class BluetoothMonitor : IDisposable
     private void CompleteDetectionCycle(string reason)
     {
         var nowTick = Environment.TickCount64;
+        // 终点至少等于「放行快照写出 + 一个 CP 复检周期」，保证锁屏界面此刻确实可提交解锁，
+        // 也杜绝手机在锁屏前已连接时同轮轮询记出 0.0 秒。
+        var endTick = Math.Max(nowTick, _stats.CpReadyTickMs);
         var detectSec = _stats.DetectionPhaseSeconds;
-        var recognizeSec = _stats.RecognitionPhaseSeconds(nowTick);
+        var recognizeSec = _stats.RecognitionPhaseSeconds(endTick);
         reason = $"{reason}（检测 {detectSec:0.0} + 识别 {recognizeSec:0.0}）";
-        bool accepted = _stats.Complete(nowTick);
+        bool accepted = _stats.Complete(endTick);
         _lockCycleActive = false;
         _lockCycleSampled = true;
         if (_isAuthority)
@@ -188,7 +197,7 @@ public sealed class BluetoothMonitor : IDisposable
         }
         else
         {
-            CancelDetectionCycle("会话已解锁");
+            CancelDetectionCycle("会话已解锁", snapshotAlreadyDelivered: true);
             Interlocked.Exchange(ref _forcePoll, 1);
             _log.Debug("会话已解锁，恢复常规检测");
         }
@@ -202,13 +211,13 @@ public sealed class BluetoothMonitor : IDisposable
         _agentState = _isAuthority ? AgentStateStore.Load() : new AgentState();
         if (_isAuthority)
         {
-            if (_agentState.Version < 4)
+            if (_agentState.Version < 5)
             {
-                // 旧口径（非锁屏场景 / 依赖状态转换的样本）一次性清空，避免新旧口径混杂
+                // 旧口径（含 0 秒样本）一次性清空，避免新旧口径混杂拉低平均值
                 _agentState.DetectionDurations.Clear();
                 _agentState.LastDetectionSeconds = -1;
                 _agentState.DetectionStartUnixMs = 0;
-                _agentState.Version = 4;
+                _agentState.Version = 5;
                 AgentStateStore.Save(_agentState);
             }
             _stats.Restore(_agentState.DetectionDurations, _agentState.LastDetectionSeconds);
@@ -706,9 +715,17 @@ public sealed class BluetoothMonitor : IDisposable
                 snapshot.Connected, snapshot.SignalAt, nowUnix, gate.RequireConnectedLink);
             bool justUnlockable = unlockable && !_lastSnapshotUnlockable;
             _lastSnapshotUnlockable = unlockable;
-            if (justUnlockable) PresenceStore.WriteNow(snapshot);
+            if (justUnlockable)
+            {
+                PresenceStore.WriteNow(snapshot);
+                // 写出放行快照只是终点锚点；再等一个 CP 复检周期后锁屏才必然可提交解锁
+                if (_lockCycleActive && _stats.Running)
+                    _stats.MarkUnlockableSnapshot(Environment.TickCount64);
+            }
             else PresenceStore.Write(snapshot);
-            if (justUnlockable && _lockCycleActive && _stats.Running)
+            if (!unlockable && _stats.Running) _stats.ResetUnlockableSnapshot();
+            if (unlockable && _lockCycleActive && _stats.Running &&
+                _stats.IsCpReady(Environment.TickCount64))
                 CompleteDetectionCycle("检测到设备并置为可解锁");
             if (result.ShouldLock)
             {

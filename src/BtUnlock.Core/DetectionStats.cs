@@ -4,16 +4,21 @@ namespace BtUnlock.Core;
 /// 识别耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
 /// 统计口径：锁定后进入锁屏界面，或开机后进入锁屏界面 → 开始检测 → 检测到授权设备
 /// → 将放行快照置为可通过鼠标/键盘提交解锁为止的总耗时。
+/// 终点必须覆盖 CP worker 的 400ms 复检周期，避免同轮轮询写出快照即记为 0 秒。
 /// 仅后台权威代理计时并写入 state.json，客户端只读展示，避免两套时钟造成数值不更新或错误。
 /// </summary>
 public sealed class DetectionStats
 {
     public const double MaxSampleSeconds = 600;
     public const int MaxSignalAgeSec = 8;
+    /// <summary>CP worker 复检周期（400ms）：放行快照写出后至多再等一个周期，锁屏界面才必然可提交解锁。</summary>
+    public const int CpRefreshMs = 400;
+    private const double MinSampleSeconds = 0.05;
     private const int MaxSamples = 30;
     private readonly List<double> _samples = new();
     private long _startTickMs;
     private long _deviceTickMs;
+    private long _unlockableTickMs;
     private bool _running;
 
     /// <summary>最近一次有效识别耗时（秒）；无样本时为 -1。</summary>
@@ -27,11 +32,18 @@ public sealed class DetectionStats
     /// <summary>是否存在进行中的锁屏识别周期。</summary>
     public bool Running => _running;
 
+    /// <summary>是否已经写出满足 CP 放行条件的快照；写出后需再等一个 CP 复检周期才到达计时终点。</summary>
+    public bool UnlockableSnapshotWritten => _unlockableTickMs != 0;
+
+    /// <summary>CP 必然已读到放行快照的单调时刻（毫秒）。</summary>
+    public long CpReadyTickMs => _unlockableTickMs == 0 ? 0 : _unlockableTickMs + CpRefreshMs;
+
     /// <summary>开始一次锁屏检测计时（仅进入锁屏 / 登录界面时调用）。</summary>
     public void Start(long nowTickMs)
     {
         _startTickMs = nowTickMs;
         _deviceTickMs = 0;
+        _unlockableTickMs = 0;
         _running = true;
     }
 
@@ -42,11 +54,26 @@ public sealed class DetectionStats
         _deviceTickMs = nowTickMs;
     }
 
+    /// <summary>记录满足 CP 放行条件的快照写出时刻（计时终点的最早锚点）。</summary>
+    public void MarkUnlockableSnapshot(long nowTickMs)
+    {
+        if (!_running || _unlockableTickMs != 0 || nowTickMs < _startTickMs) return;
+        _unlockableTickMs = nowTickMs;
+    }
+
+    /// <summary>放行快照失效：取消尚未完成的 CP 确认窗口，待下次放行重新起算。</summary>
+    public void ResetUnlockableSnapshot() => _unlockableTickMs = 0;
+
+    /// <summary>CP 复检周期已过，锁屏界面此刻必然可提交解锁。</summary>
+    public bool IsCpReady(long nowTickMs) =>
+        _running && _unlockableTickMs != 0 && nowTickMs >= CpReadyTickMs;
+
     /// <summary>作废本次计时（会话已解锁 / 检测暂停 / 蓝牙关闭），不写入样本。</summary>
     public void Cancel()
     {
         _running = false;
         _deviceTickMs = 0;
+        _unlockableTickMs = 0;
     }
 
     public void Stop() => _running = false;
@@ -67,16 +94,21 @@ public sealed class DetectionStats
     public double RecognitionPhaseSeconds(long nowTickMs) =>
         _deviceTickMs == 0 ? 0 : Math.Max(0, (nowTickMs - _deviceTickMs) / 1000.0);
 
-    /// <summary>完成一次识别并记录样本；超长或单调时钟回退视为异常并丢弃，返回是否接受。</summary>
+    /// <summary>
+    /// 完成一次识别并记录样本。已写出放行快照时终点不早于 CpReadyTickMs；
+    /// 过短（含 0 毫秒）、超长或单调时钟回退的异常样本一律丢弃，返回是否接受。
+    /// </summary>
     public bool Complete(long nowTickMs)
     {
         bool wasRunning = _running;
-        long delta = nowTickMs - _startTickMs;
+        long endTick = _unlockableTickMs != 0 ? Math.Max(nowTickMs, CpReadyTickMs) : nowTickMs;
+        long delta = endTick - _startTickMs;
         _running = false;
         _deviceTickMs = 0;
-        if (!wasRunning || delta < 0) return false;
+        _unlockableTickMs = 0;
+        if (!wasRunning || delta <= 0) return false;
         double sec = delta / 1000.0;
-        if (sec >= MaxSampleSeconds) return false;
+        if (sec < MinSampleSeconds || sec >= MaxSampleSeconds) return false;
         LastSeconds = sec;
         _samples.Add(sec);
         while (_samples.Count > MaxSamples) _samples.RemoveAt(0);
@@ -88,9 +120,9 @@ public sealed class DetectionStats
     {
         _samples.Clear();
         foreach (var s in history)
-            if (s >= 0 && s < MaxSampleSeconds) _samples.Add(s);
+            if (s >= MinSampleSeconds && s < MaxSampleSeconds) _samples.Add(s);
         while (_samples.Count > MaxSamples) _samples.RemoveAt(0);
-        LastSeconds = lastSeconds >= 0 && lastSeconds < MaxSampleSeconds
+        LastSeconds = lastSeconds >= MinSampleSeconds && lastSeconds < MaxSampleSeconds
             ? lastSeconds
             : (_samples.Count > 0 ? _samples[^1] : -1);
     }

@@ -145,4 +145,62 @@ public class DetectionStatsTests
         Assert.True(UnlockablePresence.IsReady("Present", "AA:BB:CC:DD:EE:FF",
             true, true, false, 100, 104, requireConnectedLink: false));
     }
+
+    [Fact]
+    public void CpReadyWindow_PreventsZeroSecondSampleWhenDeviceAlreadyConnected()
+    {
+        var s = new DetectionStats();
+        // 进入锁屏与写出放行快照发生在同一轮轮询（手机锁屏前已连接）
+        s.Start(1_000);
+        s.MarkDeviceDetected(1_005);
+        s.MarkUnlockableSnapshot(1_010);
+        Assert.True(s.UnlockableSnapshotWritten);
+        Assert.Equal(1_410, s.CpReadyTickMs);
+        Assert.False(s.IsCpReady(1_200));
+        // 即使过早调用 Complete，终点也被钳制到「快照写出 + 400ms」，不会记出 0.0 秒
+        Assert.True(s.Complete(1_200));
+        Assert.Equal(0.41, s.LastSeconds, 3);
+        Assert.False(s.UnlockableSnapshotWritten);
+        Assert.False(s.Running);
+    }
+
+    [Fact]
+    public void Complete_ClampsToCpReadyWindow_WhenEarlyUnlockHappens()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000);
+        s.MarkDeviceDetected(3_000);
+        s.MarkUnlockableSnapshot(3_050);
+        // 会话在 CP 复检窗口内即已解锁：从锁屏起点 1.0s 到保证可解锁 3.45s，计 2.45 秒
+        Assert.True(s.Complete(3_100));
+        Assert.Equal(2.45, s.LastSeconds, 3);
+    }
+
+    [Fact]
+    public void ResetUnlockableSnapshot_OnSignalLoss_RestartsCpWindow()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000);
+        s.MarkUnlockableSnapshot(1_100);
+        s.ResetUnlockableSnapshot();
+        Assert.False(s.UnlockableSnapshotWritten);
+        Assert.Equal(0, s.CpReadyTickMs);
+        s.MarkUnlockableSnapshot(5_000);
+        Assert.Equal(5_400, s.CpReadyTickMs);
+        Assert.False(s.IsCpReady(3_000));
+        Assert.True(s.Complete(5_400));
+        Assert.Equal(4.4, s.LastSeconds, 3);
+    }
+
+    [Fact]
+    public void Complete_RejectsZeroMillisecondAndSubThresholdSamples()
+    {
+        var s = new DetectionStats();
+        s.Start(10_000);
+        Assert.False(s.Complete(10_000)); // 0 毫秒
+        Assert.Equal(-1, s.LastSeconds);
+        s.Start(20_000);
+        Assert.False(s.Complete(20_020)); // 20 毫秒，低于有效样本门槛
+        Assert.Empty(s.Samples);
+    }
 }

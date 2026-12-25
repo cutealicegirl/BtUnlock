@@ -57,6 +57,7 @@ public static class PresenceStore
     public static void WriteNow(PresenceSnapshot snapshot)
     {
         _lastWrite = 0;
+        _lastSuccessWrite = 0; // 放行边沿强制落盘，保证计时终点与磁盘快照一致
         Write(snapshot);
     }
 
