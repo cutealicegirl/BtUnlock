@@ -1284,7 +1284,7 @@ public partial class MainWindow : Window
             // 蓝牙未开启不是软件开关能恢复的，隐藏「立即开启检测」避免误导用户
             BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool reconnecting = App.Monitor.Reconnecting;
+        bool reconnecting = App.Monitor.UiReconnecting;
         string stateKey = radioOff ? "StateError"
             : paused ? "StateWarn"
             : !ready ? "StateError"

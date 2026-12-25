@@ -47,6 +47,10 @@ public sealed class BluetoothMonitor : IDisposable
     private bool _radioAvailable = true;
     private volatile bool _reconnecting;
     private volatile int _reconnectAttempts;
+    // 仅用于界面展示的去抖状态：避免蓝牙瞬时抖动导致状态标题反复切换
+    private bool _uiReconnecting;
+    private int _uiReconnectAttempts;
+    private DateTime _uiReconnectSince = DateTime.MinValue;
 
     public event Action<PresenceState, string>? PresenceChanged;
     public event Action? DevicesUpdated;
@@ -58,6 +62,8 @@ public sealed class BluetoothMonitor : IDisposable
     public bool RadioAvailable => _radioAvailable;
     public bool Reconnecting => _reconnecting;
     public int ReconnectAttempts => _reconnectAttempts;
+    /// <summary>界面展示用重连状态：后台尝试超过 1 次仍失败且持续后才置位。</summary>
+    public bool UiReconnecting => _uiReconnecting;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => _machine.LastAnySignalAt == default
         ? 0 : new DateTimeOffset(_machine.LastAnySignalAt).ToUnixTimeSeconds();
@@ -535,6 +541,14 @@ public sealed class BluetoothMonitor : IDisposable
         _state = result.Next.State;
         _reconnecting = result.Next.Reconnecting;
         _reconnectAttempts = result.Next.ReconnectAttempts;
+        // 代理将重连展示状态写入 state.json，客户端只读以准确获知后台尝试次数
+        if (_isAuthority &&
+            (_agentState.Reconnecting != _reconnecting || _agentState.ReconnectAttempts != _reconnectAttempts))
+        {
+            _agentState.Reconnecting = _reconnecting;
+            _agentState.ReconnectAttempts = _reconnectAttempts;
+            AgentStateStore.Save(_agentState);
+        }
         _activeMac = _state == PresenceState.Present
             ? DeviceKeyExt.AuthMacFormat(result.ActiveKey) : "";
         _activeRssi = result.ActiveRssi;
@@ -584,9 +598,30 @@ public sealed class BluetoothMonitor : IDisposable
             }
         }
 
+        // UI 展示去抖：仅后台重连尝试超过 1 次仍无法连接、且持续 1.5 秒，才显示「正在确认设备连接」；
+        // 0～1 次瞬时抖动始终维持「设备在附近 · 可以解锁」，避免状态频繁变换。
+        // 后台重连、在场判定与自动锁屏逻辑完全不受影响。
+        var uiState = _isAuthority ? _agentState : AgentStateStore.Load();
+        int bgAttempts = _isAuthority ? _reconnectAttempts : uiState.ReconnectAttempts;
+        if (_reconnecting && bgAttempts > 1)
+        {
+            if (_uiReconnectSince == DateTime.MinValue) _uiReconnectSince = now;
+            if ((now - _uiReconnectSince).TotalSeconds >= 1.5)
+            {
+                _uiReconnecting = true;
+                _uiReconnectAttempts = bgAttempts;
+            }
+        }
+        else
+        {
+            _uiReconnectSince = DateTime.MinValue;
+            _uiReconnecting = false;
+            _uiReconnectAttempts = 0;
+        }
+
         var maxRetries = Math.Max(1, gate.ReconnectRetryCount);
-        SetDetail(_reconnecting
-            ? L.Fmt("status_reconnect_detail", Math.Min(_reconnectAttempts, maxRetries), maxRetries)
+        SetDetail(_uiReconnecting
+            ? L.Fmt("status_reconnect_detail", Math.Min(_uiReconnectAttempts, maxRetries), maxRetries)
             : _state switch
             {
                 PresenceState.Present => L.Fmt("log_present", L.Get("app_name")),

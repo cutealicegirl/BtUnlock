@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "5.5.7"
+!define APPVER "6.0"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -24,7 +24,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "5.5.7.0"
+VIProductVersion "6.0.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -84,6 +84,7 @@ Var /GLOBAL BmpHandle
 Var /GLOBAL FontTitle
 Var /GLOBAL FontBody
 Var /GLOBAL FontSmall
+Var /GLOBAL FontStatus
 Var /GLOBAL FontBold
 Var /GLOBAL FontModeTitle
 Var /GLOBAL FontModeBody
@@ -182,6 +183,10 @@ Function InitInstallerUi
     IntOp $0 11 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
     IntOp $0 12 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontBold  "Microsoft YaHei UI" $0 700
@@ -215,6 +220,10 @@ Function un.InitInstallerUi
     IntOp $0 11 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
     IntOp $0 12 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontBold  "Microsoft YaHei UI" $0 700
@@ -337,7 +346,7 @@ Function LayoutInstFilesPage
     IntOp $1 $1 | 0x4000
     System::Call 'user32::SetWindowLongW(i$R1, i-16, i$1)i.r0'
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R3, i$R6, i$R4, i116)'
-    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontStatus, i1)'
     ; 进度条
     GetDlgItem $R1 $R0 1004
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R8, i$R6, i$R2, i20)'
@@ -404,7 +413,7 @@ Function un.LayoutInstFilesPage
     IntOp $1 $1 | 0x4000
     System::Call 'user32::SetWindowLongW(i$R1, i-16, i$1)i.r0'
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R3, i$R6, i$R4, i116)'
-    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontStatus, i1)'
     GetDlgItem $R1 $R0 1004
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R8, i$R6, i$R2, i20)'
 
@@ -433,7 +442,7 @@ Function ShowInstFiles
     Call LayoutInstFilesPage
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $1 $0 1006
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     ; 状态行会被 NSIS 高频刷新（逐文件滚动），必须不透明背景，否则旧字形不被擦除、叠画成乱码
     SetCtlColors $1 111827 FFFFFF
     GetDlgItem $1 $0 1016
@@ -456,7 +465,7 @@ Function un.ShowUnInstFiles
     Call un.LayoutInstFilesPage
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $1 $0 1006
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     SetCtlColors $1 111827 FFFFFF
     GetDlgItem $1 $0 1016
     System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontBody, i1)'

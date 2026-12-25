@@ -13,6 +13,9 @@ public sealed class AgentState
     public double LastDetectionSeconds { get; set; } = -1;
     public List<double> DetectionDurations { get; set; } = new();
     public Dictionary<string, DevicePairingState> PairingStatus { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>后台代理的重连状态，仅用于客户端界面展示（不参与解锁判定）。</summary>
+    public bool Reconnecting { get; set; }
+    public int ReconnectAttempts { get; set; }
     public long UpdatedAt { get; set; }
 }
 
