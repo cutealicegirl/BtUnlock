@@ -1064,15 +1064,19 @@ public:
                               PWSTR* ppszOptionalStatusText,
                               CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon) override;
 
-    /// <summary>仅文字变化时局部更新状态行（字段 2），避免触发 CredentialsChanged 重新枚举造成闪烁。</summary>
-    void UpdateStatusText(const std::wstring& status)
+    /// <summary>仅文字变化时局部刷新磁贴下方标题（字段 1）与状态行（字段 2）。
+    /// 成功推送才更新缓存；失败或 LogonUI 忽略 CredentialsChanged 时，下一轮复检仍会立即重试，
+    /// 保证手机重新连上后「可解锁」文案第一时间呈现，不滞留旧的「不可解锁」提示。</summary>
+    void UpdateTileText(const std::wstring& title, const std::wstring& status)
     {
         // 串行化不同线程（worker 与 LogonUI 点击回调）的 SetFieldString 调用
         std::lock_guard<std::mutex> serial(m_textUpdateMutex);
+        bool needTitle, needStatus;
         {
             std::lock_guard<std::mutex> lock(m_textMutex);
-            if (m_lastStatus == status) return;
-            m_lastStatus = status;
+            needTitle = m_lastTitle != title;
+            needStatus = m_lastStatus != status;
+            if (!needTitle && !needStatus) return;
         }
         ICredentialProviderCredentialEvents* ev = nullptr;
         {
@@ -1087,21 +1091,26 @@ public:
             ~Releaser() { events->Release(); }
         } rel{ ev };
         // 锁外调用 COM 回调，RAII 保证 Release
-        HRESULT hr = ev->SetFieldString(this, 2, status.c_str());
-        if (FAILED(hr))
+        if (needTitle)
         {
-            CpLog("SetFieldString(field=2) FAILED hr=0x%08lX", (unsigned long)hr);
-            // 已持有 m_textUpdateMutex，直接清缓存以便下次复检重试（不可再调用 CacheStatusText）
-            std::lock_guard<std::mutex> lock(m_textMutex);
-            m_lastStatus.clear();
+            HRESULT hr = ev->SetFieldString(this, 1, title.c_str());
+            if (SUCCEEDED(hr))
+            {
+                std::lock_guard<std::mutex> lock(m_textMutex);
+                m_lastTitle = title;
+            }
+            else CpLog("SetFieldString(field=1) FAILED hr=0x%08lX", (unsigned long)hr);
         }
-    }
-
-    void CacheStatusText(const std::wstring& status)
-    {
-        std::lock_guard<std::mutex> serial(m_textUpdateMutex);
-        std::lock_guard<std::mutex> lock(m_textMutex);
-        m_lastStatus = status;
+        if (needStatus)
+        {
+            HRESULT hr = ev->SetFieldString(this, 2, status.c_str());
+            if (SUCCEEDED(hr))
+            {
+                std::lock_guard<std::mutex> lock(m_textMutex);
+                m_lastStatus = status;
+            }
+            else CpLog("SetFieldString(field=2) FAILED hr=0x%08lX", (unsigned long)hr);
+        }
     }
 
 private:
@@ -1111,6 +1120,7 @@ private:
     mutable std::mutex m_eventsMutex;
     mutable std::mutex m_textUpdateMutex;
     mutable std::mutex m_textMutex;
+    std::wstring m_lastTitle;
     std::wstring m_lastStatus;
 };
 
@@ -1224,10 +1234,10 @@ public:
             m_deniedTick.store(now);
             m_deniedLogged.store(true);
             CpLog("Unlock link clicked: not ready (ready=%d), show hint only", (int)m_ready.load());
-            // 拒绝提示必须可靠刷新静态状态行：走一次重新枚举并同步签名，避免 SetFieldString 不重绘
+            // 拒绝提示必须可靠刷新静态状态行：走一次重新枚举并同步签名，再补局部推送避免不重绘
             m_lastEnumSig.store(ComputeEnumSig());
-            if (m_pCred) m_pCred->CacheStatusText(ComputeStatusText());
             NotifyCredentialsChanged();
+            if (m_pCred) m_pCred->UpdateTileText(ComputeTitleText(), ComputeStatusText());
             return;
         }
         m_deniedTick.store(0);
@@ -1237,8 +1247,8 @@ public:
         {
             // 自动提交确实需要重新枚举；先同步枚举签名避免 worker 再重复触发一次
             m_lastEnumSig.store(ComputeEnumSig());
-            if (m_pCred) m_pCred->CacheStatusText(ComputeStatusText());
             NotifyCredentialsChanged();
+            if (m_pCred) m_pCred->UpdateTileText(ComputeTitleText(), ComputeStatusText());
         }
         else m_submitRequested.store(false);
     }
@@ -1280,15 +1290,15 @@ public:
         ULONGLONG now = GetTickCount64();
         if (m_lastFailTick.load() != 0 && now - m_lastFailTick.load() < kFailCooldownMs)
             return s.fail;
+        // 设备已重新连上并满足可解锁条件时，可解锁文案优先于任何短暂的否定提示，
+        // 不让「无法解锁 / 正在重连」残留到下一次去抖到期才消失
+        if (m_ready.load())
+            return m_autoSubmit.load() ? s.autoUnlocking : s.ready;
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return s.denied;
         // 配置闸门未通过时优先说明「程序尚未设置完成」，避免误报成单纯「设备未靠近」
         if (!m_gateOk.load()) return s.setupStatus;
-        if (!m_ready.load())
-            return m_reconnectTextVisible.load() ? s.reconnectStatus : s.waitDevice;
-        if (m_autoSubmit.load())
-            return s.autoUnlocking;
-        return s.ready;
+        return m_reconnectTextVisible.load() ? s.reconnectStatus : s.waitDevice;
     }
 
     STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
@@ -1449,10 +1459,22 @@ private:
             m_deniedLogged.store(false);
             CpLog("Unlock denied hint expired");
         }
+        // 设备重新上线并进入可解锁状态的瞬间，立即清除「暂时无法解锁」与重连去抖保持，
+        // 避免旧否定提示在 2~4 秒内继续覆盖「可解锁」文案
+        if (ready && !m_ready.load())
+        {
+            m_deniedTick.store(0);
+            m_deniedLogged.store(false);
+            m_reconnectRawSince.store(0);
+            m_reconnectShownAt.store(0);
+            m_reconnectTextVisible.store(false);
+        }
         m_ready.store(ready);
-        // 可解锁状态切换（ready/去抖重连文案/冷却与拒绝提示边沿）必须重新枚举，
-        // 保证 LogonUI 立即重绘静态状态行；状态稳定期间仍走 SetFieldString 局部更新避免闪烁。
+        // 可解锁状态切换（ready/去抖重连文案/冷却与拒绝提示边沿）必须重新枚举以刷新
+        // GetCredentialCount 与字段描述符；同时调用 SetFieldString 局部推送标题与状态行，
+        // 双通道保证 LogonUI 即使缓存了静态文本也能第一时间显示「可解锁」。
         uint32_t enumSig = ComputeEnumSig();
+        std::wstring title = ComputeTitleText();
         std::wstring status = ComputeStatusText();
         if (enumSig != m_lastEnumSig.exchange(enumSig))
         {
@@ -1461,13 +1483,9 @@ private:
                   (int)paused, (int)radioOff, (int)gateOk, (int)m_reconnectTextVisible.load());
             if (presenceOk && !IsMacAuthorized(pr.mac))
                 CpLog("Evaluate: snapshot mac NOT authorized in config");
-            if (m_pCred) m_pCred->CacheStatusText(status);
             NotifyCredentialsChanged();
         }
-        else if (m_pCred)
-        {
-            m_pCred->UpdateStatusText(status);
-        }
+        if (m_pCred) m_pCred->UpdateTileText(title, status);
     }
 
     void StartWorker()
@@ -1479,7 +1497,7 @@ private:
             while (!m_stop.load())
             {
                 // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁与状态文案更新的等待
-                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 try { Evaluate(); }
                 catch (...)
                 {
