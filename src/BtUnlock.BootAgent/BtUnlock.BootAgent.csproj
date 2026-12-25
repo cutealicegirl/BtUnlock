@@ -7,7 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BtUnlockAgent</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
-    <Version>6.0</Version>
+    <Version>6.0.1</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 开机登录监控</Product>
   </PropertyGroup>
@@ -19,6 +19,7 @@
     <Compile Include="..\BtUnlock.App\Services\AgentStateStore.cs" Link="Shared\Services\AgentStateStore.cs" />
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Shared\Core\PresenceStateMachine.cs" />
     <Compile Include="..\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="Shared\Core\ReconnectTextDebouncer.cs" />
+    <Compile Include="..\BtUnlock.Core\DetectionStats.cs" Link="Shared\Core\DetectionStats.cs" />
     <Compile Include="..\BtUnlock.App\Services\Win32Bluetooth.cs" Link="Shared\Services\Win32Bluetooth.cs" />
     <Compile Include="..\BtUnlock.App\Services\Dpapi.cs" Link="Shared\Services\Dpapi.cs" />
     <Compile Include="..\BtUnlock.App\Services\SecureAcl.cs" Link="Shared\Services\SecureAcl.cs" />

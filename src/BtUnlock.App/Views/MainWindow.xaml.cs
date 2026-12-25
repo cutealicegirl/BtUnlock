@@ -1329,7 +1329,8 @@ public partial class MainWindow : Window
             : ready ? "StateOk" : "StateWarn");
         ChkDetection.IsChecked = !paused;
 
-        // 识别耗时备注：检测中显示实时计时（蓝色提示），完成检测与识别置可解锁后立即显示本次 / 平均值
+        // 识别耗时备注：计时与样本统一来自后台代理写入的 state.json，
+        // 客户端只读展示，绝不用本地扫描状态/本地时钟拼接，避免两套口径造成不更新或数值错误。
         var mon = App.Monitor;
         if (radioOff)
         {
@@ -1341,7 +1342,7 @@ public partial class MainWindow : Window
             DetectNote.Text = L.Get("detect_note_paused");
             SetStateBrush(DetectNote, "StateWarn");
         }
-        else if (st != PresenceState.Present && authCount > 0)
+        else if (mon.CurrentDetectionSeconds > 0)
         {
             DetectNote.Text = mon.LastDetectionSeconds >= 0
                 ? L.Fmt("detect_note_live", mon.CurrentDetectionSeconds, mon.LastDetectionSeconds)
