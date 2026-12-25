@@ -55,6 +55,9 @@ public sealed class BluetoothMonitor : IDisposable
     private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
     private bool _uiDepartureWarning;
+    // 仅 SYSTEM 代理投递桌面离场气泡，防刷屏；与解锁判定和自动锁屏无关
+    private bool _lastDepartureWarning;
+    private DateTime _lastDepartureNotice = DateTime.MinValue;
     // 客户端只读 state.json：统计签名变化立即推送界面刷新，避免等 UI 定时器
     private DetectionStatsView.Signature _lastStatsSignature;
 
@@ -70,7 +73,7 @@ public sealed class BluetoothMonitor : IDisposable
     public int ReconnectAttempts => MachineState.ReconnectAttempts;
     /// <summary>界面展示用重连状态：仅在去抖通过时置位，不影响解锁判定。</summary>
     public bool UiReconnecting => _uiDebouncer.Visible;
-    /// <summary>检测不到设备满 3 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
+    /// <summary>检测不到设备满 5 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
     public bool UiDepartureWarning => _uiDepartureWarning;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => MachineState.LastAnySignalAt == default
@@ -389,7 +392,7 @@ public sealed class BluetoothMonitor : IDisposable
 
     /// <summary>只读解析 config.json；任何异常/缺失一律保守返回 Valid=false（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig InvalidGate() => new(false, false, false, false, false,
-        true, true, false, -70, -85, 10, 3, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 3, 2, false);
+        true, true, false, -70, -85, 10, 5, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 5, 4, false);
 
     private static GateConfig ReadGate()
     {
@@ -412,13 +415,13 @@ public sealed class BluetoothMonitor : IDisposable
                 GetBool(r, "AutoLock", false), GetBool(r, "RequireConnectedLink", true),
                 GetBool(r, "StrictPairedOnly", true), GetBool(r, "PanWatchdog", false),
                 GetInt(r, "UnlockRssiThreshold", -70), GetInt(r, "LockRssiThreshold", -85),
-                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 3),
+                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 5),
                 GetInt(r, "PokeFreshSec", 12), GetInt(r, "PresentConfirmCount", 1),
                 GetInt(r, "AbsentConfirmCount", 4), GetInt(r, "LockGraceSec", 5),
                 GetInt(r, "SignalLossTimeoutSec", 15), GetInt(r, "AutoLockCooldownSec", 10),
                 GetInt(r, "ReconnectRetryCount", 3), GetInt(r, "ReconnectRetryIntervalSec", 2),
-                GetInt(r, "ProbeTimeoutMs", 1500), GetInt(r, "DepartureWarningSec", 3),
-                GetInt(r, "LockCountdownSec", 2), GetBool(r, "AutoSubmitCredential", false));
+                GetInt(r, "ProbeTimeoutMs", 1500), GetInt(r, "DepartureWarningSec", 5),
+                GetInt(r, "LockCountdownSec", 4), GetBool(r, "AutoSubmitCredential", false));
         }
         catch { return InvalidGate(); }
     }
@@ -721,9 +724,17 @@ public sealed class BluetoothMonitor : IDisposable
                 _ => L.Get("status_detecting")
             });
 
-        // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏与主动重连
+        // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏、桌面离场气泡与主动重连
         if (_isAuthority)
         {
+            bool warningNow = _uiDepartureWarning && gate.AutoLock && !tick.WorkstationLocked;
+            if (warningNow && !_lastDepartureWarning && (now - _lastDepartureNotice).TotalSeconds >= 8)
+            {
+                _lastDepartureNotice = now;
+                DepartureNotifier.NotifyDesktop(_cfg.Language, _log);
+            }
+            _lastDepartureWarning = warningNow;
+
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var snapshot = new PresenceSnapshot
             {
@@ -776,7 +787,7 @@ public sealed class BluetoothMonitor : IDisposable
         }
     }
 
-    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通（或 3 秒宽限内）的设备。</summary>
+    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通（或 5 秒宽限内）的设备。</summary>
     private bool StillPresentNow(List<AuthorizedDevice> auth, DateTime now, GateConfig gate)
     {
         if (!Win32Bluetooth.IsRadioAvailable() || !gate.Enabled || gate.Paused) return false;

@@ -202,8 +202,9 @@ public static class PresenceStateMachine
         DateTime lastPresent = confirmed ? now : prev.LastPresent;
 
         // 离场计时锚定最后一次一手检测证据（链路宽限期不刷新 LastAnySignalAt）：
-        // 检测不到仅预留 DepartureWarningSec（默认 3 秒），满 3 秒仍未确认在场即进入离场预警，
-        // 再过 LockCountdownSec（默认 2 秒）且锁屏前复核仍未发现设备时执行锁屏。
+        // 检测不到仅预留 DepartureWarningSec（默认 5 秒），满 5 秒仍未确认在场即进入离场预警，
+        // 再过 LockCountdownSec（默认 4 秒）且锁屏前复核仍未发现设备时执行锁屏；
+        // 9 秒内任一时刻重新检测到设备即恢复 Present 并清除待执行锁定。
         int warnSec = Math.Max(1, p.DepartureWarningSec);
         int countdownSec = Math.Max(1, p.LockCountdownSec);
         bool hasEvidence = lastSignal != default;
@@ -212,7 +213,7 @@ public static class PresenceStateMachine
         bool leaveWindowElapsed = noDevice && hasEvidence && sinceEvidence >= warnSec;
 
         // 离开前的限时重连确认：预警与倒计时期间仍持续主动重连，
-        // 但绝不延长 3s + 2s 的锁定时间表；计数仍只存在于 PresenceMachineState。
+        // 但绝不延长 5s + 4s 的锁定时间表；计数仍只存在于 PresenceMachineState。
         bool canReconnect = p.AutoLock && noDevice &&
                             (prev.State == PresenceState.Present || prev.DepartureWarning);
         bool reconnecting = canReconnect;

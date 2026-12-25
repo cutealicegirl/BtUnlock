@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 7;
+    public const int CurrentSchemaVersion = 8;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -53,11 +53,11 @@ public sealed class AppConfig
     /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
     public int FastPollMs { get; set; } = 200;
     /// <summary>最后一次实测链路连通后的宽限秒数（严格小于）：期间仍视为在场，但不刷新 SignalAt。</summary>
-    public int LinkGraceSec { get; set; } = 3;
-    /// <summary>检测不到设备时先预留的确认秒数；超过该时长仍未检测到即显示「设备已离场 · 即将锁定」。</summary>
-    public int DepartureWarningSec { get; set; } = 3;
-    /// <summary>显示离场预警后到执行自动锁屏的倒计时秒数。</summary>
-    public int LockCountdownSec { get; set; } = 2;
+    public int LinkGraceSec { get; set; } = 5;
+    /// <summary>检测不到设备时先预留的确认秒数；满 5 秒仍未检测到即显示「设备已离场 · 即将锁定」。</summary>
+    public int DepartureWarningSec { get; set; } = 5;
+    /// <summary>显示离场预警后到执行自动锁屏的倒计时秒数（4 秒）；9 秒内设备恢复即随时解除锁定指令。</summary>
+    public int LockCountdownSec { get; set; } = 4;
     /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
     public int PokeFreshSec { get; set; } = 12;
     /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
@@ -146,7 +146,7 @@ public sealed class AppConfig
                     {
                         cfg.SchemaVersion = CurrentSchemaVersion;
                         // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）；
-                        // schema 6 → 7 时把离场时序迁移为 3 秒确认 + 2 秒锁定，不触发密码重录
+                        // schema 7 → 8 时把离场时序迁移为 5 秒确认 + 4 秒锁定（9 秒内恢复随时撤销），不触发密码重录
                         cfg.Enabled = true;
                         // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
                         // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
@@ -156,9 +156,9 @@ public sealed class AppConfig
                         cfg.AutoSubmitCredential = false;
                         cfg.PollIntervalMs = 300;
                         cfg.FastPollMs = 200;
-                        cfg.LinkGraceSec = 3;
-                        cfg.DepartureWarningSec = 3;
-                        cfg.LockCountdownSec = 2;
+                        cfg.LinkGraceSec = 5;
+                        cfg.DepartureWarningSec = 5;
+                        cfg.LockCountdownSec = 4;
                         cfg.PokeFreshSec = 12;
                         cfg.ProbeTimeoutMs = 1500;
                         cfg.DepartureRecheckMs = 900;
