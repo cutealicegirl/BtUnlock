@@ -24,7 +24,10 @@ public sealed class BluetoothMonitor : IDisposable
     private readonly ConcurrentDictionary<string, DiscoveredDevice> _devices = new();
 
     private PresenceState _state = PresenceState.Unknown;
+    // 状态机状态是重连计数与在场判定的唯一来源：轮询线程与异步探测线程均通过 _machineLock 做函数式更新
+    private readonly object _machineLock = new();
     private PresenceMachineState _machine = new();
+    private PresenceMachineState MachineState { get { lock (_machineLock) return _machine; } set { lock (_machineLock) _machine = value; } }
     private DateTime _lastReconnect = DateTime.MinValue;
     private DateTime _lastSampleAt = DateTime.MinValue;
     private readonly ConcurrentDictionary<string, DateTime> _lastConnectedAt = new();
@@ -45,12 +48,9 @@ public sealed class BluetoothMonitor : IDisposable
     private bool _sessionLocked;
     private DateTime _bleFastAt = DateTime.MinValue;
     private bool _radioAvailable = true;
-    private volatile bool _reconnecting;
-    private volatile int _reconnectAttempts;
-    // 仅用于界面展示的去抖状态：避免蓝牙瞬时抖动导致状态标题反复切换
-    private bool _uiReconnecting;
+    // 仅用于界面展示的去抖状态：连续 3 秒才显示重连文案，显示后至少保持 2 秒；不影响解锁判定
+    private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
-    private DateTime _uiReconnectSince = DateTime.MinValue;
 
     public event Action<PresenceState, string>? PresenceChanged;
     public event Action? DevicesUpdated;
@@ -60,13 +60,13 @@ public sealed class BluetoothMonitor : IDisposable
     public PresenceState State => _state;
     public bool Paused => _paused;
     public bool RadioAvailable => _radioAvailable;
-    public bool Reconnecting => _reconnecting;
-    public int ReconnectAttempts => _reconnectAttempts;
-    /// <summary>界面展示用重连状态：后台尝试超过 1 次仍失败且持续后才置位。</summary>
-    public bool UiReconnecting => _uiReconnecting;
+    public bool Reconnecting => MachineState.Reconnecting;
+    public int ReconnectAttempts => MachineState.ReconnectAttempts;
+    /// <summary>界面展示用重连状态：仅在去抖通过时置位，不影响解锁判定。</summary>
+    public bool UiReconnecting => _uiDebouncer.Visible;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
-    private long SignalAtUnix => _machine.LastAnySignalAt == default
-        ? 0 : new DateTimeOffset(_machine.LastAnySignalAt).ToUnixTimeSeconds();
+    private long SignalAtUnix => MachineState.LastAnySignalAt == default
+        ? 0 : new DateTimeOffset(MachineState.LastAnySignalAt).ToUnixTimeSeconds();
     public string Detail => _detail;
     public string ActiveMac => _activeMac;
     public int ActiveRssi => _activeRssi;
@@ -90,7 +90,7 @@ public sealed class BluetoothMonitor : IDisposable
     {
         _detectionStart = DateTime.Now;
         _deviceFirstSeenAt = DateTime.MinValue;
-        _machine = _machine with { PresentHits = 0 };
+        MachineState = MachineState with { PresentHits = 0 };
     }
 
     private void MarkDeviceFirstSeen(DateTime at)
@@ -299,7 +299,7 @@ public sealed class BluetoothMonitor : IDisposable
 
     /// <summary>只读解析 config.json；任何异常/缺失一律保守返回 Valid=false（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig InvalidGate() => new(false, false, false, false, false,
-        true, true, false, -70, -85, 10, 4, 12, 1, 4, 5, 15, 10, 3, 2, 1500, false);
+        true, true, false, -70, -85, 10, 6, 12, 1, 4, 5, 15, 10, 3, 2, 1500, false);
 
     private static GateConfig ReadGate()
     {
@@ -322,7 +322,7 @@ public sealed class BluetoothMonitor : IDisposable
                 GetBool(r, "AutoLock", false), GetBool(r, "RequireConnectedLink", true),
                 GetBool(r, "StrictPairedOnly", true), GetBool(r, "PanWatchdog", false),
                 GetInt(r, "UnlockRssiThreshold", -70), GetInt(r, "LockRssiThreshold", -85),
-                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 4),
+                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 6),
                 GetInt(r, "PokeFreshSec", 12), GetInt(r, "PresentConfirmCount", 1),
                 GetInt(r, "AbsentConfirmCount", 4), GetInt(r, "LockGraceSec", 5),
                 GetInt(r, "SignalLossTimeoutSec", 15), GetInt(r, "AutoLockCooldownSec", 10),
@@ -344,11 +344,11 @@ public sealed class BluetoothMonitor : IDisposable
             d.InquirySeen = DateTime.MinValue;
             d.Connected = false;
         }
-        _machine = new PresenceMachineState();
+        MachineState = new PresenceMachineState();
+        _uiDebouncer.Reset();
+        _uiReconnectAttempts = 0;
         _deviceFirstSeenAt = DateTime.MinValue;
         _lastHardLinked = false;
-        _reconnecting = false;
-        _reconnectAttempts = 0;
         bool changed = _state != PresenceState.Unknown;
         _state = PresenceState.Unknown;
         SetDetail(reason);
@@ -371,7 +371,7 @@ public sealed class BluetoothMonitor : IDisposable
         _pollCount++;
         bool pairedChanged = false;
         var now = DateTime.Now;
-        var signalBefore = _machine.LastAnySignalAt;
+        var signalBefore = MachineState.LastAnySignalAt;
 
         CheckSessionTransition(now);
 
@@ -459,6 +459,13 @@ public sealed class BluetoothMonitor : IDisposable
 
         // 4) 构造纯状态机输入：所有授权设备的实测观测
         var auth = _cfg.AuthorizedDevices.ToList();
+        // 取消授权时立即清除该设备的连接历史，宽限不再生效
+        var authorizedKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var dev in auth)
+            if (AuthorizedDevice.TryNormalize(dev.Mac, out var norm))
+                authorizedKeys.Add(new string(norm.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant());
+        foreach (var key in _lastConnectedAt.Keys)
+            if (!authorizedKeys.Contains(key)) _lastConnectedAt.TryRemove(key, out _);
         var observations = new List<DeviceObservation>();
         var obsByKey = new Dictionary<string, DeviceObservation>(StringComparer.Ordinal);
         bool pairingDirty = false;
@@ -535,18 +542,20 @@ public sealed class BluetoothMonitor : IDisposable
 
         var tick = new PresenceTick(policy, observations, IsWorkstationLocked,
             _isAuthority && StillPresentNow(auth, now, gate), now);
-        var result = PresenceStateMachine.Step(tick, _machine);
-        var prevState = _state;
-        _machine = result.Next;
-        _state = result.Next.State;
-        _reconnecting = result.Next.Reconnecting;
-        _reconnectAttempts = result.Next.ReconnectAttempts;
-        // 代理将重连展示状态写入 state.json，客户端只读以准确获知后台尝试次数
-        if (_isAuthority &&
-            (_agentState.Reconnecting != _reconnecting || _agentState.ReconnectAttempts != _reconnectAttempts))
+        PresenceMachineResult result;
+        lock (_machineLock)
         {
-            _agentState.Reconnecting = _reconnecting;
-            _agentState.ReconnectAttempts = _reconnectAttempts;
+            result = PresenceStateMachine.Step(tick, _machine);
+            _machine = result.Next;
+        }
+        var prevState = _state;
+        _state = result.Next.State;
+        // 代理将状态机维护的重连展示状态写入 state.json，客户端只读
+        if (_isAuthority &&
+            (_agentState.Reconnecting != result.Next.Reconnecting || _agentState.ReconnectAttempts != result.Next.ReconnectAttempts))
+        {
+            _agentState.Reconnecting = result.Next.Reconnecting;
+            _agentState.ReconnectAttempts = result.Next.ReconnectAttempts;
             AgentStateStore.Save(_agentState);
         }
         _activeMac = _state == PresenceState.Present
@@ -598,29 +607,16 @@ public sealed class BluetoothMonitor : IDisposable
             }
         }
 
-        // UI 展示去抖：仅后台重连尝试超过 1 次仍无法连接、且持续 1.5 秒，才显示「正在确认设备连接」；
-        // 0～1 次瞬时抖动始终维持「设备在附近 · 可以解锁」，避免状态频繁变换。
-        // 后台重连、在场判定与自动锁屏逻辑完全不受影响。
+        // UI 展示去抖：后台重连尝试超过 1 次后连续 3 秒仍无法连接才显示「正在确认设备连接」，
+        // 显示后至少保持 2 秒；去抖只影响文案，不影响在场判定、自动锁屏与解锁放行。
         var uiState = _isAuthority ? _agentState : AgentStateStore.Load();
-        int bgAttempts = _isAuthority ? _reconnectAttempts : uiState.ReconnectAttempts;
-        if (_reconnecting && bgAttempts > 1)
-        {
-            if (_uiReconnectSince == DateTime.MinValue) _uiReconnectSince = now;
-            if ((now - _uiReconnectSince).TotalSeconds >= 1.5)
-            {
-                _uiReconnecting = true;
-                _uiReconnectAttempts = bgAttempts;
-            }
-        }
-        else
-        {
-            _uiReconnectSince = DateTime.MinValue;
-            _uiReconnecting = false;
-            _uiReconnectAttempts = 0;
-        }
+        int bgAttempts = _isAuthority ? result.Next.ReconnectAttempts : uiState.ReconnectAttempts;
+        bool rawReconnect = result.Next.Reconnecting && bgAttempts > 1;
+        bool showReconnect = _uiDebouncer.Step(rawReconnect, now);
+        _uiReconnectAttempts = showReconnect ? Math.Max(_uiReconnectAttempts, bgAttempts) : 0;
 
         var maxRetries = Math.Max(1, gate.ReconnectRetryCount);
-        SetDetail(_uiReconnecting
+        SetDetail(showReconnect
             ? L.Fmt("status_reconnect_detail", Math.Min(_uiReconnectAttempts, maxRetries), maxRetries)
             : _state switch
             {
@@ -642,7 +638,7 @@ public sealed class BluetoothMonitor : IDisposable
                 Enabled = gate.Enabled && gate.AutoUnlock && !gate.Paused && radio,
                 RadioOk = radio,
                 Connected = result.Confirmed,
-                Reconnecting = _reconnecting,
+                Reconnecting = result.Next.Reconnecting,
                 SignalAt = SignalAtUnix
             });
             if (result.ShouldLock)
@@ -650,25 +646,26 @@ public sealed class BluetoothMonitor : IDisposable
                 _log.Info("手机已离开，自动锁屏");
                 SessionLocker.LockWorkstation(_log);
             }
-            bool needPoke = _reconnecting || _state != PresenceState.Present || !_lastHardLinked;
-            int pokeGap = _reconnecting ? Math.Max(1, gate.ReconnectRetryIntervalSec) : Math.Max(2, _cfg.ReconnectIntervalSec);
+            bool needPoke = result.Next.Reconnecting || _state != PresenceState.Present || !_lastHardLinked;
+            int pokeGap = result.Next.Reconnecting ? Math.Max(1, gate.ReconnectRetryIntervalSec) : Math.Max(2, _cfg.ReconnectIntervalSec);
             if (gate.PanWatchdog && needPoke && (now - _lastReconnect).TotalSeconds >= pokeGap)
             {
                 _lastReconnect = now;
                 foreach (var o in observations)
                 {
                     if (!_devices.TryGetValue(o.Key, out var info)) continue;
-                    _ = PokeDeviceAsync(info.BluetoothAddress, o.Key, _reconnecting);
+                    _ = PokeDeviceAsync(info.BluetoothAddress, o.Key, result.Next.Reconnecting);
                 }
             }
         }
     }
 
-    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通的设备。</summary>
+    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通（或 6 秒宽限内）的设备。</summary>
     private bool StillPresentNow(List<AuthorizedDevice> auth, DateTime now, GateConfig gate)
     {
-        if (!Win32Bluetooth.IsRadioAvailable()) return false;
-        if ((now - _machine.LastAnySignalAt).TotalSeconds > Math.Max(2, gate.FreshEvidenceWindowSec)) return false;
+        if (!Win32Bluetooth.IsRadioAvailable() || !gate.Enabled || gate.Paused) return false;
+        int grace = Math.Max(0, gate.LinkGraceSec);
+        if ((now - MachineState.LastAnySignalAt).TotalSeconds > Math.Max(Math.Max(2, gate.FreshEvidenceWindowSec), grace)) return false;
         foreach (var dev in auth)
         {
             if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) continue;
@@ -684,6 +681,10 @@ public sealed class BluetoothMonitor : IDisposable
                     if (fresh?.Connected == true) return true;
                 }
                 catch { }
+                if (_lastConnectedAt.TryGetValue(key, out var connAt) &&
+                    connAt <= now && (now - connAt).TotalSeconds <= grace &&
+                    (now - MachineState.LastAnySignalAt).TotalSeconds <= grace)
+                    return true;
             }
             else
             {
@@ -707,6 +708,24 @@ public sealed class BluetoothMonitor : IDisposable
         return false;
     }
 
+    /// <summary>异步探测失败：在锁内基于最新状态机累加尝试次数，避免被下一轮轮询覆盖。</summary>
+    private void RecordProbeFailure(bool countAttempt)
+    {
+        if (!countAttempt) return;
+        var now = DateTime.Now;
+        lock (_machineLock)
+            _machine = PresenceStateMachine.RecordReconnectAttempt(_machine, now);
+    }
+
+    /// <summary>异步探测成功：在锁内清零重连尝试次数。</summary>
+    private void RecordProbeSuccess(string key, DateTime now)
+    {
+        lock (_machineLock)
+            _machine = PresenceStateMachine.ResetReconnectAttempts(_machine);
+        _pokeOk[key] = now;
+        Interlocked.Exchange(ref _forcePoll, 1);
+    }
+
     /// <summary>仅后台代理调用：对已配对手机做一次 RFCOMM 服务查询以触发重连。</summary>
     private async Task PokeDeviceAsync(ulong address, string key, bool countAttempt)
     {
@@ -717,31 +736,28 @@ public sealed class BluetoothMonitor : IDisposable
             var bt = await BluetoothDevice.FromBluetoothAddressAsync(address);
             if (bt == null)
             {
-                if (countAttempt) _reconnectAttempts++;
+                RecordProbeFailure(countAttempt);
                 return;
             }
             var task = bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask();
             var done = await Task.WhenAny(task, Task.Delay(Math.Max(600, _cfg.ProbeTimeoutMs)));
             if (done != task)
             {
-                if (countAttempt) _reconnectAttempts++;
+                RecordProbeFailure(countAttempt);
                 return;
             }
             var res = await task;
             bool live = res.Services.Count > 0 || bt.ConnectionStatus == BluetoothConnectionStatus.Connected;
-            bool radioEvidence = (DateTime.Now - _machine.LastAnySignalAt).TotalSeconds <=
+            bool radioEvidence = (DateTime.Now - MachineState.LastAnySignalAt).TotalSeconds <=
                                  Math.Max(2, _cfg.FreshEvidenceWindowSec);
             if (live && radioEvidence)
-            {
-                _reconnectAttempts = 0;
-                _pokeOk[key] = DateTime.Now;
-                Interlocked.Exchange(ref _forcePoll, 1);
-            }
-            else if (countAttempt) _reconnectAttempts++;
+                RecordProbeSuccess(key, DateTime.Now);
+            else
+                RecordProbeFailure(countAttempt);
         }
         catch
         {
-            if (countAttempt) _reconnectAttempts++;
+            RecordProbeFailure(countAttempt);
         }
         finally { Interlocked.Exchange(ref _poking, 0); }
     }

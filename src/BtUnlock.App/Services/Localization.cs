@@ -205,6 +205,7 @@ public static class L
         ["cred_not_saved"] = "尚未保存密码，暂时无法自动解锁",
         ["msg_pwd_ok"] = "密码正确，可以正常自动解锁",
         ["msg_pwd_missing"] = "尚未保存 Windows 登录密码",
+        ["msg_acl_save_failed"] = "数据目录权限设置失败（需仅 SYSTEM 与 Administrators 可访问），已拒绝保存登录密码。请以管理员身份检查 C:\\ProgramData\\BtUnlock 的 ACL 后重试。",
         ["msg_delete_pwd"] = "清除后设备靠近将无法自动解锁，确定清除已保存的 Windows 登录密码？",
         ["msg_need_admin"] = "此操作需要管理员权限，是否继续？",
 
@@ -434,6 +435,7 @@ public static class L
         ["cred_not_saved"] = "No password saved, auto-unlock is unavailable",
         ["msg_pwd_ok"] = "Password is valid for auto-unlock",
         ["msg_pwd_missing"] = "No Windows password saved yet",
+        ["msg_acl_save_failed"] = "Failed to secure the data directory ACL (SYSTEM and Administrators only). Saving the Windows password was refused. Run as administrator and check the ACL of C:\\ProgramData\\BtUnlock, then retry.",
         ["msg_delete_pwd"] = "Clearing the password will stop auto-unlock. Delete the saved Windows password?",
         ["msg_need_admin"] = "Administrator rights are required. Continue?",
 
@@ -663,6 +665,7 @@ public static class L
         ["cred_not_saved"] = "パスワード未保存、自動解除は利用できません",
         ["msg_pwd_ok"] = "パスワードは正常に検証されました",
         ["msg_pwd_missing"] = "Windows パスワードが保存されていません",
+        ["msg_acl_save_failed"] = "データディレクトリのアクセス権の設定に失敗したため、Windows パスワードの保存を拒否しました。管理者権限で C:\\ProgramData\\BtUnlock の ACL を確認してから再試行してください。",
         ["msg_delete_pwd"] = "消去すると自動解除できなくなります。保存済みパスワードを削除しますか？",
         ["msg_need_admin"] = "管理者権限が必要です。続行しますか？",
 

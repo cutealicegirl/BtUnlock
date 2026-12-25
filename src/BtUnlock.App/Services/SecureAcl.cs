@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using BtUnlock.Models;
 
 namespace BtUnlock.Services;
 
@@ -9,14 +10,17 @@ namespace BtUnlock.Services;
 /// 禁用继承（不保留继承规则）并清除所有既有的 Allow/Deny 规则，
 /// 确保历史版本授予登录用户、Users 或其他账户的权限不会残留。
 /// 本软件仅限个人电脑，客户端带 requireAdministrator 清单，因此管理员与 SYSTEM 均可读写受保护数据。
+/// 所有收紧方法返回是否成功；调用方在保存密码等关键写入前必须检查返回值。
 /// </summary>
 public static class SecureAcl
 {
     private static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier AdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
 
-    public static void ProtectDirectory(string path, Logger? log = null)
+    /// <summary>收紧数据目录、子目录与全部文件 ACL；任一环节失败即返回 false。</summary>
+    public static bool ProtectDirectory(string path, Logger? log = null)
     {
+        bool ok = true;
         try
         {
             EnablePrivilege("SeTakeOwnershipPrivilege");
@@ -31,7 +35,7 @@ public static class SecureAcl
             di.SetAccessControl(ds);
             // 子目录与文件逐一清 ACL：禁用继承并移除历史授权后，旧文件不会保留可访问的 SID
             foreach (var file in di.GetFiles("*", SearchOption.AllDirectories))
-                ProtectFile(file.FullName, log);
+                if (!ProtectFile(file.FullName, log)) ok = false;
             foreach (var sub in di.GetDirectories("*", SearchOption.AllDirectories))
             {
                 try
@@ -43,28 +47,73 @@ public static class SecureAcl
                     AddAllowed(ss, isDirectory: true);
                     sub.SetAccessControl(ss);
                 }
-                catch (Exception ex) { log?.Warn("设置子目录权限失败：" + ex.Message); }
+                catch (Exception ex) { ok = false; log?.Warn("设置子目录权限失败：" + ex.Message); }
             }
+            if (!IsProtected(di.FullName)) ok = false;
         }
-        catch (Exception ex) { log?.Warn("设置目录权限失败：" + ex.Message); }
+        catch (Exception ex) { ok = false; log?.Warn("设置目录权限失败：" + ex.Message); }
+        return ok;
     }
 
-    public static void ProtectFile(string path, Logger? log = null)
+    public static bool ProtectFile(string path, Logger? log = null)
     {
         try
         {
             EnablePrivilege("SeTakeOwnershipPrivilege");
             EnablePrivilege("SeRestorePrivilege");
             var fi = new FileInfo(path);
-            if (!fi.Exists) return;
+            if (!fi.Exists) return true;
             var fs = fi.GetAccessControl(AccessControlSections.All);
             fs.SetOwner(AdministratorsSid);
             fs.SetAccessRuleProtection(true, false);
             ClearRules(fs);
             AddAllowed(fs, isDirectory: false);
             fi.SetAccessControl(fs);
+            return IsProtected(fi.FullName);
         }
-        catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); }
+        catch (Exception ex) { log?.Warn("设置文件权限失败：" + ex.Message); return false; }
+    }
+
+    /// <summary>写入密码前的最终闸门：先重新收紧目录与密码文件，再回读核验实际 ACL。</summary>
+    public static bool EnsureDataDirectoryLockedDown(Logger? log = null)
+    {
+        bool ok = ProtectDirectory(AppConfig.DataDir, log);
+        if (!IsProtected(AppConfig.DataDir)) ok = false;
+        if (File.Exists(AppConfig.CredentialPath) && !IsProtected(AppConfig.CredentialPath)) ok = false;
+        if (!ok) log?.Warn("数据目录权限核验未通过，已拒绝写入登录密码");
+        return ok;
+    }
+
+    /// <summary>回读核验：所有者 Administrators、禁用继承且仅 SYSTEM 与 Administrators 拥有完全控制。</summary>
+    public static bool IsProtected(string path)
+    {
+        try
+        {
+            var di = new DirectoryInfo(path);
+            if (di.Exists) return Verify(di.GetAccessControl(AccessControlSections.All), isDirectory: true);
+            var fi = new FileInfo(path);
+            if (!fi.Exists) return true;
+            return Verify(fi.GetAccessControl(AccessControlSections.All), isDirectory: false);
+        }
+        catch { return false; }
+    }
+
+    private static bool Verify(FileSystemSecurity security, bool isDirectory)
+    {
+        if (!security.AreAccessRulesProtected) return false;
+        if (!Equals(security.GetOwner(typeof(SecurityIdentifier)), AdministratorsSid)) return false;
+        var rules = security.GetAccessRules(true, true, typeof(SecurityIdentifier))
+            .OfType<FileSystemAccessRule>().ToList();
+        if (rules.Any(r => r.AccessControlType == AccessControlType.Deny)) return false;
+        var allowed = rules.Select(r => r.IdentityReference).OfType<SecurityIdentifier>().ToHashSet();
+        if (allowed.Count != 2 || !allowed.Contains(SystemSid) || !allowed.Contains(AdministratorsSid)) return false;
+        foreach (var r in rules)
+        {
+            if ((r.FileSystemRights & FileSystemRights.FullControl) != FileSystemRights.FullControl) return false;
+            if (isDirectory && (r.InheritanceFlags & (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) !=
+                               (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit)) return false;
+        }
+        return true;
     }
 
     private static void ClearRules(FileSystemSecurity security)

@@ -1133,7 +1133,21 @@ public partial class MainWindow : Window
             MessageBox.Show(err, L.Get("security_title"), MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
-        CredentialService.Save(TxtUser.Text, pwd, "");
+        try
+        {
+            CredentialService.Save(TxtUser.Text, pwd, "");
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            TxtPassword.Clear();
+            TxtPasswordPlain.Clear();
+            App.Log.Error("保存登录密码被拒绝：" + ex.Message);
+            CredStatus.Text = "✘ " + L.Get("msg_acl_save_failed");
+            SetStateBrush(CredStatus, "StateError");
+            MessageBox.Show(L.Get("msg_acl_save_failed"), L.Get("security_title"),
+                MessageBoxButton.OK, MessageBoxImage.Error);
+            return;
+        }
         TxtPassword.Clear();
         TxtPasswordPlain.Clear();
         App.Log.Info("Windows 登录密码已验证并加密保存");

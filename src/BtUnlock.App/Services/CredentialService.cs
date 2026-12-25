@@ -19,10 +19,18 @@ public static class CredentialService
 
     public static CredentialRecord? Load() => Dpapi.ReadProtectedJson<CredentialRecord>(AppConfig.CredentialPath);
 
+    /// <summary>写入前强制核验数据目录 ACL，写入后核验密码文件 ACL；任一步失败即拒绝保存并清理该文件。</summary>
     public static void Save(string user, string password, string domain = "")
     {
+        if (!SecureAcl.EnsureDataDirectoryLockedDown())
+            throw new UnauthorizedAccessException("数据目录权限设置失败，已拒绝保存 Windows 登录密码");
         var rec = new CredentialRecord { User = user.Trim(), Password = password, Domain = domain.Trim() };
         Dpapi.WriteProtectedJson(AppConfig.CredentialPath, rec);
+        if (!SecureAcl.ProtectFile(AppConfig.CredentialPath))
+        {
+            try { File.Delete(AppConfig.CredentialPath); } catch { }
+            throw new UnauthorizedAccessException("密码文件权限设置失败，已删除刚写入的文件并拒绝保存");
+        }
     }
 
     public static void Delete()

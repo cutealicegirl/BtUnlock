@@ -26,7 +26,8 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         // 数据目录只允许 SYSTEM 与 Administrators 访问，禁用继承并清除旧文件 ACL
-        SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
+        if (!SecureAcl.ProtectDirectory(AppConfig.DataDir, Log))
+            Log.Warn("数据目录权限未能完全收紧，将拒绝保存登录密码");
         Monitor = new BluetoothMonitor(Config, Log, isAuthority: false);
         L.SetLanguage(Config.Language);
         Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
