@@ -2,15 +2,18 @@ namespace BtUnlock.Core;
 
 /// <summary>
 /// 识别耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
-/// 口径：从开始检测（锁屏 / 手机离开 / 恢复检测 / 代理复位）到状态机判定 Present（可解锁）。
-/// 仅后台权威代理写入 state.json，客户端只读展示、不自行计时，避免两套时钟造成数值不更新或错误。
+/// 统计口径：锁定后进入锁屏界面，或开机后进入锁屏界面 → 开始检测 → 检测到授权设备
+/// → 将放行快照置为可通过鼠标/键盘提交解锁为止的总耗时。
+/// 仅后台权威代理计时并写入 state.json，客户端只读展示，避免两套时钟造成数值不更新或错误。
 /// </summary>
 public sealed class DetectionStats
 {
     public const double MaxSampleSeconds = 600;
+    public const int MaxSignalAgeSec = 8;
     private const int MaxSamples = 30;
     private readonly List<double> _samples = new();
     private long _startTickMs;
+    private long _deviceTickMs;
     private bool _running;
 
     /// <summary>最近一次有效识别耗时（秒）；无样本时为 -1。</summary>
@@ -21,11 +24,29 @@ public sealed class DetectionStats
     /// <summary>历史平均识别耗时（秒）；无样本时为 -1。</summary>
     public double AverageSeconds => _samples.Count == 0 ? -1 : _samples.Average();
 
-    /// <summary>开始或重置一次检测计时。</summary>
+    /// <summary>是否存在进行中的锁屏识别周期。</summary>
+    public bool Running => _running;
+
+    /// <summary>开始一次锁屏检测计时（仅进入锁屏 / 登录界面时调用）。</summary>
     public void Start(long nowTickMs)
     {
         _startTickMs = nowTickMs;
+        _deviceTickMs = 0;
         _running = true;
+    }
+
+    /// <summary>记录首次检测到授权设备的时刻，用于拆分为「检测」与「识别」两段。</summary>
+    public void MarkDeviceDetected(long nowTickMs)
+    {
+        if (!_running || _deviceTickMs != 0 || nowTickMs < _startTickMs) return;
+        _deviceTickMs = nowTickMs;
+    }
+
+    /// <summary>作废本次计时（会话已解锁 / 检测暂停 / 蓝牙关闭），不写入样本。</summary>
+    public void Cancel()
+    {
+        _running = false;
+        _deviceTickMs = 0;
     }
 
     public void Stop() => _running = false;
@@ -39,12 +60,20 @@ public sealed class DetectionStats
         return Math.Min(sec, MaxSampleSeconds);
     }
 
+    /// <summary>从开始检测到检测到设备的耗时（秒）；尚未检测到设备时为 0。</summary>
+    public double DetectionPhaseSeconds => _deviceTickMs == 0 ? 0 : Math.Max(0, (_deviceTickMs - _startTickMs) / 1000.0);
+
+    /// <summary>从检测到设备到置为可解锁的耗时（秒）；尚未检测到设备时为 0。</summary>
+    public double RecognitionPhaseSeconds(long nowTickMs) =>
+        _deviceTickMs == 0 ? 0 : Math.Max(0, (nowTickMs - _deviceTickMs) / 1000.0);
+
     /// <summary>完成一次识别并记录样本；超长或单调时钟回退视为异常并丢弃，返回是否接受。</summary>
     public bool Complete(long nowTickMs)
     {
         bool wasRunning = _running;
         long delta = nowTickMs - _startTickMs;
         _running = false;
+        _deviceTickMs = 0;
         if (!wasRunning || delta < 0) return false;
         double sec = delta / 1000.0;
         if (sec >= MaxSampleSeconds) return false;
@@ -64,5 +93,26 @@ public sealed class DetectionStats
         LastSeconds = lastSeconds >= 0 && lastSeconds < MaxSampleSeconds
             ? lastSeconds
             : (_samples.Count > 0 ? _samples[^1] : -1);
+    }
+}
+
+/// <summary>
+/// 与凭据提供程序 LoadPresence 放行条件严格对齐的纯判定，
+/// 用于确定「已置为可通过鼠标或键盘操作解锁」的准确计时终点。
+/// </summary>
+public static class UnlockablePresence
+{
+    public static bool IsReady(
+        string? state, string? mac, bool enabled, bool radioOk, bool connected,
+        long signalAtUnixSec, long nowUnixSec,
+        bool requireConnectedLink = true, int maxSignalAgeSec = DetectionStats.MaxSignalAgeSec)
+    {
+        if (!string.Equals(state, "Present", StringComparison.Ordinal)) return false;
+        if (string.IsNullOrWhiteSpace(mac)) return false;
+        if (!enabled || !radioOk) return false;
+        if (requireConnectedLink && !connected) return false;
+        if (signalAtUnixSec <= 0) return false;
+        long age = nowUnixSec - signalAtUnixSec;
+        return age >= -30 && age <= maxSignalAgeSec;
     }
 }
