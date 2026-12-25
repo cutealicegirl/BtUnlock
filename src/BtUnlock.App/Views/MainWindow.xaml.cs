@@ -1301,16 +1301,19 @@ public partial class MainWindow : Window
         }
         bool reconnecting = App.Monitor.UiReconnecting;
         bool departing = App.Monitor.UiDepartureWarning;
-        // 当前状态只表达「设备在场 / 离场 / 预警」本身，不与「自动解锁整体就绪」混为一谈：
-        // 就绪度由下方「自动解锁」徽章单独承担，避免「设备在附近，已解锁」被涂成红色矛盾色。
+        // 自动解锁尚未就绪（还需完成具体设置）时按红色警示显示，与「还需完成具体的设置才可解锁」文案一致
         string stateKey = radioOff ? "StateError"
-            : paused || departing ? "StateWarn"
-            : reconnecting || st == PresenceState.Absent ? "StateInfo"
+            : paused ? "StateWarn"
+            : !ready ? "StateError"
+            : departing ? "StateWarn"
+            : reconnecting ? "StateInfo"
             : st == PresenceState.Present ? "StateOk" : "StateWarn";
-        // 图标使用固定静态四色：绿=正常/在场、蓝=检测中/信息、黄=检测关闭/即将锁定、红=异常/缺失
+        // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/未就绪
         string iconKey = radioOff ? "IconError"
-            : paused || departing ? "IconPaused"
-            : reconnecting || st == PresenceState.Absent ? "IconInfo"
+            : paused ? "IconPaused"
+            : !ready ? "IconError"
+            : departing ? "IconInfo"
+            : reconnecting ? "IconInfo"
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
