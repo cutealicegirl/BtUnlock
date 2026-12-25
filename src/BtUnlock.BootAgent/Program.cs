@@ -14,6 +14,11 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // 桌面气泡子进程：运行在用户交互会话中，必须与常驻 SYSTEM 监控实例并行，故放在全局互斥之前
+        int notifyIdx = Array.FindIndex(args, a => a.Equals("--notify-departure", StringComparison.OrdinalIgnoreCase));
+        if (notifyIdx >= 0)
+            return DepartureNotifier.ShowBalloon(notifyIdx + 1 < args.Length ? args[notifyIdx + 1] : "zh");
+
         bool force = args.Any(a => a.Equals("--force", StringComparison.OrdinalIgnoreCase));
         string mutexName = force ? @"Global\BtUnlockBootAgentTest" : @"Global\BtUnlockBootAgent";
 
