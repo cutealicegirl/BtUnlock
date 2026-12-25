@@ -375,6 +375,10 @@ bool LoadReconnecting(bool& reconnecting)
 struct CpStrings
 {
     const wchar_t* title;
+    // 大图标磁贴下方的动态标题：按检测模式 / 配置完整性 / 设备连接状态即时改写
+    const wchar_t* titleWaiting;
+    const wchar_t* titleReady;
+    const wchar_t* titleSetup;
     const wchar_t* waiting;
     const wchar_t* ready;
     const wchar_t* autoUnlocking;
@@ -396,10 +400,14 @@ struct CpStrings
     const wchar_t* radioOffFail;
     // 信号暂时丢失、正在做判离线前重连确认时的实际状态提示（不放行解锁）
     const wchar_t* reconnectStatus;
+    // 配置闸门未通过（未授权设备 / 未开启自动解锁 / 未保存密码）时的状态提示
+    const wchar_t* setupStatus;
 };
 
 static const CpStrings kCpZh = {
-    L"蓝牙锁 · 蓝牙解锁", L"等待已授权设备靠近…", L"设备已靠近 · 提交解锁",
+    L"蓝牙锁 · 蓝牙解锁",
+    L"蓝牙锁 · 等待设备靠近", L"蓝牙锁 · 可解锁", L"蓝牙锁 · 待完成设置",
+    L"等待已授权设备靠近…（也可直接用密码登录）", L"设备已靠近 · 点击「提交解锁」",
     L"设备已靠近 · 正在解锁…", L"提交解锁",
     L"验证失败，请直接用密码登录，或稍后重试", L"未检测到已授权设备靠近，暂时无法解锁",
     L"等待设备靠近…（也可直接用密码登录）",
@@ -412,10 +420,13 @@ static const CpStrings kCpZh = {
     L"蓝牙锁 · 电脑蓝牙未开启",
     L"⚠ 电脑蓝牙未开启：无法检测设备，也无法用蓝牙解锁或自动锁屏。请用密码登录，进入桌面后开启电脑蓝牙",
     L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙",
-    L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）"
+    L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）",
+    L"尚未完成蓝牙锁设置，请使用密码或 PIN 登录"
 };
 static const CpStrings kCpEn = {
-    L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock",
+    L"Bluetooth Lock · Unlock",
+    L"Bluetooth Lock · Waiting for device", L"Bluetooth Lock · Ready to unlock", L"Bluetooth Lock · Setup needed",
+    L"Waiting for a trusted device… (you can still use your password)", L"Trusted device nearby · Click \"Submit Unlock\"",
     L"Trusted device nearby · Unlocking…", L"Submit Unlock",
     L"Verification failed. Use your password or try again later",
     L"No trusted device nearby, unlock unavailable",
@@ -430,11 +441,14 @@ static const CpStrings kCpEn = {
     L"Bluetooth Lock · PC Bluetooth is off",
     L"⚠ PC Bluetooth is off: devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
     L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth.",
-    L"Signal temporarily lost · Reconnecting to trusted device… (you can still use your password)"
+    L"Signal temporarily lost · Reconnecting to trusted device… (you can still use your password)",
+    L"Bluetooth Lock setup incomplete. Use your password or PIN"
 };
 static const CpStrings kCpJa = {
-    L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
-    L"デバイスが近くにあります · ロック解除を送信",
+    L"Bluetooth Lock · ロック解除",
+    L"Bluetooth Lock · デバイス待機中", L"Bluetooth Lock · 解除可能", L"Bluetooth Lock · 設定が必要",
+    L"登録済みデバイスを待機中…（パスワードでもログインできます）",
+    L"デバイスが近くにあります · 「ロック解除を送信」をクリック",
     L"デバイスが近くにあります · 解除中…", L"ロック解除を送信",
     L"認証に失敗しました。パスワードでログインするか、後でもう一度お試しください",
     L"登録済みデバイスが近くにないため、解除できません",
@@ -449,7 +463,8 @@ static const CpStrings kCpJa = {
     L"Bluetooth Lock · PC の Bluetooth がオフ",
     L"⚠ PC の Bluetooth がオフです：デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
     L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください",
-    L"信号が一時的に途切れました · 登録済みデバイスに再接続中…（パスワードでもログインできます）"
+    L"信号が一時的に途切れました · 登録済みデバイスに再接続中…（パスワードでもログインできます）",
+    L"Bluetooth Lock の設定が未完了です。パスワードまたは PIN でログインしてください"
 };
 
 static const CpStrings& GetCpStrings()
@@ -1244,7 +1259,17 @@ public:
                (m_reconnectTextVisible.load() ? 32u : 0u) |
                (m_autoSubmit.load() ? 64u : 0u) |
                (inCooldown ? 128u : 0u) |
-               (denied ? 256u : 0u);
+               (denied ? 256u : 0u) |
+               (m_gateOk.load() ? 512u : 0u);
+    }
+    /// <summary>大图标磁贴下方的标题：随检测开关、电脑蓝牙、配置完整性与设备连接状态即时改写。</summary>
+    std::wstring ComputeTitleText() const
+    {
+        const auto& s = GetCpStrings();
+        if (m_detectionPaused.load()) return s.pausedTitle;
+        if (m_radioOff.load()) return s.radioOffTitle;
+        if (!m_gateOk.load()) return s.titleSetup;
+        return m_ready.load() ? s.titleReady : s.titleWaiting;
     }
     std::wstring ComputeStatusText() const
     {
@@ -1257,11 +1282,12 @@ public:
             return s.fail;
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return s.denied;
+        // 配置闸门未通过时优先说明「程序尚未设置完成」，避免误报成单纯「设备未靠近」
+        if (!m_gateOk.load()) return s.setupStatus;
         if (!m_ready.load())
             return m_reconnectTextVisible.load() ? s.reconnectStatus : s.waitDevice;
         if (m_autoSubmit.load())
             return s.autoUnlocking;
-        // 提交按钮支持鼠标左键、Enter 与空格三种方式，文案统一为「提交解锁」
         return s.ready;
     }
 
@@ -1372,18 +1398,19 @@ public:
             { CPFT_SUBMIT_BUTTON, false, true }
         };
         const auto& s = GetCpStrings();
-        // 检测关闭时磁贴标题本身也换成醒目标题，锁屏与解锁界面在磁贴列表中即可看到
-        const wchar_t* normalTitle = m_detectionPaused.load() ? s.pausedTitle
-            : (m_radioOff.load() ? s.radioOffTitle : s.title);
-        const wchar_t* label = fields[dwIndex].isWaiting ? s.waiting
-            : (fields[dwIndex].isSubmit ? s.submit : normalTitle);
+        // 磁贴下方标题（字段 1）按当前模式动态生成，字段 0 保留固定无障碍名称
+        std::wstring label;
+        if (dwIndex == 0) label = s.title;
+        else if (dwIndex == 1) label = ComputeTitleText();
+        else if (dwIndex == 2) label = s.waiting;
+        else label = s.submit;
         auto* fd = (CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR*)CoTaskMemAlloc(sizeof(CREDENTIAL_PROVIDER_FIELD_DESCRIPTOR));
         if (!fd) return E_OUTOFMEMORY;
         ZeroMemory(fd, sizeof(*fd));
         fd->dwFieldID = dwIndex;
         fd->cpft = fields[dwIndex].type;
         fd->guidFieldType = GUID_NULL;
-        if (FAILED(SHStrDupW(label, &fd->pszLabel)))
+        if (FAILED(SHStrDupW(label.c_str(), &fd->pszLabel)))
         {
             CoTaskMemFree(fd);
             return E_OUTOFMEMORY;
@@ -1400,6 +1427,7 @@ private:
         bool paused = IsDetectionPaused();
         m_detectionPaused.store(paused);
         bool gateOk = ReadConfigGate();
+        m_gateOk.store(gateOk);
         bool radioOff = false;
         LoadRadioOff(radioOff);
         m_radioOff.store(radioOff);
@@ -1486,6 +1514,7 @@ private:
     CBtUnlockCredential* m_pCred = nullptr;
     std::atomic<bool> m_visible{ false };
     std::atomic<bool> m_ready{ false };
+    std::atomic<bool> m_gateOk{ false };
     std::atomic<bool> m_detectionPaused{ false };
     std::atomic<bool> m_radioOff{ false };
     std::atomic<bool> m_reconnecting{ false };
@@ -1529,11 +1558,8 @@ STDMETHODIMP CBtUnlockCredential::GetStringValue(DWORD dwFieldID, PWSTR* ppwsz)
     if (!ppwsz || dwFieldID >= 4) return E_INVALIDARG;
     const auto& s = GetCpStrings();
     std::wstring text;
-    // 标题与状态行同步呈现检测关闭 / 蓝牙未开启的重点提示
-    const wchar_t* title = m_pProvider->IsDetectionPausedNow() ? s.pausedTitle
-        : (m_pProvider->IsRadioOffNow() ? s.radioOffTitle : s.title);
-    if (dwFieldID == 0) text = title;
-    else if (dwFieldID == 1) text = title;
+    if (dwFieldID == 0) text = s.title;
+    else if (dwFieldID == 1) text = m_pProvider->ComputeTitleText();
     else if (dwFieldID == 2) text = m_pProvider->ComputeStatusText();
     else text = s.submit;
     return SHStrDupW(text.c_str(), ppwsz);

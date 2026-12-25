@@ -737,9 +737,10 @@ public sealed class BluetoothMonitor : IDisposable
             }
             else if (!warningNow && _departureNoticeActive && _state == PresenceState.Present)
             {
-                // 离场气泡弹出后、真实锁定前的倒计时内设备重新上线：补发「设备上线 · 已取消锁定」气泡
+                // 离场气泡弹出后、真实锁定前的倒计时内设备重新上线：立即补发「设备上线 · 已取消锁定」气泡，
+                // 不再加 1 秒抑制（否则 1 秒内恢复会完全丢失取消锁定反馈）
                 _departureNoticeActive = false;
-                if ((now - _lastDepartureNotice).TotalSeconds >= 1)
+                if ((now - _lastDepartureNotice).TotalSeconds <= 15)
                 {
                     _lastDepartureNotice = now;
                     DepartureNotifier.NotifyDesktop(_cfg.Language, _log, recovered: true);

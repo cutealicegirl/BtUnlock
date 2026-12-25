@@ -1340,7 +1340,13 @@ public partial class MainWindow : Window
             : st == PresenceState.Present
                 ? (!ready ? L.Get("status_present_not_ready") : L.Get("status_present"))
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
-        StatusDetail.Text = !ready && !radioOff && !paused ? readyHint : App.Monitor.Detail;
+        // 在场且已就绪时主标题「设备在附近，已解锁」已完整表达状态，
+        // 不再显示重复的「设备已靠近，可以解锁：蓝牙锁」小字；仅在其他需要补充说明的场景中展示详情。
+        string detail = !ready && !radioOff && !paused ? readyHint : App.Monitor.Detail;
+        if (st == PresenceState.Present && ready) detail = "";
+        if (detail == StatusTitle.Text) detail = "";
+        StatusDetail.Text = detail;
+        StatusDetail.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", readyHint);
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
