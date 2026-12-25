@@ -54,6 +54,8 @@ public sealed class BluetoothMonitor : IDisposable
     // 仅用于界面展示的去抖状态：连续 3 秒才显示重连文案，显示后至少保持 2 秒；不影响解锁判定
     private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
+    // 客户端只读 state.json：统计签名变化立即推送界面刷新，避免等 UI 定时器
+    private DetectionStatsView.Signature _lastStatsSignature;
 
     public event Action<PresenceState, string>? PresenceChanged;
     public event Action? DevicesUpdated;
@@ -349,6 +351,14 @@ public sealed class BluetoothMonitor : IDisposable
             int interval = _sessionLocked || _state != PresenceState.Present
                 ? Math.Max(150, _cfg.FastPollMs)
                 : Math.Max(150, _cfg.PollIntervalMs);
+            // 放行快照已写出、CP 复检窗口未满时，精确等到可解锁边沿的下一次轮询，
+            // 让样本在真实可解锁瞬间落盘，不再多等一整个轮询周期造成统计与展示延迟。
+            if (_isAuthority && _stats.Running && _stats.UnlockableSnapshotWritten &&
+                !_stats.IsCpReady(Environment.TickCount64))
+            {
+                long remain = _stats.CpReadyTickMs - Environment.TickCount64;
+                if (remain > 0) interval = (int)Math.Min(interval, Math.Max(20, remain));
+            }
             try { await Task.Delay(interval, ct); }
             catch (OperationCanceledException) { break; }
         }
@@ -676,6 +686,15 @@ public sealed class BluetoothMonitor : IDisposable
         // UI 展示去抖：后台重连尝试超过 1 次后连续 3 秒仍无法连接才显示「正在确认设备连接」，
         // 显示后至少保持 2 秒；去抖只影响文案，不影响在场判定、自动锁屏与解锁放行。
         var uiState = _isAuthority ? _agentState : AgentStateStore.Load();
+        if (!_isAuthority)
+        {
+            var sig = DetectionStatsView.Of(uiState.LastDetectionSeconds, uiState.DetectionDurations, uiState.DetectionStartUnixMs);
+            if (sig != _lastStatsSignature)
+            {
+                _lastStatsSignature = sig;
+                StatsChanged?.Invoke();
+            }
+        }
         int bgAttempts = _isAuthority ? result.Next.ReconnectAttempts : uiState.ReconnectAttempts;
         bool rawReconnect = result.Next.Reconnecting && bgAttempts > 1;
         bool showReconnect = _uiDebouncer.Step(rawReconnect, now);

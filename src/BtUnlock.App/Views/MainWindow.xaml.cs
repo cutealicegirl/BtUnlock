@@ -150,7 +150,8 @@ public partial class MainWindow : Window
         bool visible = IsVisible && WindowState != WindowState.Minimized;
         if (visible == _lastVisible) return;
         _lastVisible = visible;
-        _timer.Interval = TimeSpan.FromSeconds(visible ? 0.5 : 3);
+        // 窗口不可见/最小化时 1 秒刷新（原 3 秒），配合 state.json 签名推送避免返回桌面看到旧耗时
+        _timer.Interval = TimeSpan.FromSeconds(visible ? 0.5 : 1);
         if (visible) RefreshStatus(true);
     }
 
