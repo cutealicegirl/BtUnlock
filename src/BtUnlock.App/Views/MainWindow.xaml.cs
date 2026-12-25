@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -8,6 +8,7 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
+using BtUnlock.Core;
 using BtUnlock.Models;
 using BtUnlock.Services;
 using Brush = System.Windows.Media.Brush;
@@ -160,7 +161,6 @@ public partial class MainWindow : Window
         ChkAutoLock.IsChecked = c.AutoLock;
         ChkDetection.IsChecked = !App.Monitor.Paused;
         ChkOnlyPhoneWearable.IsChecked = c.OnlyShowPhonesAndWearables;
-        ChkStartup.IsChecked = InstallationService.IsStartWithWindows();
         NavOverview.IsDefault = true;
         foreach (ComboBoxItem item in CmbLanguage.Items)
             if (item.Tag?.ToString() == L.Language) CmbLanguage.SelectedItem = item;
@@ -705,7 +705,6 @@ public partial class MainWindow : Window
         BtnRescan.ToolTip = L.Get("tip_rescan");
         ChkAutoUnlock.ToolTip = L.Get("tip_auto_unlock");
         ChkAutoLock.ToolTip = L.Get("tip_auto_lock");
-        ChkStartup.ToolTip = L.Get("tip_startup");
         ChkOnlyPhoneWearable.ToolTip = L.Get("tip_only_phone");
         BtnPickImage.ToolTip = L.Get("bg_pick");
         BtnClearImage.ToolTip = L.Get("bg_clear");
@@ -968,21 +967,6 @@ public partial class MainWindow : Window
         ApplyBackground();
         _bgSaveTimer.Stop();
         _bgSaveTimer.Start();
-    }
-
-    private void ChkStartup_Click(object sender, RoutedEventArgs e)
-    {
-        var enable = ChkStartup.IsChecked == true;
-        var r = InstallationService.SetStartWithWindows(enable);
-        if (!r.Ok)
-        {
-            ChkStartup.IsChecked = !enable;
-            MessageBox.Show(r.Message, L.Get("chk_startup"));
-            return;
-        }
-        App.Config.StartWithWindows = enable;
-        App.Config.Save();
-        App.Log.Info(L.Get(enable ? "log_startup_on" : "log_startup_off"));
     }
 
     private void Nav_Click(object sender, RoutedEventArgs e)
@@ -1300,7 +1284,7 @@ public partial class MainWindow : Window
             // 蓝牙未开启不是软件开关能恢复的，隐藏「立即开启检测」避免误导用户
             BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool reconnecting = App.Monitor.Reconnecting;
+        bool reconnecting = App.Monitor.UiReconnecting;
         string stateKey = radioOff ? "StateError"
             : paused ? "StateWarn"
             : !ready ? "StateError"

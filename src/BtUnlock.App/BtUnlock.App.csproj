@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.22621.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
@@ -10,11 +10,15 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>5.5.5</Version>
+    <Version>6.0</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Core\PresenceStateMachine.cs" />
+  </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\avatar\*.png" />

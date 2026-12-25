@@ -69,7 +69,7 @@ if (Test-Path -LiteralPath $restoreExe) {
     Write-Host "system default lock screen wallpaper restored"
 }
 
-$log = 'C:\Users\Public\btunlock-cp.log'
+$log = 'C:\ProgramData\BtUnlock\btunlock-cp.log'
 if (Test-Path $log) { Remove-Item -LiteralPath $log -Force }
-Write-Host "old cp log cleared"
+Write-Host "cp log cleared"
 Write-Host "DONE"

@@ -4,12 +4,14 @@ setlocal
 set "ROOT=%~dp0.."
 set "STAGE=%ROOT%\dist\stage"
 
-echo [1/4] 发布客户端...
-dotnet publish "%ROOT%\src\BtUnlock.App\BtUnlock.App.csproj" -c Release -r win-x64 --self-contained false -o "%STAGE%" /nologo
+if exist "%STAGE%" rmdir /s /q "%STAGE%"
+
+echo [1/4] 发布客户端（自包含 .NET 10 运行时，无需系统预装）...
+dotnet publish "%ROOT%\src\BtUnlock.App\BtUnlock.App.csproj" -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -o "%STAGE%" /nologo
 if errorlevel 1 ( echo [错误] 客户端编译失败 & exit /b 1 )
 
-echo [2/4] 发布后台监控...
-dotnet publish "%ROOT%\src\BtUnlock.BootAgent\BtUnlock.BootAgent.csproj" -c Release -r win-x64 --self-contained false -o "%STAGE%" /nologo
+echo [2/4] 发布后台监控（自包含 .NET 10 运行时）...
+dotnet publish "%ROOT%\src\BtUnlock.BootAgent\BtUnlock.BootAgent.csproj" -c Release -r win-x64 --self-contained true -p:DebugType=none -p:DebugSymbols=false -o "%STAGE%" /nologo
 if errorlevel 1 ( echo [错误] 后台监控编译失败 & exit /b 1 )
 
 echo [3/4] 复制凭据提供程序...

@@ -10,7 +10,7 @@ namespace BtUnlock;
 /// </summary>
 internal static class Program
 {
-    private const string BootLog = @"C:\Users\Public\btunlock-boot.log";
+    private static readonly string BootLog = Path.Combine(AppConfig.DataDir, "btunlock-agent.log");
 
     private static int Main(string[] args)
     {
@@ -22,8 +22,8 @@ internal static class Program
             return 0; // 已有实例在运行
 
         var log = new Logger(BootLog);
-        // SYSTEM 身份启动时修复数据目录及文件的交互用户访问权限，避免客户端无法读写设置
-        SecureAcl.EnsureCurrentUserAccess(AppConfig.DataDir, log);
+        // SYSTEM 身份收紧数据目录权限：仅 SYSTEM / Administrators，禁用继承并清除旧 ACL
+        SecureAcl.ProtectDirectory(AppConfig.DataDir, log);
         L.SetLanguage(AppConfig.Load().Language);
         log.Info("自动解锁后台服务已启动");
 
@@ -36,7 +36,7 @@ internal static class Program
                 if (monitor == null)
                 {
                     log.Info("正在检测授权手机…");
-                    monitor = new BluetoothMonitor(AppConfig.Load(), log);
+                    monitor = new BluetoothMonitor(AppConfig.Load(), log, isAuthority: true);
                     monitor.Start();
                 }
                 else if (ShouldReloadConfig())
@@ -44,7 +44,7 @@ internal static class Program
                     // 配置（授权设备/开关）被客户端修改后立即生效
                     log.Info("设置已更新，已重新加载");
                     monitor.Dispose();
-                    monitor = new BluetoothMonitor(AppConfig.Load(), log);
+                    monitor = new BluetoothMonitor(AppConfig.Load(), log, isAuthority: true);
                     monitor.Start();
                 }
             }

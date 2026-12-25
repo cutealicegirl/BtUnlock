@@ -15,8 +15,38 @@
 #include <sstream>
 #include <vector>
 
-// 诊断日志（仅记录状态与返回码，不记录密码明文），位于所有用户可读的公共目录便于排查
-static const wchar_t* kCpLogFile = L"C:\\Users\\Public\\btunlock-cp.log";
+// 诊断日志移至受保护数据目录（仅 SYSTEM 与 Administrators 可访问），
+// 单文件上限 1 MB、最多 2 份轮转备份；仅记录状态与返回码，绝不记录密码、用户名或完整 MAC。
+static const wchar_t* kCpLogFile = L"C:\\ProgramData\\BtUnlock\\btunlock-cp.log";
+static const LONGLONG kCpMaxLogBytes = 1024LL * 1024LL;
+static const int kCpMaxBackups = 2;
+static std::mutex g_cpLogMutex;
+
+static void RotateCpLogLocked()
+{
+    HANDLE h = CreateFileW(kCpLogFile, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    LARGE_INTEGER sz{};
+    bool tooBig = GetFileSizeEx(h, &sz) && sz.QuadPart >= kCpMaxLogBytes;
+    CloseHandle(h);
+    if (!tooBig) return;
+
+    wchar_t oldest[MAX_PATH];
+    swprintf(oldest, MAX_PATH, L"%s.%d", kCpLogFile, kCpMaxBackups);
+    DeleteFileW(oldest);
+    for (int i = kCpMaxBackups - 1; i >= 1; --i)
+    {
+        wchar_t src[MAX_PATH], dst[MAX_PATH];
+        swprintf(src, MAX_PATH, L"%s.%d", kCpLogFile, i);
+        swprintf(dst, MAX_PATH, L"%s.%d", kCpLogFile, i + 1);
+        MoveFileExW(src, dst, MOVEFILE_REPLACE_EXISTING);
+    }
+    wchar_t first[MAX_PATH];
+    swprintf(first, MAX_PATH, L"%s.1", kCpLogFile);
+    MoveFileExW(kCpLogFile, first, MOVEFILE_REPLACE_EXISTING);
+}
 
 static void CpLog(const char* fmt, ...)
 {
@@ -36,6 +66,8 @@ static void CpLog(const char* fmt, ...)
     if (n > (int)sizeof(body) - 2) n = (int)sizeof(body) - 2;
     body[n++] = '\r';
     body[n++] = '\n';
+    std::lock_guard<std::mutex> lock(g_cpLogMutex);
+    RotateCpLogLocked();
     HANDLE h = CreateFileW(kCpLogFile, FILE_APPEND_DATA,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -43,15 +75,6 @@ static void CpLog(const char* fmt, ...)
     DWORD written = 0;
     WriteFile(h, body, (DWORD)n, &written, nullptr);
     CloseHandle(h);
-}
-
-static std::string ToUtf8(const std::wstring& w)
-{
-    if (w.empty()) return {};
-    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
-    std::string s((size_t)n, '\0');
-    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
-    return s;
 }
 
 EXTERN_C const CLSID CLSID_BtUnlockProvider =
@@ -78,38 +101,52 @@ static std::string ReadAllBytes(const std::wstring& path)
     // 用 Win32 CreateFileW 而非 std::ifstream：MinGW libstdc++ 对 wchar_t* 路径的
     // 支持不稳定，且在 LogonUI 安全桌面下 std::ifstream 打开宽字符路径可能失败，
     // 导致锁屏磁贴始终回退经典绿锁。CreateFileW 与 CpLog 写日志同源，已被证明在
-    // LogonUI 下可用。
+    // LogonUI 下可用。上限 4 MB，异常文件按失败处理（fail-closed）。
+    static const size_t kMaxReadBytes = 4 * 1024 * 1024;
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return {};
-    std::string out;
-    out.resize(64 * 1024);
-    size_t used = 0;
-    DWORD rd = 0;
-    while (ReadFile(h, &out[used], (DWORD)(out.size() - used), &rd, nullptr) && rd > 0)
+    try
     {
-        used += rd;
-        if (used == out.size()) out.resize(out.size() * 2);
+        std::string out;
+        out.resize(64 * 1024);
+        size_t used = 0;
+        DWORD rd = 0;
+        while (ReadFile(h, &out[used], (DWORD)(out.size() - used), &rd, nullptr) && rd > 0)
+        {
+            used += rd;
+            if (used >= kMaxReadBytes) { used = kMaxReadBytes; break; }
+            if (used == out.size()) out.resize(std::min(out.size() * 2, kMaxReadBytes));
+        }
+        CloseHandle(h);
+        out.resize(used);
+        return out;
     }
-    CloseHandle(h);
-    out.resize(used);
-    return out;
+    catch (...)
+    {
+        CloseHandle(h);
+        return {};
+    }
 }
 
 bool DpapiDecryptUtf8(const std::wstring& path, std::string& outUtf8)
 {
-    std::string cipher = ReadAllBytes(path);
-    if (cipher.empty()) return false;
-    DATA_BLOB in{ (DWORD)cipher.size(), (BYTE*)cipher.data() };
-    DATA_BLOB out{ 0, nullptr };
-    if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
-                            CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &out))
-        return false;
-    outUtf8.assign((const char*)out.pbData, out.cbData);
-    SecureZeroMemory(out.pbData, out.cbData);
-    LocalFree(out.pbData);
-    return true;
+    try
+    {
+        std::string cipher = ReadAllBytes(path);
+        if (cipher.empty()) return false;
+        DATA_BLOB in{ (DWORD)cipher.size(), (BYTE*)cipher.data() };
+        DATA_BLOB out{ 0, nullptr };
+        if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr,
+                                CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN, &out))
+            return false;
+        outUtf8.assign((const char*)out.pbData, out.cbData);
+        SecureZeroMemory(out.pbData, out.cbData);
+        LocalFree(out.pbData);
+        return true;
+    }
+    catch (...) { return false; }
 }
 
 static const char* FindKey(const std::string& json, const char* key)
@@ -211,6 +248,15 @@ static std::wstring NormalizeMac(const std::wstring& s)
     return r;
 }
 
+// 默认 fail-closed：字段缺失、配置不可读或解析失败均视为要求实测连接。
+static bool ConfigRequireConnectedLink()
+{
+    std::string json = ReadAllBytes(kConfigFile);
+    bool require = true;
+    if (!JsonGetBool(json, "RequireConnectedLink", require)) return true;
+    return require;
+}
+
 bool LoadPresence(PresenceInfo& info, int maxAgeSec)
 {
     std::string json;
@@ -221,6 +267,8 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     JsonGetBool(json, "AutoSubmit", info.autoSubmit);
     JsonGetBool(json, "Enabled", info.enabled);
     JsonGetBool(json, "RadioOk", info.radioOk);
+    info.connected = false;
+    JsonGetBool(json, "Connected", info.connected);
     JsonGetLongLong(json, "Timestamp", info.timestamp);
     info.signalAt = 0;
     JsonGetLongLong(json, "SignalAt", info.signalAt);
@@ -231,6 +279,9 @@ bool LoadPresence(PresenceInfo& info, int maxAgeSec)
     // RadioOk 由写入方实测蓝牙无线电后给出；缺失（旧格式快照）或 false 一律拒绝，
     // 防止系统蓝牙关闭时凭缓存的「在场」快照放行解锁。
     if (!info.enabled || !info.radioOk) return false;
+    // RequireConnectedLink 默认 true（配置缺失或不可读时同样为 true，fail-closed）：
+    // 快照必须包含代理实测的 Connected=true，否则仅凭广播/缓存的旧快照一律拒绝解锁。
+    if (ConfigRequireConnectedLink() && !info.connected) return false;
     if (info.state != L"Present" || info.mac.empty()) return false;
     if (info.timestamp <= 0 || age > maxAgeSec || age < -30) return false;
     // 独立于客户端状态机的最后一道闸门：只接受 8 秒内真实收到过授权手机射频信号
@@ -817,10 +868,20 @@ HRESULT PackInteractiveLogon(const std::wstring& domain,
         if (GetComputerNameW(comp, &cch)) d = comp;
     }
 
-    std::vector<BYTE> blob(sizeof(KERB_INTERACTIVE_UNLOCK_LOGON), 0);
-    size_t offDomain = blob.size();  AppendPaddedWide(blob, d);
-    size_t offUser   = blob.size();  AppendPaddedWide(blob, u);
-    size_t offPass   = blob.size();  AppendPaddedWide(blob, p);
+    std::vector<BYTE> blob;
+    size_t offDomain = 0, offUser = 0, offPass = 0;
+    try
+    {
+        blob.resize(sizeof(KERB_INTERACTIVE_UNLOCK_LOGON), 0);
+        offDomain = blob.size();  AppendPaddedWide(blob, d);
+        offUser   = blob.size();  AppendPaddedWide(blob, u);
+        offPass   = blob.size();  AppendPaddedWide(blob, p);
+    }
+    catch (...)
+    {
+        if (!blob.empty()) SecureZeroMemory(blob.data(), blob.size());
+        return E_OUTOFMEMORY;
+    }
 
     auto* kiul = reinterpret_cast<KERB_INTERACTIVE_UNLOCK_LOGON*>(blob.data());
     kiul->Logon.MessageType = (cpus == CPUS_UNLOCK_WORKSTATION)
@@ -913,12 +974,25 @@ public:
     // ICredentialProviderCredential
     STDMETHODIMP Advise(ICredentialProviderCredentialEvents* pcpce) override
     {
-        m_pEvents = pcpce; if (pcpce) pcpce->AddRef();
+        ICredentialProviderCredentialEvents* old = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            if (pcpce) pcpce->AddRef();
+            old = m_pEvents;
+            m_pEvents = pcpce;
+        }
+        if (old) old->Release();
         return S_OK;
     }
     STDMETHODIMP UnAdvise() override
     {
-        if (m_pEvents) { m_pEvents->Release(); m_pEvents = nullptr; }
+        ICredentialProviderCredentialEvents* old = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            old = m_pEvents;
+            m_pEvents = nullptr;
+        }
+        if (old) old->Release();
         return S_OK;
     }
     STDMETHODIMP SetSelected(BOOL* pbAutoLogon) override;
@@ -979,6 +1053,7 @@ private:
     LONG m_cRef = 1;
     CBtUnlockProvider* m_pProvider;
     ICredentialProviderCredentialEvents* m_pEvents = nullptr;
+    std::mutex m_eventsMutex;
 };
 
 // ============================ Provider ============================
@@ -996,9 +1071,35 @@ public:
     {
         CpLog("Provider destroyed");
         StopWorker();
-        if (m_pEvents) m_pEvents->Release();
+        UnAdvise();
         if (m_pCred) m_pCred->Release();
         InterlockedDecrement(&g_cRefDll);
+    }
+
+    bool HasEvents() const
+    {
+        std::lock_guard<std::mutex> lock(m_eventsMutex);
+        return m_pEvents != nullptr;
+    }
+
+    // 跨线程安全调用事件回调：锁内 AddRef 取出，锁外调用，RAII 保证 Release。
+    void NotifyCredentialsChanged()
+    {
+        ICredentialProviderEvents* p = nullptr;
+        UINT_PTR ctx = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            p = m_pEvents;
+            ctx = m_dwAdviseContext;
+            if (p) p->AddRef();
+        }
+        if (!p) return;
+        struct Releaser
+        {
+            ICredentialProviderEvents* events;
+            ~Releaser() { events->Release(); }
+        } rel{ p };
+        p->CredentialsChanged(ctx);
     }
 
     bool IsPresenceReady() const
@@ -1031,13 +1132,13 @@ public:
             m_deniedTick.store(now);
             m_deniedLogged.store(true);
             CpLog("Unlock link clicked: not ready (ready=%d), show hint only", (int)m_ready.load());
-            if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
+            NotifyCredentialsChanged();
             return;
         }
         m_deniedTick.store(0);
         m_submitRequested.store(true);
         CpLog("Unlock link clicked: presence ready, requesting logon (autoSubmit=%d)", (int)m_autoSubmit.load());
-        if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
+        if (HasEvents()) NotifyCredentialsChanged();
         else m_submitRequested.store(false);
     }
     std::wstring ComputeStatusText() const
@@ -1094,16 +1195,28 @@ public:
     STDMETHODIMP Advise(ICredentialProviderEvents* pcpce, UINT_PTR upAdviseContext) override
     {
         CpLog("Advise events=%p ctx=%llu", (void*)pcpce, (unsigned long long)upAdviseContext);
-        if (m_pEvents) m_pEvents->Release();
-        m_pEvents = pcpce;
-        m_dwAdviseContext = upAdviseContext;
-        if (m_pEvents) m_pEvents->AddRef();
+        ICredentialProviderEvents* old = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            if (pcpce) pcpce->AddRef();
+            old = m_pEvents;
+            m_pEvents = pcpce;
+            m_dwAdviseContext = upAdviseContext;
+        }
+        if (old) old->Release();
         return S_OK;
     }
     STDMETHODIMP UnAdvise() override
     {
         CpLog("UnAdvise");
-        if (m_pEvents) { m_pEvents->Release(); m_pEvents = nullptr; }
+        ICredentialProviderEvents* old = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            old = m_pEvents;
+            m_pEvents = nullptr;
+            m_dwAdviseContext = 0;
+        }
+        if (old) old->Release();
         return S_OK;
     }
     STDMETHODIMP GetCredentialCount(DWORD* pdwCount, DWORD* pdwDefault, BOOL* pbAutoLogonWithDefault) override
@@ -1209,12 +1322,12 @@ private:
                        (m_reconnecting.load() ? 128u : 0u);
         if (sig != m_lastSig.exchange(sig))
         {
-            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d mac=%s",
+            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d",
                   sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
-                  (int)paused, (int)radioOff, (int)gateOk, ToUtf8(pr.mac).c_str());
+                  (int)paused, (int)radioOff, (int)gateOk);
             if (presenceOk && !IsMacAuthorized(pr.mac))
-                CpLog("Evaluate: mac '%s' NOT authorized in config", ToUtf8(pr.mac).c_str());
-            if (m_pEvents) m_pEvents->CredentialsChanged(m_dwAdviseContext);
+                CpLog("Evaluate: snapshot mac NOT authorized in config");
+            NotifyCredentialsChanged();
         }
     }
 
@@ -1228,7 +1341,13 @@ private:
             {
                 // 在场状态更快被锁屏组件读到，缩短靠近到可提交解锁的等待
                 std::this_thread::sleep_for(std::chrono::milliseconds(400));
-                Evaluate();
+                try { Evaluate(); }
+                catch (...)
+                {
+                    // 任何异常按拒绝解锁处理
+                    m_ready.store(false);
+                    CpLog("Evaluate FAILED: deny unlock");
+                }
             }
             CpLog("worker thread exited");
         }); }
@@ -1251,6 +1370,7 @@ private:
     LONG m_cRef = 1;
     CREDENTIAL_PROVIDER_USAGE_SCENARIO m_cpus = CPUS_INVALID;
     ICredentialProviderEvents* m_pEvents = nullptr;
+    mutable std::mutex m_eventsMutex;
     UINT_PTR m_dwAdviseContext = 0;
     CBtUnlockCredential* m_pCred = nullptr;
     std::atomic<bool> m_visible{ false };
@@ -1318,73 +1438,94 @@ STDMETHODIMP CBtUnlockCredential::GetSerialization(
     bool submitReq = m_pProvider->ConsumeSubmitRequest();
     CpLog("GetSerialization called (userClick=%d)", (int)submitReq);
 
-    // 提交瞬间直接复核配置闸门与无线电状态，不依赖 worker 的 400ms 更新：
-    // 检测关闭、未启用自动解锁或电脑蓝牙未开启时一律拒绝，并给出对应的恢复方式
-    bool gateNow = ReadConfigGate();
-    bool pausedNow = m_pProvider->IsDetectionPausedNow();
-    bool radioOffNow = m_pProvider->IsRadioOffNow();
-    if (!gateNow || pausedNow || radioOffNow)
+    try
     {
-        CpLog("GetSerialization blocked: gate=%d paused=%d radioOff=%d",
-              (int)gateNow, (int)pausedNow, (int)radioOffNow);
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        const wchar_t* msg = pausedNow ? GetCpStrings().pausedFail
-            : (radioOffNow ? GetCpStrings().radioOffFail : GetCpStrings().errNoDevice);
-        SHStrDupW(msg, ppszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_WARNING;
+        // 提交瞬间直接复核配置闸门与无线电状态，不依赖 worker 的 400ms 更新：
+        // 检测关闭、未启用自动解锁或电脑蓝牙未开启时一律拒绝，并给出对应的恢复方式
+        bool gateNow = ReadConfigGate();
+        bool pausedNow = m_pProvider->IsDetectionPausedNow();
+        bool radioOffNow = m_pProvider->IsRadioOffNow();
+        if (!gateNow || pausedNow || radioOffNow)
+        {
+            CpLog("GetSerialization blocked: gate=%d paused=%d radioOff=%d",
+                  (int)gateNow, (int)pausedNow, (int)radioOffNow);
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            const wchar_t* msg = pausedNow ? GetCpStrings().pausedFail
+                : (radioOffNow ? GetCpStrings().radioOffFail : GetCpStrings().errNoDevice);
+            SHStrDupW(msg, ppszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_WARNING;
+            return S_OK;
+        }
+
+        PresenceInfo pr;
+        CredInfo cred;
+        bool presOk = LoadPresence(pr);
+        bool authOk = presOk && IsMacAuthorized(pr.mac);
+        bool credOk = authOk && LoadCred(cred);
+        CpLog("GetSerialization presOk=%d authOk=%d credOk=%d",
+              (int)presOk, (int)authOk, (int)credOk);
+        if (!presOk || !authOk || !credOk)
+        {
+            if (!cred.password.empty())
+                SecureZeroMemory(&cred.password[0], cred.password.size() * sizeof(wchar_t));
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            SHStrDupW(GetCpStrings().errNoDevice, ppszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_WARNING;
+            m_pProvider->OnAuthFailed();
+            return S_OK;
+        }
+
+        HRESULT hr = PackInteractiveLogon(cred.domain, cred.user, cred.password,
+                                          m_pProvider->GetUsageScenario(),
+                                          &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
+        if (!cred.password.empty())
+            SecureZeroMemory(&cred.password[0], cred.password.size() * sizeof(wchar_t));
+        if (FAILED(hr))
+        {
+            CpLog("GetSerialization ABORT: PackInteractiveLogon hr=0x%08lX", (unsigned long)hr);
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            SHStrDupW(GetCpStrings().errNoPwd, ppszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            m_pProvider->OnAuthFailed();
+            return hr;
+        }
+        ULONG authPkg = 0;
+        if (!RetrieveNegotiateAuthPackage(authPkg))
+        {
+            CpLog("GetSerialization ABORT: authPkg lookup failed");
+            CoTaskMemFree(pcpcs->rgbSerialization);
+            pcpcs->rgbSerialization = nullptr;
+            pcpcs->cbSerialization = 0;
+            *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
+            SHStrDupW(GetCpStrings().errPkg, ppszOptionalStatusText);
+            *pcpsiOptionalStatusIcon = CPSI_ERROR;
+            m_pProvider->OnAuthFailed();
+            return S_OK;
+        }
+        pcpcs->ulAuthenticationPackage = authPkg;
+        pcpcs->clsidCredentialProvider = CLSID_BtUnlockProvider;
+        *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
+        CpLog("GetSerialization OK: cpus=%d authPkg=%lu cbSerialization=%lu",
+              (int)m_pProvider->GetUsageScenario(), (unsigned long)authPkg,
+              (unsigned long)pcpcs->cbSerialization);
         return S_OK;
     }
-
-    PresenceInfo pr;
-    CredInfo cred;
-    bool presOk = LoadPresence(pr);
-    bool authOk = presOk && IsMacAuthorized(pr.mac);
-    bool credOk = authOk && LoadCred(cred);
-    CpLog("GetSerialization presOk=%d authOk=%d credOk=%d mac=%s",
-          (int)presOk, (int)authOk, (int)credOk, ToUtf8(pr.mac).c_str());
-    if (!presOk || !authOk || !credOk)
+    catch (...)
     {
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(GetCpStrings().errNoDevice, ppszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_WARNING;
-        m_pProvider->OnAuthFailed();
-        return S_OK;
-    }
-
-    HRESULT hr = PackInteractiveLogon(cred.domain, cred.user, cred.password,
-                                      m_pProvider->GetUsageScenario(),
-                                      &pcpcs->rgbSerialization, &pcpcs->cbSerialization);
-    SecureZeroMemory(&cred.password[0], cred.password.size() * sizeof(wchar_t));
-    if (FAILED(hr))
-    {
-        CpLog("GetSerialization ABORT: PackInteractiveLogon hr=0x%08lX", (unsigned long)hr);
-        *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
-        SHStrDupW(GetCpStrings().errNoPwd, ppszOptionalStatusText);
-        *pcpsiOptionalStatusIcon = CPSI_ERROR;
-        m_pProvider->OnAuthFailed();
-        return hr;
-    }
-    ULONG authPkg = 0;
-    if (!RetrieveNegotiateAuthPackage(authPkg))
-    {
-        CpLog("GetSerialization ABORT: authPkg lookup failed");
-        CoTaskMemFree(pcpcs->rgbSerialization);
-        pcpcs->rgbSerialization = nullptr;
-        pcpcs->cbSerialization = 0;
+        // 任何异常都按「拒绝解锁」处理，并释放可能已分配的序列化缓冲区
+        CpLog("GetSerialization EXCEPTION: deny unlock");
+        if (pcpcs->rgbSerialization)
+        {
+            CoTaskMemFree(pcpcs->rgbSerialization);
+            pcpcs->rgbSerialization = nullptr;
+            pcpcs->cbSerialization = 0;
+        }
         *pcpgsr = CPGSR_NO_CREDENTIAL_NOT_FINISHED;
         SHStrDupW(GetCpStrings().errPkg, ppszOptionalStatusText);
         *pcpsiOptionalStatusIcon = CPSI_ERROR;
         m_pProvider->OnAuthFailed();
         return S_OK;
     }
-    pcpcs->ulAuthenticationPackage = authPkg;
-    pcpcs->clsidCredentialProvider = CLSID_BtUnlockProvider;
-    *pcpgsr = CPGSR_RETURN_CREDENTIAL_FINISHED;
-    CpLog("GetSerialization OK: cpus=%d authPkg=%lu cbSerialization=%lu domain='%s' user='%s' pwdLen=%u",
-          (int)m_pProvider->GetUsageScenario(), (unsigned long)authPkg,
-          (unsigned long)pcpcs->cbSerialization,
-          ToUtf8(cred.domain).c_str(), ToUtf8(cred.user).c_str(), (unsigned)cred.password.size());
-    return S_OK;
 }
 
 STDMETHODIMP CBtUnlockCredential::ReportResult(

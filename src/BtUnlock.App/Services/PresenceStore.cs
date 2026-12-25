@@ -21,6 +21,8 @@ public sealed class PresenceSnapshot
     public long SignalAt { get; set; }
     /// <summary>是否处于判离线前的限时重连确认阶段；仅用于锁屏界面展示实际状态，不参与放行解锁。</summary>
     public bool Reconnecting { get; set; }
+    /// <summary>是否实测已配对且链路连通；锁屏组件独立校验，缺失或 false 一律拒绝解锁（fail-closed）。</summary>
+    public bool Connected { get; set; }
 }
 
 /// <summary>
@@ -38,7 +40,7 @@ public static class PresenceStore
         var now = Environment.TickCount64;
         // 内容未变化且 4 秒内已成功刷新，则跳过 DPAPI 加密与磁盘写入；
         // 状态变化（例如刚确认手机在场）立即写入，避免 800ms 节流拖慢解锁响应
-        var content = $"{snapshot.Mac}|{snapshot.Name}|{snapshot.State}|{snapshot.AutoSubmit}|{snapshot.Enabled}|{snapshot.RadioOk}|{snapshot.Reconnecting}|{snapshot.SignalAt}";
+        var content = $"{snapshot.Mac}|{snapshot.Name}|{snapshot.State}|{snapshot.AutoSubmit}|{snapshot.Enabled}|{snapshot.RadioOk}|{snapshot.Reconnecting}|{snapshot.Connected}|{snapshot.SignalAt}";
         bool changed = content != _lastContent;
         if (!changed && now - _lastWrite < 800) return; // 仅限制相同内容的重复写入
         if (!changed && now - _lastSuccessWrite < 4000) return;

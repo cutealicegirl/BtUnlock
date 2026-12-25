@@ -40,6 +40,7 @@ struct PresenceInfo
     bool         autoSubmit = false;
     bool         enabled = false;
     bool         radioOk = false;
+    bool         connected = false;  // 代理实测已配对且 ACL 链路连通；旧格式快照缺失时拒绝解锁
 };
 
 struct CredInfo

@@ -59,7 +59,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v5.5.5" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v6.0" FontSize="9.5" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -176,8 +176,6 @@
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
                                 <CheckBox x:Name="ChkDetection" Uid="chk_detection" Content="蓝牙检测（关闭后暂停自动检测与自动锁屏）"
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="ChkDetection_Click"/>
-                                <CheckBox x:Name="ChkStartup" Uid="chk_startup" Content="登录 Windows 时显示设置窗口"
-                                          Style="{StaticResource Switch}" Margin="0,0,0,14" Click="ChkStartup_Click"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="BtnLockNow" Uid="btn_lock_now" Content="立即锁屏（Win+L）" Style="{StaticResource WarningBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>
                                     <Button x:Name="BtnRescan" Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}" Click="BtnRefresh_Click"/>

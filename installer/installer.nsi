@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "5.5.5"
+!define APPVER "6.0"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -24,7 +24,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "5.5.5.0"
+VIProductVersion "6.0.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -51,15 +51,16 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock"
 !define MUI_WELCOMEPAGE_TITLE "BtUnlock v${APPVER}"
-!define MUI_WELCOMEPAGE_TEXT "已配对蓝牙设备靠近时解锁，离开时自动锁屏。$\r$\n仅用于个人电脑，请勿用于生产或高安全环境。"
+!define MUI_WELCOMEPAGE_TEXT "已配对并实测连接的授权设备靠近时解锁，离开时自动锁屏。$\r$\n仅用于个人电脑，客户端需管理员权限，请勿用于生产或高安全环境。"
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "已安装 BtUnlock v${APPVER}，后台监控已启动。$\r$\n打开主程序即可授权设备并设置密码。"
+!define MUI_FINISHPAGE_TEXT "已安装 BtUnlock v${APPVER}，后台监控已启动。$\r$\n以管理员身份打开主程序，授权已配对并连接的设备并输入 Windows 登录密码。"
 !define MUI_FINISHPAGE_LINK "GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 
 Var /GLOBAL IsInstalled
 Var /GLOBAL InstalledVersion
 Var /GLOBAL DetectedInstallDir
+Var /GLOBAL LegacyCustomDir
 Var /GLOBAL InstallMode
 Var /GLOBAL ModeDialog
 Var /GLOBAL ModeTitle
@@ -83,6 +84,7 @@ Var /GLOBAL BmpHandle
 Var /GLOBAL FontTitle
 Var /GLOBAL FontBody
 Var /GLOBAL FontSmall
+Var /GLOBAL FontStatus
 Var /GLOBAL FontBold
 Var /GLOBAL FontModeTitle
 Var /GLOBAL FontModeBody
@@ -95,8 +97,7 @@ Var /GLOBAL UiDpi
 Page custom PageInstallMode PageInstallModeLeave
 Page custom PageCleanReinstall PageCleanReinstallLeave
 Page custom PageUninstallOnly PageUninstallOnlyLeave
-!define MUI_PAGE_CUSTOMFUNCTION_PRE PreDirectory
-!insertmacro MUI_PAGE_DIRECTORY
+; 不再提供安装目录选择页：固定安装到 $PROGRAMFILES64\BtUnlock，旧自定义目录由安装器自动清理
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreInstFiles
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW ShowInstFiles
 !insertmacro MUI_PAGE_INSTFILES
@@ -144,12 +145,17 @@ Function .onInit
     StrCpy $IsInstalled "0"
     StrCpy $InstalledVersion ""
     StrCpy $InstallMode "0"
+    StrCpy $INSTDIR "$PROGRAMFILES64\BtUnlock"
+    StrCpy $LegacyCustomDir ""
     ReadRegStr $InstalledVersion HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock" "DisplayVersion"
     ReadRegStr $DetectedInstallDir HKLM "Software\BtUnlock" "InstallDir"
     StrCmp $DetectedInstallDir "" det_dir_empty
-    Goto det_dir_done
+    StrCmp $DetectedInstallDir "$INSTDIR" det_dir_done
+        ; 旧版使用了自定义安装目录：记录后统一迁回标准目录，不再让用户选择目录
+        StrCpy $LegacyCustomDir "$DetectedInstallDir"
+        Goto det_dir_done
 det_dir_empty:
-    StrCpy $DetectedInstallDir "$PROGRAMFILES64\BtUnlock"
+    StrCpy $DetectedInstallDir "$INSTDIR"
 det_dir_done:
     IfFileExists "$DetectedInstallDir\BtUnlock.exe" 0 not_installed
         StrCpy $IsInstalled "1"
@@ -177,6 +183,10 @@ Function InitInstallerUi
     IntOp $0 11 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
     IntOp $0 12 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontBold  "Microsoft YaHei UI" $0 700
@@ -210,6 +220,10 @@ Function un.InitInstallerUi
     IntOp $0 11 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontSmall "Microsoft YaHei UI" $0 400
+    ; 安装/卸载进度页状态行（1006）专用小字号，随 DPI 缩放，保持排版协调
+    IntOp $0 9 * $UiDpi
+    IntOp $0 $0 / 96
+    CreateFont $FontStatus "Microsoft YaHei UI" $0 400
     IntOp $0 12 * $UiDpi
     IntOp $0 $0 / 96
     CreateFont $FontBold  "Microsoft YaHei UI" $0 700
@@ -332,7 +346,7 @@ Function LayoutInstFilesPage
     IntOp $1 $1 | 0x4000
     System::Call 'user32::SetWindowLongW(i$R1, i-16, i$1)i.r0'
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R3, i$R6, i$R4, i116)'
-    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontStatus, i1)'
     ; 进度条
     GetDlgItem $R1 $R0 1004
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R8, i$R6, i$R2, i20)'
@@ -399,7 +413,7 @@ Function un.LayoutInstFilesPage
     IntOp $1 $1 | 0x4000
     System::Call 'user32::SetWindowLongW(i$R1, i-16, i$1)i.r0'
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R3, i$R6, i$R4, i116)'
-    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$R1, i${WM_SETFONT}, i$FontStatus, i1)'
     GetDlgItem $R1 $R0 1004
     System::Call 'user32::SetWindowPos(i$R1, i0, i$9, i$R8, i$R6, i$R2, i20)'
 
@@ -428,7 +442,7 @@ Function ShowInstFiles
     Call LayoutInstFilesPage
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $1 $0 1006
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     ; 状态行会被 NSIS 高频刷新（逐文件滚动），必须不透明背景，否则旧字形不被擦除、叠画成乱码
     SetCtlColors $1 111827 FFFFFF
     GetDlgItem $1 $0 1016
@@ -451,20 +465,10 @@ Function un.ShowUnInstFiles
     Call un.LayoutInstFilesPage
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $1 $0 1006
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontSmall, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     SetCtlColors $1 111827 FFFFFF
     GetDlgItem $1 $0 1016
     System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontBody, i1)'
-FunctionEnd
-
-; .NET 8 桌面运行时只在真正要安装时检查，卸载不应被运行时缺失挡住
-Function CheckDotNet
-    FindFirst $0 $1 "$PROGRAMFILES64\dotnet\shared\Microsoft.WindowsDesktop.App\8.*"
-    FindClose $0
-    StrCmp $1 "" 0 dotnet_ok
-        MessageBox MB_OK|MB_ICONSTOP ".NET 8 桌面运行时未安装。$\r$\n请先安装 .NET 8 Desktop Runtime (x64) 后再运行本安装程序。$\r$\nhttps://dotnet.microsoft.com/download/dotnet/8.0"
-        Quit
-dotnet_ok:
 FunctionEnd
 
 Function PreWelcome
@@ -473,27 +477,14 @@ Function PreWelcome
     ${EndIf}
 FunctionEnd
 
-Function PreDirectory
-    ; 仅卸载模式不出现任何安装页面（正常流程已在自定义卸载页退出，此处兜底）
-    ${If} $InstallMode == "2"
-        Abort
-    ${EndIf}
-    ; 卸载后重装：卸载阶段结束后恢复安装向导标题，避免安装页仍显示「卸载旧版」
-    ${If} $InstallMode == "1"
-        System::Call 'user32::SendMessageW(i$HWNDPARENT, i${WM_SETTEXT}, i0, w "BtUnlock ${APPVER} 安装向导")'
-    ${EndIf}
-    ; 修复安装固定覆盖到已安装目录，不允许另选目录造成双份安装
-    ${If} $IsInstalled == "1"
-    ${AndIf} $InstallMode == "0"
-        Abort
-    ${EndIf}
-FunctionEnd
-
+; 卸载后重装：卸载阶段结束后恢复安装向导标题，避免安装页仍显示「卸载旧版」
 Function PreInstFiles
     ${If} $InstallMode == "2"
         Abort
     ${EndIf}
-    Call CheckDotNet
+    ${If} $InstallMode == "1"
+        System::Call 'user32::SendMessageW(i$HWNDPARENT, i${WM_SETTEXT}, i0, w "BtUnlock ${APPVER} 安装向导")'
+    ${EndIf}
 FunctionEnd
 
 Function PreFinish
@@ -583,10 +574,7 @@ Function PageInstallModeLeave
             ${EndIf}
         ${EndIf}
 
-        ; 修复与卸载后重装均默认覆盖原安装目录，避免用户误选造成双份安装
-        ${If} $InstallMode != "2"
-            StrCpy $INSTDIR "$DetectedInstallDir"
-        ${EndIf}
+        ; 统一安装到标准目录；旧自定义目录由 CleanLegacyCustomDir 清理
     ${EndIf}
 FunctionEnd
 
@@ -789,10 +777,8 @@ Function CleanExistingInstallation
     Push 64
     Call CleanProgressStep
 
-    ; 4. 清理数据、日志、快捷方式
+    ; 4. 清理受保护数据目录（含客户端/代理/CP 日志）与快捷方式
     RMDir /r /REBOOTOK "$APPDATA\BtUnlock"
-    Delete "C:\Users\Public\btunlock-cp.log"
-    Delete "C:\Users\Public\btunlock-boot.log"
     Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
     Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
     RMDir "$SMPROGRAMS\BtUnlock"
@@ -818,6 +804,23 @@ Function CleanExistingInstallation
     Call CleanProgressStep
 FunctionEnd
 
+; 旧自定义安装目录迁移：注销旧组件、删除旧目录与登记信息，统一收敛到标准目录
+Function CleanLegacyCustomDir
+    StrCmp $LegacyCustomDir "" legacy_done
+    DetailPrint "正在清理旧自定义目录…"
+    nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
+    nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
+    IfFileExists "$LegacyCustomDir\BtUnlock.exe" 0 legacy_unreg
+        ExecWait '"$LegacyCustomDir\BtUnlock.exe" --uninstall --silent'
+    legacy_unreg:
+    nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
+    nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
+    Delete /REBOOTOK "$LegacyCustomDir\uninstall.exe"
+    RMDir /r /REBOOTOK "$LegacyCustomDir"
+    StrCpy $LegacyCustomDir ""
+legacy_done:
+FunctionEnd
+
 Section "安装 BtUnlock" SecMain
     SectionIn RO
     SetShellVarContext all
@@ -831,50 +834,29 @@ Section "安装 BtUnlock" SecMain
     ; 同时用 DetailPrint 输出中文步骤到详情列表，二者同时展示
     SetDetailsPrint both
 
-    ; 1. 停止可能残留的旧实例
+    ; 1. 停止可能残留的旧实例，并清理旧自定义安装目录
     DetailPrint "正在停止旧实例…"
     nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
     nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
+    Call CleanLegacyCustomDir
 
     ; 2. 取消旧版客户端开机自启（解锁由后台监控完成，客户端不再自启）
     nsExec::Exec 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
 
-    ; 3. 复制文件
-    DetailPrint "正在复制程序文件…"
+    ; 3. 复制文件（自包含发布：.NET 10 运行时与主题资源一并随安装包分发，不依赖系统预装运行时）
+    DetailPrint "正在复制程序文件与内置 .NET 10 运行时…"
     SetOutPath "$INSTDIR"
-    File "${STAGE}\BtUnlock.exe"
-    File "${STAGE}\BtUnlock.dll"
-    File "${STAGE}\BtUnlock.deps.json"
-    File "${STAGE}\BtUnlock.runtimeconfig.json"
-    File "${STAGE}\BtUnlockAgent.exe"
-    File "${STAGE}\BtUnlockAgent.dll"
-    File "${STAGE}\BtUnlockAgent.deps.json"
-    File "${STAGE}\BtUnlockAgent.runtimeconfig.json"
-    File "${STAGE}\BtUnlockCp.dll"
-    File "${STAGE}\Microsoft.Windows.SDK.NET.dll"
-    File "${STAGE}\WinRT.Runtime.dll"
-
-    ; 主题资源：头像供锁屏凭据提供程序按主题换图，磁贴 BGRA 供锁屏零依赖直读，主题 ICO 供快捷方式 / 任务栏即时同步
-    SetOutPath "$INSTDIR\Assets\avatar"
-    File "${STAGE}\Assets\avatar\avatar-*.png"
-    SetOutPath "$INSTDIR\Assets\theme-icons"
-    File "${STAGE}\Assets\theme-icons\theme-*.ico"
-    SetOutPath "$INSTDIR\Assets\theme-bg"
-    File "${STAGE}\Assets\theme-bg\bg-*.jpg"
-    SetOutPath "$INSTDIR\Assets\tile-badges"
-    File "${STAGE}\Assets\tile-badges\tile-*.bin"
-    SetOutPath "$INSTDIR"
-
-    Delete "$INSTDIR\UsersPublicbtunlock-setup.log"
+    File /r "${STAGE}\*.*"
 
     ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
     DetailPrint "正在注册凭据提供程序…"
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
 
-    ; 5. 数据目录与权限
+    ; 5. 数据目录与权限：仅 SYSTEM 与 Administrators，禁用继承、清除旧 ACL，所有者 Administrators
+    DetailPrint "正在收紧数据目录权限…"
     CreateDirectory "$APPDATA\BtUnlock"
-    nsExec::Exec 'icacls "$APPDATA\BtUnlock" /grant *S-1-5-18:(OI)(CI)F /grant *S-1-5-32-544:(OI)(CI)F /grant "$%USERNAME%:(OI)(CI)F" /T /Q'
+    nsExec::ExecToLog 'icacls "$APPDATA\BtUnlock" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F /setowner *S-1-5-32-544 /T /Q'
 
     ; 6. 注册开机后台监控计划任务（SYSTEM、开机触发、无时长限制）
     ; 任务 XML 放在受保护的安装目录，避免用户可写的临时目录被替换后提权导入
@@ -947,10 +929,8 @@ Section "Uninstall"
     nsExec::ExecToLog 'reg delete "HKCR\CLSID\${CLSID}" /f'
     nsExec::ExecToLog 'reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\${CLSID}" /f'
 
-    ; 4. 删除数据、日志、快捷方式与程序文件
+    ; 4. 删除受保护数据目录（含日志）、快捷方式与程序文件
     RMDir /r /REBOOTOK "$APPDATA\BtUnlock"
-    Delete "C:\Users\Public\btunlock-cp.log"
-    Delete "C:\Users\Public\btunlock-boot.log"
     Delete "$SMPROGRAMS\BtUnlock\BtUnlock.lnk"
     Delete "$SMPROGRAMS\BtUnlock\卸载 BtUnlock.lnk"
     RMDir "$SMPROGRAMS\BtUnlock"
