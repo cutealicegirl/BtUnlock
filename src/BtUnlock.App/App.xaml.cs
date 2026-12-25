@@ -8,7 +8,7 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "6.1.5";
+    public const string Version = "6.2.0";
 
     // 延迟到 OnStartup 收紧数据目录 ACL 后再加载配置，避免读到旧 ACL 下的损坏状态
     private static AppConfig? _config;

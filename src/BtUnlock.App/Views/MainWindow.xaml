@@ -59,7 +59,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v6.1.5" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v6.2.0" FontSize="9.5" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
