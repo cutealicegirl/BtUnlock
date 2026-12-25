@@ -34,7 +34,8 @@ public static class DepartureNotifier
         {
             L.SetLanguage(language);
             string title = L.Get("app_name");
-            string text = L.Get(recovered ? "status_returned" : "status_departing");
+            // 气泡使用独立的口语化文案，避免与「当前状态」主标题逐字重复
+            string text = L.Get(recovered ? "bubble_returned" : "bubble_departing");
             var iconType = recovered ? ToolTipIcon.Info : ToolTipIcon.Warning;
             bool shown = false;
             using var icon = new NotifyIcon

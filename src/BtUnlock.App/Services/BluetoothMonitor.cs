@@ -38,7 +38,6 @@ public sealed class BluetoothMonitor : IDisposable
     private int _pollCount;
     private string _activeMac = "";
     private int _activeRssi = -127;
-    private string _detail = "正在检测手机…";
     private bool _paused;
     // 识别耗时只由后台权威代理用单调时钟计时并写入 state.json；客户端只读展示
     // 口径：锁屏开始检测 → 检测到设备 → presence.bin 置为可解锁（与 CP 放行条件一致）
@@ -64,7 +63,6 @@ public sealed class BluetoothMonitor : IDisposable
 
     public event Action<PresenceState, string>? PresenceChanged;
     public event Action? DevicesUpdated;
-    public event Action? DetailChanged;
     public event Action? StatsChanged;
 
     public PresenceState State => _state;
@@ -79,7 +77,6 @@ public sealed class BluetoothMonitor : IDisposable
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => MachineState.LastAnySignalAt == default
         ? 0 : new DateTimeOffset(MachineState.LastAnySignalAt).ToUnixTimeSeconds();
-    public string Detail => _detail;
     public string ActiveMac => _activeMac;
     public int ActiveRssi => _activeRssi;
     public ICollection<DiscoveredDevice> Devices => _devices.Values;
@@ -262,10 +259,9 @@ public sealed class BluetoothMonitor : IDisposable
             try { _cfg.Paused = paused; _cfg.Save(); } catch { }
         }
         _log.Info(L.Get(paused ? "log_paused" : "log_resumed"));
-        SetDetail(paused ? L.Get("status_paused") : L.Get("status_detail_detecting"));
         if (paused) InvalidatePresence(L.Get("status_paused"));
         else Interlocked.Exchange(ref _forcePoll, 1);
-        PresenceChanged?.Invoke(_state, _detail);
+        PresenceChanged?.Invoke(_state, "");
     }
 
     private void StartBleWatcher()
@@ -447,7 +443,6 @@ public sealed class BluetoothMonitor : IDisposable
         _lastHardLinked = false;
         bool changed = _state != PresenceState.Unknown;
         _state = PresenceState.Unknown;
-        SetDetail(reason);
         if (_isAuthority)
             PresenceStore.Write(new PresenceSnapshot
             {
@@ -481,13 +476,13 @@ public sealed class BluetoothMonitor : IDisposable
             if (_isAuthority && _stats.Running)
                 CancelDetectionCycle(!gate.Valid || gate.Paused ? "检测已暂停" : "蓝牙无线电关闭");
             InvalidatePresence(!gate.Valid || gate.Paused ? L.Get("status_paused") : L.Get("status_radio_off"));
-            if (radioChanged) PresenceChanged?.Invoke(PresenceState.Unknown, _detail);
+            if (radioChanged) PresenceChanged?.Invoke(PresenceState.Unknown, "");
             return;
         }
         // 从暂停 / 无线电关闭恢复且仍处于锁屏界面时，重新起算本次锁屏检测周期
         if (_isAuthority && _sessionLocked && !_lockCycleActive && !_lockCycleSampled)
             StartDetectionCycle("锁屏中恢复检测");
-        if (radioChanged) PresenceChanged?.Invoke(_state, _detail);
+        if (radioChanged) PresenceChanged?.Invoke(_state, "");
 
         // 1) 已配对设备（含 Win32 实时 fConnected）
         List<DiscoveredDevice> paired;
@@ -712,19 +707,7 @@ public sealed class BluetoothMonitor : IDisposable
         bool showReconnect = _uiDebouncer.Step(rawReconnect, now);
         _uiReconnectAttempts = showReconnect ? Math.Max(_uiReconnectAttempts, bgAttempts) : 0;
 
-        var maxRetries = Math.Max(1, gate.ReconnectRetryCount);
         _uiDepartureWarning = result.DepartureWarning && auth.Count > 0;
-        SetDetail(_uiDepartureWarning
-            ? L.Get("status_departing")
-            : showReconnect
-            ? L.Fmt("status_reconnect_detail", Math.Min(_uiReconnectAttempts, maxRetries), maxRetries)
-            : _state switch
-            {
-                PresenceState.Present => L.Fmt("log_present", L.Get("app_name")),
-                PresenceState.Absent => auth.Count == 0 ? L.Get("log_no_auth") : L.Get("status_absent"),
-                _ => L.Get("status_detecting")
-            });
-
         // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏、桌面离场气泡与主动重连
         if (_isAuthority)
         {
@@ -901,13 +884,6 @@ public sealed class BluetoothMonitor : IDisposable
             RecordProbeFailure(countAttempt);
         }
         finally { Interlocked.Exchange(ref _poking, 0); }
-    }
-
-    private void SetDetail(string detail)
-    {
-        if (_detail == detail) return;
-        _detail = detail;
-        DetailChanged?.Invoke();
     }
 
     /// <summary>前台手动锁屏入口：转交独立进程，避免在 UI 线程同步调用导致卡死。</summary>

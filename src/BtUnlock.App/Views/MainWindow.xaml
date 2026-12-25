@@ -59,7 +59,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v6.2.3" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v6.2.4" FontSize="9.5" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -97,7 +97,7 @@
                                                FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}"/>
                                     <TextBlock x:Name="BannerText" Uid="paused_banner_text" FontSize="11.5" TextWrapping="Wrap"
                                                Foreground="{DynamicResource WarnText}" Margin="0,4,0,0"
-                                               Text="检测关闭期间不会自动锁屏，锁屏界面也无法用蓝牙解锁。请重新开启「蓝牙检测」。"/>
+                                               Text="期间不会自动锁屏，也无法用蓝牙解锁。"/>
                                 </StackPanel>
                                 <Button x:Name="BtnResumeDetection" Grid.Column="2" Uid="paused_banner_btn"
                                         Content="立即开启检测" Style="{StaticResource PrimaryBtn}" Padding="12,7"
@@ -168,11 +168,11 @@
                         <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                             <StackPanel>
                                 <TextBlock Uid="auto_settings" Text="自动解锁与锁屏" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
-                                <CheckBox x:Name="ChkAutoUnlock" Uid="chk_auto_unlock" Content="启用蓝牙解锁（靠近后需手动提交）"
+                                <CheckBox x:Name="ChkAutoUnlock" Uid="chk_auto_unlock" Content="启用蓝牙解锁"
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
-                                <CheckBox x:Name="ChkAutoLock" Uid="chk_auto_lock" Content="授权设备离开后自动锁屏"
+                                <CheckBox x:Name="ChkAutoLock" Uid="chk_auto_lock" Content="离开后自动锁屏"
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="QuickToggle_Click"/>
-                                <CheckBox x:Name="ChkDetection" Uid="chk_detection" Content="蓝牙检测（关闭后暂停自动检测与自动锁屏）"
+                                <CheckBox x:Name="ChkDetection" Uid="chk_detection" Content="蓝牙检测"
                                           Style="{StaticResource Switch}" Margin="0,0,0,12" Click="ChkDetection_Click"/>
                                 <StackPanel Orientation="Horizontal">
                                     <Button x:Name="BtnLockNow" Uid="btn_lock_now" Content="立即锁屏（Win+L）" Style="{StaticResource WarningBtn}" Margin="0,0,8,0" Click="BtnLockNow_Click"/>

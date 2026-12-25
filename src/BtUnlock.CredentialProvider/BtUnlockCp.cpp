@@ -379,6 +379,7 @@ struct CpStrings
     const wchar_t* titleWaiting;
     const wchar_t* titleReady;
     const wchar_t* titleSetup;
+    const wchar_t* titleFail;
     const wchar_t* waiting;
     const wchar_t* ready;
     const wchar_t* autoUnlocking;
@@ -406,27 +407,27 @@ struct CpStrings
 
 static const CpStrings kCpZh = {
     L"蓝牙锁 · 蓝牙解锁",
-    L"蓝牙锁 · 等待设备靠近", L"蓝牙锁 · 可解锁", L"蓝牙锁 · 待完成设置",
-    L"等待已授权设备靠近…（也可直接用密码登录）", L"设备已靠近 · 点击「提交解锁」",
+    L"蓝牙锁 · 等待设备靠近", L"蓝牙锁 · 可解锁", L"蓝牙锁 · 待完成设置", L"蓝牙锁 · 暂需密码登录",
+    L"等待设备靠近…", L"设备已靠近 · 点击「提交解锁」",
     L"设备已靠近 · 正在解锁…", L"提交解锁",
-    L"验证失败，请直接用密码登录，或稍后重试", L"未检测到已授权设备靠近，暂时无法解锁",
-    L"等待设备靠近…（也可直接用密码登录）",
+    L"验证失败，请直接用密码登录，或稍后重试", L"未检测到已授权设备，暂时无法解锁",
+    L"等待设备靠近…（也可用密码登录）",
     L"设备不在附近或尚未保存密码，请使用密码或 PIN 登录",
     L"尚未保存 Windows 登录密码，请打开蓝牙锁完成设置",
     L"暂时无法自动解锁，请使用密码登录", L"自动解锁未成功，请使用密码登录",
-    L"蓝牙锁 · 蓝牙检测已关闭",
-    L"⚠ 蓝牙检测已关闭：现在无法用蓝牙解锁，也不会自动锁屏。请用密码登录，进入桌面后开启「蓝牙检测」",
-    L"蓝牙检测已关闭，暂时无法解锁。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"蓝牙锁 · 检测已关闭",
+    L"期间不会自动锁屏，也无法用蓝牙解锁。请用密码登录，进入桌面后开启「蓝牙检测」",
+    L"检测已关闭，请用密码登录，进入桌面后开启「蓝牙检测」",
     L"蓝牙锁 · 电脑蓝牙未开启",
-    L"⚠ 电脑蓝牙未开启：无法检测设备，也无法用蓝牙解锁或自动锁屏。请用密码登录，进入桌面后开启电脑蓝牙",
-    L"电脑蓝牙未开启，暂时无法解锁。请用密码登录，进入桌面后开启蓝牙",
-    L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）",
+    L"期间无法检测设备或用蓝牙解锁。请用密码登录，进入桌面后开启电脑蓝牙",
+    L"电脑蓝牙未开启，请用密码登录，进入桌面后开启蓝牙",
+    L"信号暂时中断 · 正在重新连接授权设备…（也可用密码登录）",
     L"尚未完成蓝牙锁设置，请使用密码或 PIN 登录"
 };
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock",
-    L"Bluetooth Lock · Waiting for device", L"Bluetooth Lock · Ready to unlock", L"Bluetooth Lock · Setup needed",
-    L"Waiting for a trusted device… (you can still use your password)", L"Trusted device nearby · Click \"Submit Unlock\"",
+    L"Bluetooth Lock · Waiting for device", L"Bluetooth Lock · Ready to unlock", L"Bluetooth Lock · Setup needed", L"Bluetooth Lock · Password sign-in",
+    L"Waiting for a trusted device…", L"Trusted device nearby · Click \"Submit Unlock\"",
     L"Trusted device nearby · Unlocking…", L"Submit Unlock",
     L"Verification failed. Use your password or try again later",
     L"No trusted device nearby, unlock unavailable",
@@ -436,19 +437,18 @@ static const CpStrings kCpEn = {
     L"Automatic unlock unavailable. Please use your password",
     L"Automatic unlock failed. Please use your password",
     L"Bluetooth Lock · Detection OFF",
-    L"⚠ Detection is OFF: Bluetooth unlock and auto-lock are unavailable. Use your password, then turn detection back on.",
-    L"Detection is OFF. Use your password, then turn Bluetooth detection back on.",
+    L"Bluetooth unlock and auto-lock are unavailable. Use your password, then turn detection back on.",
+    L"Detection is OFF. Use your password, then turn detection back on.",
     L"Bluetooth Lock · PC Bluetooth is off",
-    L"⚠ PC Bluetooth is off: devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
-    L"PC Bluetooth is off, unlock unavailable. Use your password, then turn on Bluetooth.",
+    L"Devices cannot be detected, and Bluetooth unlock or auto-lock are unavailable. Use your password, then turn on Bluetooth.",
+    L"PC Bluetooth is off. Use your password, then turn on Bluetooth.",
     L"Signal temporarily lost · Reconnecting to trusted device… (you can still use your password)",
     L"Bluetooth Lock setup incomplete. Use your password or PIN"
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除",
-    L"Bluetooth Lock · デバイス待機中", L"Bluetooth Lock · 解除可能", L"Bluetooth Lock · 設定が必要",
-    L"登録済みデバイスを待機中…（パスワードでもログインできます）",
-    L"デバイスが近くにあります · 「ロック解除を送信」をクリック",
+    L"Bluetooth Lock · デバイス待機中", L"Bluetooth Lock · 解除可能", L"Bluetooth Lock · 設定が必要", L"Bluetooth Lock · パスワードでログイン",
+    L"登録済みデバイスを待機中…", L"デバイスが近くにあります · 「ロック解除を送信」をクリック",
     L"デバイスが近くにあります · 解除中…", L"ロック解除を送信",
     L"認証に失敗しました。パスワードでログインするか、後でもう一度お試しください",
     L"登録済みデバイスが近くにないため、解除できません",
@@ -458,11 +458,11 @@ static const CpStrings kCpJa = {
     L"自動ロック解除を利用できません。パスワードでログインしてください",
     L"自動ロック解除に失敗しました。パスワードでログインしてください",
     L"Bluetooth Lock · 検出オフ",
-    L"⚠ Bluetooth 検出はオフです：Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、検出を再度オンにしてください",
-    L"Bluetooth 検出がオフのため解除できません。パスワードでログインし、検出を再度オンにしてください",
+    L"Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、検出を再度オンにしてください",
+    L"検出がオフです。パスワードでログインし、検出を再度オンにしてください",
     L"Bluetooth Lock · PC の Bluetooth がオフ",
-    L"⚠ PC の Bluetooth がオフです：デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
-    L"PC の Bluetooth がオフのため解除できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"デバイスを検出できず、Bluetooth 解除と自動ロックは利用できません。パスワードでログインし、Bluetooth をオンにしてください",
+    L"PC の Bluetooth がオフです。パスワードでログインし、Bluetooth をオンにしてください",
     L"信号が一時的に途切れました · 登録済みデバイスに再接続中…（パスワードでもログインできます）",
     L"Bluetooth Lock の設定が未完了です。パスワードまたは PIN でログインしてください"
 };
@@ -1279,6 +1279,9 @@ public:
         if (m_detectionPaused.load()) return s.pausedTitle;
         if (m_radioOff.load()) return s.radioOffTitle;
         if (!m_gateOk.load()) return s.titleSetup;
+        // 验证失败冷却期间标题与状态行保持同一语义，不再显示「等待设备靠近」造成误导
+        if (m_lastFailTick.load() != 0 && GetTickCount64() - m_lastFailTick.load() < kFailCooldownMs)
+            return s.titleFail;
         return m_ready.load() ? s.titleReady : s.titleWaiting;
     }
     std::wstring ComputeStatusText() const
@@ -1447,12 +1450,23 @@ private:
         UpdateReconnectTextDebounce(GetTickCount64());
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
-        bool ready = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
-        if (paused || radioOff) ready = false;
+        bool presenceReady = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac) && !paused && !radioOff;
+        // 手机重新连上并通过授权 / 实测链路校验的瞬间，立即清除上一次验证失败冷却与短暂否定提示：
+        // 否则锁屏标题与状态行会在设备已经可提交解锁后仍滞留 30 秒「等待设备靠近 / 验证失败」。
+        if (presenceReady && !m_presenceReady.load())
+        {
+            m_lastFailTick.store(0);
+            m_deniedTick.store(0);
+            m_deniedLogged.store(false);
+            m_reconnectRawSince.store(0);
+            m_reconnectShownAt.store(0);
+            m_reconnectTextVisible.store(false);
+        }
+        m_presenceReady.store(presenceReady);
         m_autoSubmit.store(pr.autoSubmit);
         ULONGLONG now = GetTickCount64();
         bool inCooldown = m_lastFailTick.load() != 0 && (now - m_lastFailTick.load() < kFailCooldownMs);
-        if (inCooldown) ready = false;
+        bool ready = presenceReady && !inCooldown;
         bool denied = m_deniedTick.load() != 0 && (now - m_deniedTick.load() < kDeniedShowMs);
         if (m_deniedLogged.load() && !denied)
         {
@@ -1532,6 +1546,7 @@ private:
     CBtUnlockCredential* m_pCred = nullptr;
     std::atomic<bool> m_visible{ false };
     std::atomic<bool> m_ready{ false };
+    std::atomic<bool> m_presenceReady{ false };
     std::atomic<bool> m_gateOk{ false };
     std::atomic<bool> m_detectionPaused{ false };
     std::atomic<bool> m_radioOff{ false };
