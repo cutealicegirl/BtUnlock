@@ -9,8 +9,8 @@ namespace BtUnlock.Services;
 /// </summary>
 public sealed class AgentState
 {
-    /// <summary>统计口径版本：4 起仅统计锁屏场景（开始检测→检测到设备→快照置为可解锁），由后台代理单调时钟权威计时。</summary>
-    public int Version { get; set; } = 4;
+    /// <summary>统计口径版本：5 起终点覆盖 CP 400ms 复检窗口，避免同轮轮询产生 0 秒样本；仅统计锁屏场景。</summary>
+    public int Version { get; set; } = 5;
     public double LastDetectionSeconds { get; set; } = -1;
     public List<double> DetectionDurations { get; set; } = new();
     /// <summary>代理当前进行中检测的 UTC Unix 毫秒起点；0 表示当前无进行中检测。</summary>

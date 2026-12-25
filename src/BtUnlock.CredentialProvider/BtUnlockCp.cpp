@@ -399,7 +399,7 @@ struct CpStrings
 };
 
 static const CpStrings kCpZh = {
-    L"蓝牙锁 · 蓝牙解锁", L"等待已授权设备靠近…", L"设备已靠近 · 提交解锁（左键 / Enter / 空格）",
+    L"蓝牙锁 · 蓝牙解锁", L"等待已授权设备靠近…", L"设备已靠近 · 提交解锁",
     L"设备已靠近 · 正在解锁…", L"提交解锁",
     L"验证失败，请直接用密码登录，或稍后重试", L"未检测到已授权设备靠近，暂时无法解锁",
     L"等待设备靠近…（也可直接用密码登录）",
@@ -415,7 +415,7 @@ static const CpStrings kCpZh = {
     L"信号暂时中断 · 正在重新连接授权设备，请稍候…（也可直接用密码登录）"
 };
 static const CpStrings kCpEn = {
-    L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock (Click / Enter / Space)",
+    L"Bluetooth Lock · Unlock", L"Waiting for a trusted device…", L"Trusted device nearby · Submit to unlock",
     L"Trusted device nearby · Unlocking…", L"Submit Unlock",
     L"Verification failed. Use your password or try again later",
     L"No trusted device nearby, unlock unavailable",
@@ -434,7 +434,7 @@ static const CpStrings kCpEn = {
 };
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除", L"登録済みデバイスを待機中…",
-    L"デバイスが近くにあります · 送信して解除（クリック / Enter / Space）",
+    L"デバイスが近くにあります · ロック解除を送信",
     L"デバイスが近くにあります · 解除中…", L"ロック解除を送信",
     L"認証に失敗しました。パスワードでログインするか、後でもう一度お試しください",
     L"登録済みデバイスが近くにないため、解除できません",
