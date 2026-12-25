@@ -203,4 +203,34 @@ public class DetectionStatsTests
         Assert.False(s.Complete(20_020)); // 20 毫秒，低于有效样本门槛
         Assert.Empty(s.Samples);
     }
+
+    [Fact]
+    public void CpReadyEdge_IsExact_AndEnablesImmediateSampling()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000);
+        s.MarkUnlockableSnapshot(3_200);
+        Assert.Equal(3_600, s.CpReadyTickMs);
+        Assert.False(s.IsCpReady(3_599));
+        Assert.True(s.IsCpReady(3_600));
+        Assert.True(s.Complete(3_600));
+        Assert.Equal(2.6, s.LastSeconds, 3);
+    }
+
+    [Fact]
+    public void StatsSignature_ChangesImmediatelyOnNewSampleOrStart()
+    {
+        var empty = DetectionStatsView.Of(-1, Array.Empty<double>(), 0);
+        var same = DetectionStatsView.Of(-1, Array.Empty<double>(), 0);
+        Assert.Equal(empty, same);
+
+        var started = DetectionStatsView.Of(-1, Array.Empty<double>(), 12345);
+        Assert.NotEqual(empty, started);
+
+        var first = DetectionStatsView.Of(2.4, new[] { 2.4 }, 0);
+        Assert.NotEqual(empty, first);
+        var second = DetectionStatsView.Of(1.8, new[] { 2.4, 1.8 }, 0);
+        Assert.NotEqual(first, second);
+        Assert.Equal(second, DetectionStatsView.Of(1.8, new[] { 2.4, 1.8 }, 0));
+    }
 }

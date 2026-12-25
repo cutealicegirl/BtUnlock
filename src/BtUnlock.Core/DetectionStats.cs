@@ -148,3 +148,15 @@ public static class UnlockablePresence
         return age >= -30 && age <= maxSignalAgeSec;
     }
 }
+
+/// <summary>
+/// 客户端读取 state.json 时的统计快照签名：只要上次耗时、样本条数、最新样本或进行中起点变化，
+/// 就立即通知界面刷新，不再等待 500ms / 3s 的 UI 定时器轮询。
+/// </summary>
+public static class DetectionStatsView
+{
+    public readonly record struct Signature(double LastSeconds, int Count, double TailSeconds, long StartUnixMs);
+
+    public static Signature Of(double lastSeconds, IReadOnlyList<double> samples, long startUnixMs) =>
+        new(lastSeconds, samples.Count, samples.Count > 0 ? samples[^1] : -1, startUnixMs);
+}
