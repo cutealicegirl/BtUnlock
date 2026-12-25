@@ -54,6 +54,7 @@ public sealed class BluetoothMonitor : IDisposable
     // 仅用于界面展示的去抖状态：连续 3 秒才显示重连文案，显示后至少保持 2 秒；不影响解锁判定
     private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
+    private bool _uiDepartureWarning;
     // 客户端只读 state.json：统计签名变化立即推送界面刷新，避免等 UI 定时器
     private DetectionStatsView.Signature _lastStatsSignature;
 
@@ -69,6 +70,8 @@ public sealed class BluetoothMonitor : IDisposable
     public int ReconnectAttempts => MachineState.ReconnectAttempts;
     /// <summary>界面展示用重连状态：仅在去抖通过时置位，不影响解锁判定。</summary>
     public bool UiReconnecting => _uiDebouncer.Visible;
+    /// <summary>检测不到设备满 3 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
+    public bool UiDepartureWarning => _uiDepartureWarning;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => MachineState.LastAnySignalAt == default
         ? 0 : new DateTimeOffset(MachineState.LastAnySignalAt).ToUnixTimeSeconds();
@@ -381,11 +384,12 @@ public sealed class BluetoothMonitor : IDisposable
         int LinkGraceSec, int PokeFreshSec, int PresentConfirmCount, int AbsentConfirmCount,
         int LockGraceSec, int SignalLossTimeoutSec, int AutoLockCooldownSec,
         int ReconnectRetryCount, int ReconnectRetryIntervalSec, int ProbeTimeoutMs,
+        int DepartureWarningSec, int LockCountdownSec,
         bool AutoSubmitCredential);
 
     /// <summary>只读解析 config.json；任何异常/缺失一律保守返回 Valid=false（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig InvalidGate() => new(false, false, false, false, false,
-        true, true, false, -70, -85, 10, 6, 12, 1, 4, 5, 15, 10, 3, 2, 1500, false);
+        true, true, false, -70, -85, 10, 3, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 3, 2, false);
 
     private static GateConfig ReadGate()
     {
@@ -408,12 +412,13 @@ public sealed class BluetoothMonitor : IDisposable
                 GetBool(r, "AutoLock", false), GetBool(r, "RequireConnectedLink", true),
                 GetBool(r, "StrictPairedOnly", true), GetBool(r, "PanWatchdog", false),
                 GetInt(r, "UnlockRssiThreshold", -70), GetInt(r, "LockRssiThreshold", -85),
-                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 6),
+                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 3),
                 GetInt(r, "PokeFreshSec", 12), GetInt(r, "PresentConfirmCount", 1),
                 GetInt(r, "AbsentConfirmCount", 4), GetInt(r, "LockGraceSec", 5),
                 GetInt(r, "SignalLossTimeoutSec", 15), GetInt(r, "AutoLockCooldownSec", 10),
                 GetInt(r, "ReconnectRetryCount", 3), GetInt(r, "ReconnectRetryIntervalSec", 2),
-                GetInt(r, "ProbeTimeoutMs", 1500), GetBool(r, "AutoSubmitCredential", false));
+                GetInt(r, "ProbeTimeoutMs", 1500), GetInt(r, "DepartureWarningSec", 3),
+                GetInt(r, "LockCountdownSec", 2), GetBool(r, "AutoSubmitCredential", false));
         }
         catch { return InvalidGate(); }
     }
@@ -433,6 +438,7 @@ public sealed class BluetoothMonitor : IDisposable
         MachineState = new PresenceMachineState();
         _uiDebouncer.Reset();
         _uiReconnectAttempts = 0;
+        _uiDepartureWarning = false;
         _lastSnapshotUnlockable = false;
         _lastHardLinked = false;
         bool changed = _state != PresenceState.Unknown;
@@ -629,7 +635,9 @@ public sealed class BluetoothMonitor : IDisposable
             AutoLockCooldownSec: gate.AutoLockCooldownSec,
             ReconnectRetryCount: gate.ReconnectRetryCount,
             ReconnectRetryIntervalSec: gate.ReconnectRetryIntervalSec,
-            ProbeTimeoutMs: gate.ProbeTimeoutMs);
+            ProbeTimeoutMs: gate.ProbeTimeoutMs,
+            DepartureWarningSec: gate.DepartureWarningSec,
+            LockCountdownSec: gate.LockCountdownSec);
 
         var tick = new PresenceTick(policy, observations, IsWorkstationLocked,
             _isAuthority && StillPresentNow(auth, now, gate), now);
@@ -701,7 +709,10 @@ public sealed class BluetoothMonitor : IDisposable
         _uiReconnectAttempts = showReconnect ? Math.Max(_uiReconnectAttempts, bgAttempts) : 0;
 
         var maxRetries = Math.Max(1, gate.ReconnectRetryCount);
-        SetDetail(showReconnect
+        _uiDepartureWarning = result.DepartureWarning && auth.Count > 0;
+        SetDetail(_uiDepartureWarning
+            ? L.Get("status_departing")
+            : showReconnect
             ? L.Fmt("status_reconnect_detail", Math.Min(_uiReconnectAttempts, maxRetries), maxRetries)
             : _state switch
             {
@@ -765,7 +776,7 @@ public sealed class BluetoothMonitor : IDisposable
         }
     }
 
-    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通（或 6 秒宽限内）的设备。</summary>
+    /// <summary>锁屏前的最后一次实测复核：RequireConnectedLink 下仅接受配对且实测连通（或 3 秒宽限内）的设备。</summary>
     private bool StillPresentNow(List<AuthorizedDevice> auth, DateTime now, GateConfig gate)
     {
         if (!Win32Bluetooth.IsRadioAvailable() || !gate.Enabled || gate.Paused) return false;
@@ -787,15 +798,15 @@ public sealed class BluetoothMonitor : IDisposable
                 }
                 catch { }
                 if (_lastConnectedAt.TryGetValue(key, out var connAt) &&
-                    connAt <= now && (now - connAt).TotalSeconds <= grace &&
-                    (now - MachineState.LastAnySignalAt).TotalSeconds <= grace)
+                    connAt <= now && (now - connAt).TotalSeconds < grace &&
+                    (now - MachineState.LastAnySignalAt).TotalSeconds < grace)
                     return true;
             }
             else
             {
                 if (gate.StrictPairedOnly && !(pairedOk || dev.IsPaired)) continue;
                 if (_pokeOk.TryGetValue(key, out var pokeAt) && (now - pokeAt).TotalSeconds <= 8) return true;
-                if ((now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds <= gate.LinkGraceSec) return true;
+                if ((now - _lastConnectedAt.GetValueOrDefault(key)).TotalSeconds < gate.LinkGraceSec) return true;
                 if (info != null && info.BluetoothAddress != 0)
                 {
                     try
