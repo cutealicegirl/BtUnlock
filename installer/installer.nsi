@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "5.5.6"
+!define APPVER "5.5.7"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -24,7 +24,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "5.5.6.0"
+VIProductVersion "5.5.7.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -462,16 +462,6 @@ Function un.ShowUnInstFiles
     System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontBody, i1)'
 FunctionEnd
 
-; .NET 10 桌面运行时只在真正要安装时检查，卸载不应被运行时缺失挡住
-Function CheckDotNet
-    FindFirst $0 $1 "$PROGRAMFILES64\dotnet\shared\Microsoft.WindowsDesktop.App\10.*"
-    FindClose $0
-    StrCmp $1 "" 0 dotnet_ok
-        MessageBox MB_OK|MB_ICONSTOP ".NET 10 桌面运行时未安装。$\r$\n请先安装 .NET 10 Desktop Runtime (x64) 后再运行本安装程序。$\r$\nhttps://dotnet.microsoft.com/download/dotnet/10.0"
-        Quit
-dotnet_ok:
-FunctionEnd
-
 Function PreWelcome
     ${If} $IsInstalled == "1"
         Abort
@@ -486,7 +476,6 @@ Function PreInstFiles
     ${If} $InstallMode == "1"
         System::Call 'user32::SendMessageW(i$HWNDPARENT, i${WM_SETTEXT}, i0, w "BtUnlock ${APPVER} 安装向导")'
     ${EndIf}
-    Call CheckDotNet
 FunctionEnd
 
 Function PreFinish
@@ -846,33 +835,10 @@ Section "安装 BtUnlock" SecMain
     nsExec::Exec 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
 
-    ; 3. 复制文件
-    DetailPrint "正在复制程序文件…"
+    ; 3. 复制文件（自包含发布：.NET 10 运行时与主题资源一并随安装包分发，不依赖系统预装运行时）
+    DetailPrint "正在复制程序文件与内置 .NET 10 运行时…"
     SetOutPath "$INSTDIR"
-    File "${STAGE}\BtUnlock.exe"
-    File "${STAGE}\BtUnlock.dll"
-    File "${STAGE}\BtUnlock.deps.json"
-    File "${STAGE}\BtUnlock.runtimeconfig.json"
-    File "${STAGE}\BtUnlockAgent.exe"
-    File "${STAGE}\BtUnlockAgent.dll"
-    File "${STAGE}\BtUnlockAgent.deps.json"
-    File "${STAGE}\BtUnlockAgent.runtimeconfig.json"
-    File "${STAGE}\BtUnlockCp.dll"
-    File "${STAGE}\Microsoft.Windows.SDK.NET.dll"
-    File "${STAGE}\WinRT.Runtime.dll"
-
-    ; 主题资源：头像供锁屏凭据提供程序按主题换图，磁贴 BGRA 供锁屏零依赖直读，主题 ICO 供快捷方式 / 任务栏即时同步
-    SetOutPath "$INSTDIR\Assets\avatar"
-    File "${STAGE}\Assets\avatar\avatar-*.png"
-    SetOutPath "$INSTDIR\Assets\theme-icons"
-    File "${STAGE}\Assets\theme-icons\theme-*.ico"
-    SetOutPath "$INSTDIR\Assets\theme-bg"
-    File "${STAGE}\Assets\theme-bg\bg-*.jpg"
-    SetOutPath "$INSTDIR\Assets\tile-badges"
-    File "${STAGE}\Assets\tile-badges\tile-*.bin"
-    SetOutPath "$INSTDIR"
-
-    Delete "$INSTDIR\UsersPublicbtunlock-setup.log"
+    File /r "${STAGE}\*.*"
 
     ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
     DetailPrint "正在注册凭据提供程序…"

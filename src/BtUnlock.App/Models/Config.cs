@@ -190,7 +190,7 @@ public sealed class AppConfig
                         cfg.ReconnectTuningVersion = 1;
                         try { cfg.Save(); } catch { }
                     }
-                    // 5.5.6 安全加固：强制已配对且实测链路连通才能判在场，并要求重新输入登录密码
+                    // 安全加固：强制已配对且实测链路连通才能判在场，并要求重新输入登录密码
                     if (loadedSchema < 5)
                     {
                         cfg.RequireConnectedLink = true;
