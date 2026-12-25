@@ -1,6 +1,6 @@
 """生成 BtUnlock 原生主题图标：圆角底板 + 圆角挂锁剪影（锁身内嵌蓝牙符文）。
 
-与娘化头像统一为圆角方形外形、细白内描边，且预乘 Alpha 缩放避免暗边；
+与娘化头像统一为圆角方形外形，原生青锁底板不加白色外框/描边，预乘 Alpha 缩放避免暗边；
 托盘四态通过整枚锁的颜色切换（蓝/绿/黄/红），不叠加状态圆点。
 
 输出：
@@ -23,8 +23,6 @@ ASSETS = os.path.join(ROOT, "src", "BtUnlock.App", "Assets")
 # 1024 设计稿坐标系
 U = 1024.0
 TILE_RADIUS = 0.22
-RING_RATIO = 0.016
-RING_ALPHA = 200
 
 # 静态状态色板：绿（正常/在场）、蓝（检测中/信息）、黄（检测关闭）、红（异常/缺失）、灰（兼容保留）
 # 每项：(锁顶色, 锁底色, 圆角底板顶色, 圆角底板底色)
@@ -125,7 +123,7 @@ def render(size, palette=MAIN_PALETTE, inset=0.76):
     rune_w = max(54.0, 1.9 * (U / size))
     rune_w = min(rune_w, 120.0)
 
-    # 圆角底板：与娘化头像一致的圆角与细白内描边
+    # 圆角底板：与娘化头像一致的圆角，原生青锁不加白色外框
     canvas = Image.new("RGBA", (w, w), (0, 0, 0, 0))
     bg = Image.new("RGB", (8, w), bg1)
     bd = ImageDraw.Draw(bg)
@@ -147,13 +145,6 @@ def render(size, palette=MAIN_PALETTE, inset=0.76):
     lock = Image.composite(Image.new("RGBA", (w, w), (255, 255, 255, 255)), lock, rm)
     canvas.alpha_composite(lock)
 
-    ring = max(1, int(round(w * RING_RATIO)))
-    ImageDraw.Draw(canvas).rounded_rectangle(
-        [ring // 2, ring // 2, w - 1 - ring // 2, w - 1 - ring // 2],
-        radius=max(1, int(w * TILE_RADIUS) - ring // 2),
-        outline=(255, 255, 255, RING_ALPHA),
-        width=ring,
-    )
     return premultiplied_resize(canvas, size)
 
 
