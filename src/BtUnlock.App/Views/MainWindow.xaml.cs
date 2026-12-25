@@ -1317,9 +1317,7 @@ public partial class MainWindow : Window
             : st == PresenceState.Present ? "IconOk" : "IconInfo";
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
-        // 同一状态卡片内按功能分层：主标题与圆点同色，详情为中性说明，授权设备数用紫色，就绪结论用绿/琥珀
-        SetStateBrush(StatusDetail, radioOff ? "StateError" : paused || departing ? "StateWarn"
-            : "StateMuted");
+        // 同一状态卡片内按功能分层：主标题与圆点同色，授权设备数用紫色，就绪结论用绿/琥珀
         // 提示文字随具体条件动态变化：列出真正缺失的设置项，不套用笼统文案
         var setupMissing = new List<string>();
         if (radioOff) setupMissing.Add(L.Get("todo_radio"));
@@ -1340,13 +1338,7 @@ public partial class MainWindow : Window
             : st == PresenceState.Present
                 ? (!ready ? L.Get("status_present_not_ready") : L.Get("status_present"))
             : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
-        // 在场且已就绪时主标题「设备在附近，已解锁」已完整表达状态，
-        // 不再显示重复的「设备已靠近，可以解锁：蓝牙锁」小字；仅在其他需要补充说明的场景中展示详情。
-        string detail = !ready && !radioOff && !paused ? readyHint : App.Monitor.Detail;
-        if (st == PresenceState.Present && ready) detail = "";
-        if (detail == StatusTitle.Text) detail = "";
-        StatusDetail.Text = detail;
-        StatusDetail.Visibility = string.IsNullOrEmpty(detail) ? Visibility.Collapsed : Visibility.Visible;
+        // 标题下小字行已废除：状态由主标题 + 「自动解锁」就绪结论完整表达，避免重复提示
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", readyHint);
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
