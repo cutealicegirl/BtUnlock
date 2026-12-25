@@ -9,9 +9,12 @@ namespace BtUnlock.Services;
 /// </summary>
 public sealed class AgentState
 {
-    public int Version { get; set; } = 1;
+    /// <summary>统计口径版本：3 起由后台代理使用单调时钟权威计时，客户端只读展示。</summary>
+    public int Version { get; set; } = 3;
     public double LastDetectionSeconds { get; set; } = -1;
     public List<double> DetectionDurations { get; set; } = new();
+    /// <summary>代理当前进行中检测的 UTC Unix 毫秒起点；0 表示当前无进行中检测。</summary>
+    public long DetectionStartUnixMs { get; set; }
     public Dictionary<string, DevicePairingState> PairingStatus { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>后台代理的重连状态，仅用于客户端界面展示（不参与解锁判定）。</summary>
     public bool Reconnecting { get; set; }
@@ -29,15 +32,23 @@ public static class AgentStateStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private static readonly object SaveLock = new();
+    // 读取失败（原子替换瞬间、状态文件被占用）时沿用上次成功值，避免识别耗时闪回「暂无记录」
+    private static AgentState? _cache;
 
     public static AgentState Load()
     {
         try
         {
-            if (!File.Exists(AppConfig.AgentStatePath)) return new AgentState();
-            return JsonSerializer.Deserialize<AgentState>(File.ReadAllText(AppConfig.AgentStatePath)) ?? new AgentState();
+            if (!File.Exists(AppConfig.AgentStatePath)) return _cache ?? new AgentState();
+            var state = JsonSerializer.Deserialize<AgentState>(File.ReadAllText(AppConfig.AgentStatePath));
+            if (state != null)
+            {
+                lock (SaveLock) _cache = state;
+                return state;
+            }
         }
-        catch { return new AgentState(); }
+        catch { }
+        return _cache ?? new AgentState();
     }
 
     public static void Save(AgentState state)
@@ -51,7 +62,10 @@ public static class AgentStateStore
                 var tmp = AppConfig.AgentStatePath + ".tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(state, JsonOpts));
                 File.Move(tmp, AppConfig.AgentStatePath, true);
-                SecureAcl.ProtectFile(AppConfig.AgentStatePath);
+                // 目录已禁用继承且仅授权 SYSTEM/Administrators，新建文件自动继承同样 ACL；
+                // 不在每次高频保存时重写 ACL，避免放大读取竞态窗口或误删统计文件。
+                // 保存登录密码前的 SecureAcl.EnsureDataDirectoryLockedDown 会统一核验并修正所有者。
+                _cache = state;
             }
             catch { }
         }
@@ -59,6 +73,7 @@ public static class AgentStateStore
 
     public static void Clear()
     {
+        lock (SaveLock) _cache = null;
         try { if (File.Exists(AppConfig.AgentStatePath)) File.Delete(AppConfig.AgentStatePath); }
         catch { }
     }

@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -52,8 +52,8 @@ public sealed class AppConfig
     public int PollIntervalMs { get; set; } = 300;
     /// <summary>锁屏界面 / 尚未确认在场时的快速轮询间隔。</summary>
     public int FastPollMs { get; set; } = 200;
-    /// <summary>Win32 链路状态瞬态 false 的容忍秒数，防止链路抖动误判离开。</summary>
-    public int LinkGraceSec { get; set; } = 4;
+    /// <summary>最后一次实测链路连通后的宽限秒数：期间仍视为在场，但不刷新 SignalAt。</summary>
+    public int LinkGraceSec { get; set; } = 6;
     /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
     public int PokeFreshSec { get; set; } = 12;
     /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
@@ -141,7 +141,8 @@ public sealed class AppConfig
                     if (loadedSchema < CurrentSchemaVersion)
                     {
                         cfg.SchemaVersion = CurrentSchemaVersion;
-                        // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）
+                        // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）；
+                        // schema 5 → 6 时把 LinkGraceSec 迁移为 6 秒，不触发密码重录
                         cfg.Enabled = true;
                         // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
                         // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
@@ -151,7 +152,7 @@ public sealed class AppConfig
                         cfg.AutoSubmitCredential = false;
                         cfg.PollIntervalMs = 300;
                         cfg.FastPollMs = 200;
-                        cfg.LinkGraceSec = 4;
+                        cfg.LinkGraceSec = 6;
                         cfg.PokeFreshSec = 12;
                         cfg.ProbeTimeoutMs = 1500;
                         cfg.DepartureRecheckMs = 900;

@@ -52,7 +52,7 @@ def main():
     W, H = 1500, 620
     canv = Image.new("RGB", (W, H), (238, 241, 247))
     d = ImageDraw.Draw(canv)
-    d.text((24, 14), "BtUnlock 6.0 · 12 套全局主题（00 原生 + 11 位蓝牙娘）（默认 05 霓可 · 夜紫霓虹）", font=font(FB, 20), fill=(17, 24, 39))
+    d.text((24, 14), "BtUnlock 6.0.1 · 12 套全局主题（00 原生 + 11 位蓝牙娘）（默认 05 霓可 · 夜紫霓虹）", font=font(FB, 20), fill=(17, 24, 39))
 
     cw, ch = 228, 250
     for i, (tid, p) in enumerate(themes):

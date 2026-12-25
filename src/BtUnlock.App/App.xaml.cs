@@ -8,7 +8,7 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "6.0";
+    public const string Version = "6.0.1";
 
     // 延迟到 OnStartup 收紧数据目录 ACL 后再加载配置，避免读到旧 ACL 下的损坏状态
     private static AppConfig? _config;
@@ -26,7 +26,8 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
         // 数据目录只允许 SYSTEM 与 Administrators 访问，禁用继承并清除旧文件 ACL
-        SecureAcl.ProtectDirectory(AppConfig.DataDir, Log);
+        if (!SecureAcl.ProtectDirectory(AppConfig.DataDir, Log))
+            Log.Warn("数据目录权限未能完全收紧，将拒绝保存登录密码");
         Monitor = new BluetoothMonitor(Config, Log, isAuthority: false);
         L.SetLanguage(Config.Language);
         Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
@@ -63,13 +64,21 @@ public partial class App : System.Windows.Application
             Shutdown();
             return;
         }
+        if (args.Contains("--protect-data-dir"))
+        {
+            // 供安装包调用：使用与密码保存闸门相同的 ACL 引擎收紧并回读核验数据目录。
+            // 不依赖 icacls /T 递归遍历（其遇到高频替换的状态文件可能报「句柄无效」）。
+            var ok = SecureAcl.EnsureDataDirectoryLockedDown(Log);
+            Shutdown(ok ? 0 : 1); // WPF Shutdown() 会重置 ExitCode，必须显式传入退出码
+            return;
+        }
         if (args.Contains("--install") || args.Contains("--elevate-install"))
         {
             var r = InstallationService.FullInstall();
             if (!silent)
                 MessageBox.Show(r.Message, "BtUnlock 安装", MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            Shutdown();
+            Shutdown(r.Ok ? 0 : 1);
             return;
         }
         if (args.Contains("--uninstall") || args.Contains("--elevate-uninstall") || args.Contains("--uninstall-full"))

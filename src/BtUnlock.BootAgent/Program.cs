@@ -23,7 +23,8 @@ internal static class Program
 
         var log = new Logger(BootLog);
         // SYSTEM 身份收紧数据目录权限：仅 SYSTEM / Administrators，禁用继承并清除旧 ACL
-        SecureAcl.ProtectDirectory(AppConfig.DataDir, log);
+        if (!SecureAcl.ProtectDirectory(AppConfig.DataDir, log))
+            log.Warn("数据目录权限未能完全收紧，请检查目录 ACL");
         L.SetLanguage(AppConfig.Load().Language);
         log.Info("自动解锁后台服务已启动");
 

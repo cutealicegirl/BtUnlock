@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>6.0</Version>
+    <Version>6.0.1</Version>
     <Company>BtUnlock</Company>
     <Product>BtUnlock 手机蓝牙解锁电脑</Product>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
@@ -18,6 +18,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Core\PresenceStateMachine.cs" />
+    <Compile Include="..\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="Core\ReconnectTextDebouncer.cs" />
+    <Compile Include="..\BtUnlock.Core\DetectionStats.cs" Link="Core\DetectionStats.cs" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />

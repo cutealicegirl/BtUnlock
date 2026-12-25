@@ -1049,11 +1049,54 @@ public:
                               PWSTR* ppszOptionalStatusText,
                               CREDENTIAL_PROVIDER_STATUS_ICON* pcpsiOptionalStatusIcon) override;
 
+    /// <summary>仅文字变化时局部更新状态行（字段 2），避免触发 CredentialsChanged 重新枚举造成闪烁。</summary>
+    void UpdateStatusText(const std::wstring& status)
+    {
+        // 串行化不同线程（worker 与 LogonUI 点击回调）的 SetFieldString 调用
+        std::lock_guard<std::mutex> serial(m_textUpdateMutex);
+        {
+            std::lock_guard<std::mutex> lock(m_textMutex);
+            if (m_lastStatus == status) return;
+            m_lastStatus = status;
+        }
+        ICredentialProviderCredentialEvents* ev = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(m_eventsMutex);
+            ev = m_pEvents;
+            if (ev) ev->AddRef();
+        }
+        if (!ev) return;
+        struct Releaser
+        {
+            ICredentialProviderCredentialEvents* events;
+            ~Releaser() { events->Release(); }
+        } rel{ ev };
+        // 锁外调用 COM 回调，RAII 保证 Release
+        HRESULT hr = ev->SetFieldString(this, 2, status.c_str());
+        if (FAILED(hr))
+        {
+            CpLog("SetFieldString(field=2) FAILED hr=0x%08lX", (unsigned long)hr);
+            // 已持有 m_textUpdateMutex，直接清缓存以便下次复检重试（不可再调用 CacheStatusText）
+            std::lock_guard<std::mutex> lock(m_textMutex);
+            m_lastStatus.clear();
+        }
+    }
+
+    void CacheStatusText(const std::wstring& status)
+    {
+        std::lock_guard<std::mutex> serial(m_textUpdateMutex);
+        std::lock_guard<std::mutex> lock(m_textMutex);
+        m_lastStatus = status;
+    }
+
 private:
     LONG m_cRef = 1;
     CBtUnlockProvider* m_pProvider;
     ICredentialProviderCredentialEvents* m_pEvents = nullptr;
-    std::mutex m_eventsMutex;
+    mutable std::mutex m_eventsMutex;
+    mutable std::mutex m_textUpdateMutex;
+    mutable std::mutex m_textMutex;
+    std::wstring m_lastStatus;
 };
 
 // ============================ Provider ============================
@@ -1115,6 +1158,40 @@ public:
     CREDENTIAL_PROVIDER_USAGE_SCENARIO GetUsageScenario() const { return m_cpus; }
     static constexpr ULONGLONG kFailCooldownMs = 30000;
     static constexpr ULONGLONG kDeniedShowMs = 4000;
+    static constexpr ULONGLONG kReconnectShowDelayMs = 3000;
+    static constexpr ULONGLONG kReconnectMinHoldMs = 2000;
+
+    /// <summary>重连文案去抖：连续 3 秒以上才显示，显示后至少保持 2 秒；只影响文字，不影响解锁判定。</summary>
+    void UpdateReconnectTextDebounce(ULONGLONG nowMs)
+    {
+        bool raw = m_reconnecting.load();
+        if (!m_reconnectTextVisible.load())
+        {
+            if (raw)
+            {
+                ULONGLONG since = m_reconnectRawSince.load();
+                if (since == 0)
+                {
+                    m_reconnectRawSince.store(nowMs);
+                }
+                else if (nowMs - since >= kReconnectShowDelayMs)
+                {
+                    m_reconnectShownAt.store(nowMs);
+                    m_reconnectTextVisible.store(true);
+                }
+            }
+            else m_reconnectRawSince.store(0);
+        }
+        else
+        {
+            if (raw) m_reconnectRawSince.store(nowMs);
+            else if (nowMs - m_reconnectShownAt.load() >= kReconnectMinHoldMs)
+            {
+                m_reconnectTextVisible.store(false);
+                m_reconnectRawSince.store(0);
+            }
+        }
+    }
     void OnAuthFailed()
     {
         // 仅是凭据校验失败：磁贴保持常驻，进入冷却并提示用户
@@ -1132,13 +1209,23 @@ public:
             m_deniedTick.store(now);
             m_deniedLogged.store(true);
             CpLog("Unlock link clicked: not ready (ready=%d), show hint only", (int)m_ready.load());
-            NotifyCredentialsChanged();
+            // 仅状态文案变化，用 SetFieldString 局部刷新，避免重新枚举磁贴
+            if (m_pCred) m_pCred->UpdateStatusText(ComputeStatusText());
             return;
         }
         m_deniedTick.store(0);
         m_submitRequested.store(true);
         CpLog("Unlock link clicked: presence ready, requesting logon (autoSubmit=%d)", (int)m_autoSubmit.load());
-        if (HasEvents()) NotifyCredentialsChanged();
+        if (HasEvents())
+        {
+            // 自动提交确实需要重新枚举；先同步枚举签名避免 worker 再重复触发一次
+            m_lastEnumSig.store((ShouldAutoLogonNow() ? 1u : 0u) |
+                                (m_visible.load() ? 2u : 0u) |
+                                (m_detectionPaused.load() ? 4u : 0u) |
+                                (m_radioOff.load() ? 8u : 0u));
+            if (m_pCred) m_pCred->CacheStatusText(ComputeStatusText());
+            NotifyCredentialsChanged();
+        }
         else m_submitRequested.store(false);
     }
     std::wstring ComputeStatusText() const
@@ -1153,7 +1240,7 @@ public:
         if (m_deniedTick.load() != 0 && now - m_deniedTick.load() < kDeniedShowMs)
             return s.denied;
         if (!m_ready.load())
-            return m_reconnecting.load() ? s.reconnectStatus : s.waitDevice;
+            return m_reconnectTextVisible.load() ? s.reconnectStatus : s.waitDevice;
         if (m_autoSubmit.load())
             return s.autoUnlocking;
         // 提交按钮支持鼠标左键、Enter 与空格三种方式，文案统一为「提交解锁」
@@ -1301,6 +1388,7 @@ private:
         bool reconnecting = false;
         LoadReconnecting(reconnecting);
         m_reconnecting.store(reconnecting && !paused && !radioOff);
+        UpdateReconnectTextDebounce(GetTickCount64());
         PresenceInfo pr;
         bool presenceOk = LoadPresence(pr);
         bool ready = gateOk && presenceOk && pr.enabled && IsMacAuthorized(pr.mac);
@@ -1316,18 +1404,26 @@ private:
             CpLog("Unlock denied hint expired");
         }
         m_ready.store(ready);
-        uint32_t sig = (ready ? 1u : 0u) | (m_autoSubmit.load() ? 2u : 0u) |
-                       (inCooldown ? 4u : 0u) | (denied ? 8u : 0u) | (paused ? 16u : 0u) |
-                       (radioOff ? 32u : 0u) | (gateOk ? 0u : 64u) |
-                       (m_reconnecting.load() ? 128u : 0u);
-        if (sig != m_lastSig.exchange(sig))
+        // 仅当影响 GetCredentialCount(pbAutoLogonWithDefault) 或磁贴标题（paused/radioOff）时才重新枚举；
+        // 纯状态行文案变化用 SetFieldString 局部更新，避免锁屏界面反复重建磁贴导致闪烁。
+        uint32_t enumSig = (ShouldAutoLogonNow() ? 1u : 0u) |
+                           (m_visible.load() ? 2u : 0u) |
+                           (paused ? 4u : 0u) |
+                           (radioOff ? 8u : 0u);
+        std::wstring status = ComputeStatusText();
+        if (enumSig != m_lastEnumSig.exchange(enumSig))
         {
-            CpLog("Evaluate: state sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d",
-                  sig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
-                  (int)paused, (int)radioOff, (int)gateOk);
+            CpLog("Evaluate: enum sig=%u presenceOk=%d ready=%d autoSubmit=%d cooldown=%d denied=%d paused=%d radioOff=%d gateOk=%d reconnectText=%d",
+                  enumSig, (int)presenceOk, (int)ready, (int)m_autoSubmit.load(), (int)inCooldown, (int)denied,
+                  (int)paused, (int)radioOff, (int)gateOk, (int)m_reconnectTextVisible.load());
             if (presenceOk && !IsMacAuthorized(pr.mac))
                 CpLog("Evaluate: snapshot mac NOT authorized in config");
+            if (m_pCred) m_pCred->CacheStatusText(status);
             NotifyCredentialsChanged();
+        }
+        else if (m_pCred)
+        {
+            m_pCred->UpdateStatusText(status);
         }
     }
 
@@ -1382,7 +1478,10 @@ private:
     std::atomic<bool> m_submitRequested{ false };
     std::atomic<ULONGLONG> m_deniedTick{ 0 };
     std::atomic<bool> m_deniedLogged{ false };
-    std::atomic<uint32_t> m_lastSig{ 0xFFFFFFFFu };
+    std::atomic<uint32_t> m_lastEnumSig{ 0xFFFFFFFFu };
+    std::atomic<ULONGLONG> m_reconnectRawSince{ 0 };
+    std::atomic<ULONGLONG> m_reconnectShownAt{ 0 };
+    std::atomic<bool> m_reconnectTextVisible{ false };
     std::atomic<bool> m_workerRunning{ false };
     std::atomic<bool> m_stop{ false };
     std::atomic<ULONGLONG> m_lastFailTick{ 0 };

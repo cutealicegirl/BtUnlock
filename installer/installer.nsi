@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "6.0"
+!define APPVER "6.0.1"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -24,7 +24,7 @@ InstallDirRegKey HKLM "Software\BtUnlock" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "6.0.0.0"
+VIProductVersion "6.0.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -834,8 +834,9 @@ Section "安装 BtUnlock" SecMain
     ; 同时用 DetailPrint 输出中文步骤到详情列表，二者同时展示
     SetDetailsPrint both
 
-    ; 1. 停止可能残留的旧实例，并清理旧自定义安装目录
+    ; 1. 停止可能残留的旧实例与后台代理任务，并清理旧自定义安装目录
     DetailPrint "正在停止旧实例…"
+    nsExec::Exec 'schtasks /End /TN "BtUnlockBootMonitor"'
     nsExec::Exec 'taskkill /F /IM BtUnlock.exe'
     nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
     Call CleanLegacyCustomDir
@@ -852,11 +853,35 @@ Section "安装 BtUnlock" SecMain
     ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
     DetailPrint "正在注册凭据提供程序…"
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
+    StrCmp $0 "0" 0 install_failed
 
     ; 5. 数据目录与权限：仅 SYSTEM 与 Administrators，禁用继承、清除旧 ACL，所有者 Administrators
+    ; --install --silent 会启动后台代理，代理通过 presence.bin.tmp -> presence.bin 原子替换写状态。
+    ; icacls /T 递归遍历遇到被占用/删除挂起的状态文件会稳定报「句柄无效」(退出码 6)，
+    ; 因此改用客户端内置 SecureAcl（与密码保存闸门同源，启用 SeTakeOwnership/SeRestorePrivilege，
+    ; 并对可重建的瞬态状态文件做删除/跳过处理），收紧后回读核验；失败立即中止（fail-closed）。
+    ; 步骤 6 会重新创建并启动后台任务。
+    DetailPrint "正在暂停后台服务以收紧数据目录权限…"
+    nsExec::Exec 'schtasks /End /TN "BtUnlockBootMonitor"'
+    nsExec::Exec 'taskkill /F /IM BtUnlockAgent.exe'
+    Sleep 500
+
     DetailPrint "正在收紧数据目录权限…"
     CreateDirectory "$APPDATA\BtUnlock"
-    nsExec::ExecToLog 'icacls "$APPDATA\BtUnlock" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)F /setowner *S-1-5-32-544 /T /Q'
+    ExecWait '"$INSTDIR\BtUnlock.exe" --protect-data-dir --silent' $0
+    Push "protect-data-dir rc=$0"
+    Call FileWriteSetupLog
+    StrCmp $0 "0" 0 acl_failed
+    Goto acl_done
+install_failed:
+    DetailPrint "凭据提供程序注册失败（退出码 $0）"
+    MessageBox MB_OK|MB_ICONSTOP "安装例程执行失败（退出码 $0），安装已中止。$\r$\n请检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    Abort
+acl_failed:
+    DetailPrint "数据目录权限收紧失败（退出码 $0）"
+    MessageBox MB_OK|MB_ICONSTOP "无法将数据目录权限收紧为 SYSTEM / Administrators（退出码 $0）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    Abort
+acl_done:
 
     ; 6. 注册开机后台监控计划任务（SYSTEM、开机触发、无时长限制）
     ; 任务 XML 放在受保护的安装目录，避免用户可写的临时目录被替换后提权导入
