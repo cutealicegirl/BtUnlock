@@ -9,7 +9,7 @@ namespace BtUnlock.Services;
 /// </summary>
 public static class DepartureNotifier
 {
-    public static void NotifyDesktop(string? language, Logger? log = null)
+    public static void NotifyDesktop(string? language, Logger? log = null, bool recovered = false)
     {
         string exe = Path.Combine(AppContext.BaseDirectory, "BtUnlockAgent.exe");
         if (!File.Exists(exe)) exe = Environment.ProcessPath ?? "";
@@ -20,23 +20,24 @@ public static class DepartureNotifier
             "ja" or "ja-JP" => "ja",
             _ => "zh"
         };
-        bool ok = SessionLocker.LaunchInUserSession(exe, $"--notify-departure {lang}", log);
-        log?.Debug($"离场预警桌面气泡已投递：{ok}");
+        string arg = recovered ? "--notify-recovered" : "--notify-departure";
+        bool ok = SessionLocker.LaunchInUserSession(exe, $"{arg} {lang}", log);
+        log?.Debug($"{(recovered ? "设备上线取消锁定" : "离场预警")}桌面气泡已投递：{ok}");
     }
 
     /// <summary>用户会话中的气泡子进程入口：显示一次系统托盘气泡后退出。</summary>
-    public static int ShowBalloon(string? language)
+    public static int ShowBalloon(string? language, bool recovered = false)
     {
         try
         {
             L.SetLanguage(language);
             string title = L.Get("app_name");
-            string text = L.Get("status_departing");
+            string text = L.Get(recovered ? "status_returned" : "status_departing");
             using var icon = new NotifyIcon
             {
-                Icon = SystemIcons.Warning,
+                Icon = recovered ? SystemIcons.Information : SystemIcons.Warning,
                 Visible = true,
-                BalloonTipIcon = ToolTipIcon.Warning,
+                BalloonTipIcon = recovered ? ToolTipIcon.Info : ToolTipIcon.Warning,
                 BalloonTipTitle = title,
                 BalloonTipText = text
             };

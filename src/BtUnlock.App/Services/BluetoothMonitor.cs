@@ -57,6 +57,7 @@ public sealed class BluetoothMonitor : IDisposable
     private bool _uiDepartureWarning;
     // 仅 SYSTEM 代理投递桌面离场气泡，防刷屏；与解锁判定和自动锁屏无关
     private bool _lastDepartureWarning;
+    private bool _departureNoticeActive;
     private DateTime _lastDepartureNotice = DateTime.MinValue;
     // 客户端只读 state.json：统计签名变化立即推送界面刷新，避免等 UI 定时器
     private DetectionStatsView.Signature _lastStatsSignature;
@@ -731,8 +732,20 @@ public sealed class BluetoothMonitor : IDisposable
             if (warningNow && !_lastDepartureWarning && (now - _lastDepartureNotice).TotalSeconds >= 8)
             {
                 _lastDepartureNotice = now;
+                _departureNoticeActive = true;
                 DepartureNotifier.NotifyDesktop(_cfg.Language, _log);
             }
+            else if (!warningNow && _departureNoticeActive && _state == PresenceState.Present)
+            {
+                // 离场气泡弹出后、真实锁定前的倒计时内设备重新上线：补发「设备上线 · 已取消锁定」气泡
+                _departureNoticeActive = false;
+                if ((now - _lastDepartureNotice).TotalSeconds >= 1)
+                {
+                    _lastDepartureNotice = now;
+                    DepartureNotifier.NotifyDesktop(_cfg.Language, _log, recovered: true);
+                }
+            }
+            if (!gate.AutoLock || tick.WorkstationLocked || gate.Paused) _departureNoticeActive = false;
             _lastDepartureWarning = warningNow;
 
             long nowUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
