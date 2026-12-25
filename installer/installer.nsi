@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "6.1.3"
+!define APPVER "6.1.4"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -26,7 +26,7 @@ SetCompressor /SOLID lzma
 ; 64 MB 字典在 solid LZMA 下进一步压缩自包含运行时，安装期内存开销可控
 SetCompressorDictSize 64
 
-VIProductVersion "6.1.3.0"
+VIProductVersion "6.1.4.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -447,8 +447,9 @@ Function ShowInstFiles
     System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     ; 状态行会被 NSIS 高频刷新（逐文件滚动），必须不透明背景，否则旧字形不被擦除、叠画成乱码
     SetCtlColors $1 111827 FFFFFF
+    ; 文件路径枚举详情列表（1016）与状态行统一使用小号常规黑字，避免长路径字号过大、排版拥挤
     GetDlgItem $1 $0 1016
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontBody, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
 FunctionEnd
 
 Function un.ShowUnConfirm
@@ -469,8 +470,9 @@ Function un.ShowUnInstFiles
     GetDlgItem $1 $0 1006
     System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
     SetCtlColors $1 111827 FFFFFF
+    ; 卸载文件路径枚举详情列表（1016）同样使用小号常规黑字
     GetDlgItem $1 $0 1016
-    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontBody, i1)'
+    System::Call 'user32::SendMessageW(i$1, i${WM_SETFONT}, i$FontStatus, i1)'
 FunctionEnd
 
 Function PreWelcome
