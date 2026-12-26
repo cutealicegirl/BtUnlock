@@ -1347,35 +1347,25 @@ public partial class MainWindow : Window
         SetStateBrush(StatusDot, iconKey);
         SetStateBrush(StatusTitle, stateKey);
         // 同一状态卡片内按功能分层：主标题与圆点同色，授权设备数用紫色，就绪结论用绿/琥珀
-        // 提示文字随具体条件动态变化；横幅已完整说明检测关闭/蓝牙未开启时，
-        // 状态卡片不再重复列出这两项原因，由「暂不可用」统一收口
-        var setupMissing = new List<string>();
-        if (!alert)
-        {
-            if (!credOk) setupMissing.Add(L.Get("todo_cred"));
-            if (!cpOk) setupMissing.Add(L.Get("todo_cp"));
-            if (!bgOk) setupMissing.Add(L.Get("todo_bg"));
-            if (authCount == 0) setupMissing.Add(L.Get("todo_auth"));
-            if (!App.Config.AutoUnlock) setupMissing.Add(L.Get("todo_unlock_switch"));
-        }
-        string readyHint = alert ? L.Get("ready_paused")
-            : setupMissing.Count == 0 ? L.Get("ready_yes")
-            : setupMissing.Count == 1 ? L.Fmt("ready_setup_one", setupMissing[0])
-            : L.Fmt("ready_setup_many", setupMissing.Count);
-
-        StatusTitle.Text = radioOff ? L.Get("status_alert_radio")
+        // 自动解锁尚未激活时，主提示词直接给出「设备连接状态 + 请完成设置激活功能」；
+        // 具体缺项已在下方「完整功能设置清单」逐行展示，状态卡片不再重复列举，避免同一信息出现两处。
+        bool needsSetup = !alert && !ready;
+        string deviceStatus = radioOff ? L.Get("status_alert_radio")
             : paused ? L.Get("status_alert_paused")
             : departing ? L.Get("status_departing")
             : reconnecting ? L.Get("status_reconnecting")
             : st == PresenceState.Present
-                ? (!ready ? L.Get("status_present_not_ready") : L.Get("status_present"))
-            : authCount == 0 ? L.Get("status_no_auth") : L.Get("status_absent");
-        // 标题下小字行已废除：状态由主标题 + 「自动解锁」就绪结论完整表达，避免重复提示
+                ? (ready ? L.Get("status_present") : L.Get("status_present_device"))
+            : authCount == 0 ? L.Get("status_no_auth")
+            : (ready ? L.Get("status_absent") : L.Get("status_absent_device"));
+        StatusTitle.Text = needsSetup
+            ? L.Fmt("status_activate_setup", deviceStatus)
+            : deviceStatus;
+        StatusReadyChip.Visibility = needsSetup ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
-        StatusReady.Text = L.Fmt("status_ready", readyHint);
+        StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_paused") : L.Get("ready_yes"));
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
-        SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn")
-            : ready ? "StateOk" : "StateWarn");
+        SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn") : "StateOk");
         ChkDetection.IsChecked = !paused;
 
         // 识别耗时固定分为「上次」与「平均」两项：计时与样本统一来自后台代理写入的 state.json，
