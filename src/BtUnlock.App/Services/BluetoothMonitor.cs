@@ -190,15 +190,15 @@ public sealed class BluetoothMonitor : IDisposable
         _log = log;
         _isAuthority = isAuthority;
         _agentState = _isAuthority ? AgentStateStore.Load() : new AgentState();
-        if (_isAuthority && _agentState.Version < 7)
+        if (_isAuthority && _agentState.Version < 8)
         {
-            // 旧口径（锁屏起点 → 可解锁）与「离场 → 重连 → 可解锁」不可比，一次性清空平均值样本
+            // 旧口径（含离场等待时间）与新口径（仅检测轮起点 → 可解锁）不可比，一次性清空平均值样本
             _agentState.DetectionDurations.Clear();
             _agentState.LastDetectionSeconds = -1;
             _agentState.DetectionStartUnixMs = 0;
             _agentState.DetectionLiveSeconds = 0;
             _agentState.LockScreenUnlockable = false;
-            _agentState.Version = 7;
+            _agentState.Version = 8;
             AgentStateStore.Save(_agentState);
         }
         _cycle = new DetectionCycleCoordinator(_agentState,
@@ -430,6 +430,9 @@ public sealed class BluetoothMonitor : IDisposable
     private async Task PollOnceAsync(CancellationToken ct)
     {
         _pollCount++;
+        // 本轮检测开始的单调时刻：若本轮发现设备，则用它作为计时起点，
+        // 剔除离场后到这轮检测开始之前的等待时间
+        long pollStartTick = Environment.TickCount64;
         bool pairedChanged = false;
         var now = DateTime.Now;
         var signalBefore = MachineState.LastAnySignalAt;
@@ -751,7 +754,8 @@ public sealed class BluetoothMonitor : IDisposable
                 stateWasPresent: prevState == PresenceState.Present,
                 stateIsAbsent: _state == PresenceState.Absent,
                 hardLinkLost: prevHardLinked && !_lastHardLinked,
-                departureWarningStarted: result.DepartureWarning && !prevDepartureWarning);
+                departureWarningStarted: result.DepartureWarning && !prevDepartureWarning,
+                roundStartTickMs: pollStartTick);
             if (pollResult.Restarted) _log.Debug("历时检测原子过程已由离场或异常重起");
             bool justUnlockable = pollResult.JustUnlockable;
             if (justUnlockable)

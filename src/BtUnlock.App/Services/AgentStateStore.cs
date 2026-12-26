@@ -11,8 +11,8 @@ namespace BtUnlock.Services;
 /// </summary>
 public sealed class AgentState : IDetectionCycleState
 {
-    /// <summary>统计口径版本：7 为「离场 → 检测到重新连接上 → 确认可解锁状态」原子段，均值仅累计完整原子段。</summary>
-    public int Version { get; set; } = 7;
+    /// <summary>统计口径版本：8 为「检测到设备的那轮检测开始 → 确认可解锁状态」，不含离场后的等待时间。</summary>
+    public int Version { get; set; } = 8;
     public double LastDetectionSeconds { get; set; } = -1;
     public List<double> DetectionDurations { get; set; } = new();
     /// <summary>代理当前进行中原子段的 UTC Unix 毫秒离场起点；0 表示当前无进行中原子段。</summary>

@@ -1340,18 +1340,20 @@ public partial class MainWindow : Window
         SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn") : "StateOk");
         ChkDetection.IsChecked = !paused;
 
-        // 当前状态只显示「本次解锁时间点」与「平均历时检测耗时」，不显示本次检测耗时与实时计时：
+        // 当前状态显示「上次解锁时间」与「平均检测用时」，不显示单次检测耗时与实时计时：
         // 每次提交解锁进入桌面时由后台代理落盘 state.json，客户端只读展示，避免两套时钟口径分叉。
         var mon = App.Monitor;
         var noteKind = DetectionCycleDisplay.ResolveNoteKind(radioOff, paused);
         if (noteKind == DetectionNoteKind.Summary)
         {
             string timeText = DetectionCycleDisplay.FormatUnlockTime(mon.LastUnlockUnixMs);
-            if (timeText.Length == 0) timeText = L.Get("detect_none");
+            string noneText = L.Get("detect_none");
             string avgText = mon.AverageDetectionSeconds >= 0
                 ? L.Fmt("detect_avg_value", mon.AverageDetectionSeconds)
-                : L.Get("detect_none");
-            DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind), timeText, avgText);
+                : noneText;
+            DetectNote.Text = timeText.Length == 0 && avgText == noneText
+                ? L.Get("detect_note_none")
+                : L.Fmt("detect_note", timeText.Length > 0 ? timeText : noneText, avgText);
             SetStateBrush(DetectNote, "StateMuted");
         }
         else

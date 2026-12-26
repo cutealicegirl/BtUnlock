@@ -25,8 +25,8 @@ public sealed record DetectionCycleLog(bool Accepted, string Reason, double Seco
     {
         var safeReason = MacPattern.Replace(Reason, "[MAC]");
         return Accepted
-            ? $"锁屏周期结束：已记录历时检测耗时 {Seconds:0.00} 秒（{safeReason}）"
-            : $"锁屏周期结束：已丢弃历时检测耗时（{safeReason}，耗时 {Seconds:0.00} 秒）";
+            ? $"锁屏周期结束：已记录检测用时 {Seconds:0.00} 秒（{safeReason}）"
+            : $"锁屏周期结束：已丢弃检测用时（{safeReason}，耗时 {Seconds:0.00} 秒）";
     }
 
     public static DetectionCycleLog Recorded(double seconds, string reason) => new(true, reason, seconds);
@@ -37,9 +37,9 @@ public sealed record DetectionCycleLog(bool Accepted, string Reason, double Seco
 public sealed record DetectionCyclePollResult(bool Restarted, bool JustUnlockable, bool UnlockableChanged);
 
 /// <summary>
-/// 「离场 → 检测到重新连接上 → 确认可解锁状态」全链路协调器（纯逻辑，时钟可注入）：
-/// 离场边沿 → 重连证据 → 可解锁终点冻结 → 提交解锁落盘 → state.json → 界面展示。
-/// 后台代理是唯一写入者；客户端只读 state.json 并据此刷新「本次解锁时间点 / 平均历时检测耗时」。
+/// 「离场待确认 → 检测到设备的那轮检测开始 → 确认可解锁状态」全链路协调器（纯逻辑，时钟可注入）：
+/// 离场边沿 → 重连证据与检测轮起点 → 可解锁终点冻结 → 提交解锁落盘 → state.json → 界面展示。
+/// 后台代理是唯一写入者；客户端只读 state.json 并据此刷新「上次解锁时间 / 平均检测用时」。
 /// </summary>
 public sealed class DetectionCycleCoordinator
 {
@@ -139,8 +139,8 @@ public sealed class DetectionCycleCoordinator
     }
 
     /// <summary>
-    /// 提交解锁进入桌面瞬间记录「本次解锁时间点」，并把最后一次完整的
-    /// 「离场 → 重连 → 确认可解锁」原子段计入平均；返回本次周期的 Info 日志结论。
+    /// 提交解锁进入桌面瞬间记录「上次解锁时间」，并把最后一次完整的
+    /// 「检测到设备的那轮检测开始 → 确认可解锁」原子段计入平均；返回本次周期的 Info 日志结论。
     /// </summary>
     public DetectionCycleLog? Complete(string reason)
     {
@@ -150,9 +150,9 @@ public sealed class DetectionCycleCoordinator
         long startTick = _stats.StartTickMs;
         long deviceTick = _stats.DeviceTickMs;
         long endTick = _stats.UnlockableTickMs;
-        var reconnectSec = _stats.DetectionPhaseSeconds;
+        var detectSec = _stats.DetectionPhaseSeconds;
         var confirmSec = _stats.RecognitionPhaseSeconds(endTick);
-        string fullReason = $"{reason}（离场→重连 {reconnectSec:0.0} + 重连→可解锁 {confirmSec:0.0}）";
+        string fullReason = $"{reason}（本次检测 {detectSec:0.0} + 确认可解锁 {confirmSec:0.0}）";
         bool accepted = _stats.Complete();
         _cycleActive = false;
         _cycleSampled = true;
@@ -194,17 +194,21 @@ public sealed class DetectionCycleCoordinator
         return log;
     }
 
-    /// <summary>对应 PollOnceAsync 中离场/重连/可解锁终点判定的统一处理。</summary>
+    /// <summary>
+    /// 对应 PollOnceAsync 中离场/重连/可解锁终点判定的统一处理。
+    /// roundStartTickMs 为本轮检测开始的单调时刻：发现设备时用它覆盖离场占位起点。
+    /// </summary>
     public DetectionCyclePollResult OnPoll(
         bool lockScreenContext,
         bool detectionActive,
         bool reconnectObserved,
         bool unlockable,
         bool stateWasPresent, bool stateIsAbsent,
-        bool hardLinkLost, bool departureWarningStarted)
+        bool hardLinkLost, bool departureWarningStarted,
+        long roundStartTickMs = 0)
     {
         bool restarted = false;
-        // 离场边沿（Present → Absent）：开启/重开「离场 → 重连 → 可解锁」原子段，桌面与锁屏均适用
+        // 离场边沿（Present → Absent）：开启/重开待确认原子段，离场时刻仅作占位起点，桌面与锁屏均适用
         if (detectionActive && stateWasPresent && stateIsAbsent)
         {
             long tick = _tickMs();
@@ -234,9 +238,9 @@ public sealed class DetectionCycleCoordinator
         }
         if (!lockScreenContext) _lastSnapshotUnlockable = false;
 
-        // 离场后检测到重新连接上：仅记录一次中点
+        // 离场后检测到重新连接上：以本轮检测开始时刻覆盖起点，只记录一次中点
         if (detectionActive && _stats.Running && reconnectObserved)
-            _stats.MarkDeviceDetected(_tickMs());
+            _stats.MarkDeviceDetected(_tickMs(), roundStartTickMs);
 
         bool justUnlockable = unlockable && !_lastSnapshotUnlockable;
         _lastSnapshotUnlockable = unlockable;
@@ -246,7 +250,7 @@ public sealed class DetectionCycleCoordinator
             if (lockScreenContext && _stats.Running)
             {
                 long tickNow = _tickMs();
-                if (!_stats.DeviceDetected) _stats.MarkDeviceDetected(tickNow);
+                if (!_stats.DeviceDetected) _stats.MarkDeviceDetected(tickNow, roundStartTickMs);
                 _stats.MarkUnlockableSnapshot(tickNow);
                 _state.DetectionLiveSeconds = _stats.LiveSeconds(tickNow);
                 _state.LockScreenUnlockable = unlockable;
