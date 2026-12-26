@@ -115,6 +115,9 @@
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="StatusTitle" Uid="status_detecting" Text="正在检测…" FontSize="17" FontWeight="SemiBold"
                                                Foreground="{DynamicResource StateInfo}"/>
+                                    <!-- 副标题紧贴主标题，只说明手机连接状态与下一步动作，不重复主标题结论 -->
+                                    <TextBlock x:Name="StatusDetail" TextWrapping="Wrap" FontSize="12.5" LineHeight="18"
+                                               Margin="0,4,0,0" Foreground="{DynamicResource StateMuted}"/>
                                     <WrapPanel Margin="0,10,0,0">
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
                                             <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11.5"
@@ -125,9 +128,9 @@
                                                        Foreground="{DynamicResource StateWarn}"/>
                                         </Border>
                                     </WrapPanel>
-                                    <!-- 上次解锁时间点附在状态卡片内，提交解锁后刷新 -->
+                                    <!-- 上次解锁时间点附在状态卡片底部，与标签区留出呼吸间距 -->
                                     <TextBlock x:Name="DetectNote" Style="{StaticResource Label}" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource StateMuted}" Margin="0,2,0,0" Text=""/>
+                                               Foreground="{DynamicResource StateMuted}" Margin="0,6,0,0" Text=""/>
                                 </StackPanel>
                             </Grid>
                         </Border>

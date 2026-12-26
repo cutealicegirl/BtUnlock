@@ -1330,7 +1330,9 @@ public partial class MainWindow : Window
         SetStateBrush(StatusDot, status.IconBrushKey);
         SetStateBrush(StatusTitle, status.StateBrushKey);
         StatusTitle.Text = status.MainTitleText;
-        // 副标题提示小字区域已整体废除，状态卡片只保留四态主标题、授权/就绪标签与上次解锁时间点
+        StatusDetail.Text = status.DetailText;
+        SetStateBrush(StatusDetail, status.NeedsSetup || radioOff ? "StateError"
+            : paused || status.Departing || status.Reconnecting ? "StateWarn" : "StateMuted");
         StatusReadyChip.Visibility = status.NeedsSetup ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_paused") : L.Get("ready_yes"));
