@@ -59,7 +59,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v7.0.8" FontSize="11" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v7.0.9" FontSize="11" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -115,6 +115,8 @@
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="StatusTitle" Uid="status_detecting" Text="正在检测…" FontSize="17" FontWeight="SemiBold"
                                                Foreground="{DynamicResource StateInfo}"/>
+                                    <TextBlock x:Name="StatusDetail" TextWrapping="Wrap" FontSize="12.5" Margin="0,4,0,0"
+                                               Foreground="{DynamicResource StateMuted}"/>
                                     <WrapPanel Margin="0,10,0,0">
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
                                             <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11.5"

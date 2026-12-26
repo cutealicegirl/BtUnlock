@@ -17,6 +17,21 @@ public enum StatusLevel
 }
 
 /// <summary>
+/// 系统的四种主状态：桌面（已解锁）可锁定 / 不可锁定，锁屏（已锁定）可解锁 / 不可解锁。
+/// </summary>
+public enum SystemState
+{
+    /// <summary>已解锁（桌面）· 当前可锁定：授权设备在场且功能就绪，离开即可自动锁屏。</summary>
+    DesktopLockable,
+    /// <summary>已解锁（桌面）· 当前不可锁定：设备不在场、未就绪、检测暂停或蓝牙关闭。</summary>
+    DesktopNotLockable,
+    /// <summary>已锁定（锁屏 / 登录界面）· 当前可解锁：CP 放行条件已满足，可提交解锁。</summary>
+    LockScreenUnlockable,
+    /// <summary>已锁定（锁屏 / 登录界面）· 当前不可解锁：仍在等待授权设备或功能未就绪。</summary>
+    LockScreenNotUnlockable
+}
+
+/// <summary>
 /// 状态语义：「可解锁」只在锁屏 / 登录界面生效；桌面侧统一是「可锁定」。
 /// </summary>
 public static class StatusPresentation
@@ -44,4 +59,24 @@ public static class StatusPresentation
     /// <summary>识别耗时原子过程只允许存在于锁屏 / 登录界面，且检测未被暂停、蓝牙可用。</summary>
     public static bool IsDetectionCycleAllowed(bool lockScreenContext, bool paused, bool radioAvailable) =>
         lockScreenContext && !paused && radioAvailable;
+
+    /// <summary>桌面「当前可锁定」：蓝牙可用、检测开启、功能就绪、授权设备在场且无离场/重连异常。</summary>
+    public static bool IsDesktopLockable(
+        bool radioAvailable, bool paused, bool ready, bool present, bool departing, bool reconnecting) =>
+        radioAvailable && !paused && ready && present && !departing && !reconnecting;
+
+    /// <summary>四种主状态的唯一解析入口：先按是否已锁定二分，再按可锁定 / 可解锁判定。</summary>
+    public static SystemState StateOf(bool workstationLocked, bool desktopLockable, bool lockScreenUnlockable) =>
+        workstationLocked
+            ? (lockScreenUnlockable ? SystemState.LockScreenUnlockable : SystemState.LockScreenNotUnlockable)
+            : (desktopLockable ? SystemState.DesktopLockable : SystemState.DesktopNotLockable);
+
+    /// <summary>四态对应的主文案键：桌面=可锁定/不可锁定，锁屏=可解锁/不可解锁。</summary>
+    public static string TitleKeyFor(SystemState state) => state switch
+    {
+        SystemState.DesktopLockable => "sys_desktop_lockable",
+        SystemState.DesktopNotLockable => "sys_desktop_not_lockable",
+        SystemState.LockScreenUnlockable => "sys_lockscreen_unlockable",
+        _ => "sys_lockscreen_not_unlockable"
+    };
 }

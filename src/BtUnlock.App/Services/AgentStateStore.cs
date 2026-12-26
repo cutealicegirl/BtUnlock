@@ -9,12 +9,16 @@ namespace BtUnlock.Services;
 /// </summary>
 public sealed class AgentState
 {
-    /// <summary>统计口径版本：5 起终点覆盖 CP 400ms 复检窗口，避免同轮轮询产生 0 秒样本；仅统计锁屏场景。</summary>
-    public int Version { get; set; } = 5;
+    /// <summary>统计口径版本：6 为锁屏原子过程「首次开始检测 → 最后一次置为可解锁」，不含 CP 复检窗口与提交前停留；仅统计锁屏场景。</summary>
+    public int Version { get; set; } = 6;
     public double LastDetectionSeconds { get; set; } = -1;
     public List<double> DetectionDurations { get; set; } = new();
     /// <summary>代理当前进行中检测的 UTC Unix 毫秒起点；0 表示当前无进行中检测。</summary>
     public long DetectionStartUnixMs { get; set; }
+    /// <summary>本次原子过程在「最后一次置为可解锁」瞬间的冻结耗时（秒）；0 表示尚未置为可解锁。</summary>
+    public double DetectionLiveSeconds { get; set; }
+    /// <summary>锁屏界面当前是否处于可解锁状态（仅锁屏有效，进入桌面立即清零）。</summary>
+    public bool LockScreenUnlockable { get; set; }
     public Dictionary<string, DevicePairingState> PairingStatus { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>后台代理的重连状态，仅用于客户端界面展示（不参与解锁判定）。</summary>
     public bool Reconnecting { get; set; }
