@@ -31,4 +31,16 @@ public class StatusPresentationTests
         Assert.False(StatusPresentation.IsLockableOnDesktop(false, false, true));
         Assert.False(StatusPresentation.IsLockableOnDesktop(false, true, false));
     }
+
+    [Theory]
+    [InlineData(false, false, true, false)] // 桌面常驻：即使功能就绪、蓝牙可用也绝不运行原子计时
+    [InlineData(true, false, true, true)]   // 锁屏识别中
+    [InlineData(true, true, true, false)]   // 检测暂停
+    [InlineData(true, false, false, false)] // 蓝牙关闭
+    public void DetectionCycleOnlyAllowedOnLockScreen(
+        bool lockScreenContext, bool paused, bool radioAvailable, bool expected)
+    {
+        Assert.Equal(expected,
+            StatusPresentation.IsDetectionCycleAllowed(lockScreenContext, paused, radioAvailable));
+    }
 }

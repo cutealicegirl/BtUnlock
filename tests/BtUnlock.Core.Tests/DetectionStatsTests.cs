@@ -134,7 +134,7 @@ public class DetectionStatsTests
         long signalAt, long now, bool expected)
     {
         bool ready = UnlockablePresence.IsReady(
-            present ? "Present" : "Absent", mac, enabled, radioOk, connected,
+            true, present ? "Present" : "Absent", mac, enabled, radioOk, connected,
             signalAt, now, requireConnectedLink: true);
         Assert.Equal(expected, ready);
     }
@@ -142,8 +142,17 @@ public class DetectionStatsTests
     [Fact]
     public void UnlockablePresence_ConnectedNotRequiredWhenPolicyDisabled()
     {
-        Assert.True(UnlockablePresence.IsReady("Present", "AA:BB:CC:DD:EE:FF",
+        Assert.True(UnlockablePresence.IsReady(true, "Present", "AA:BB:CC:DD:EE:FF",
             true, true, false, 100, 104, requireConnectedLink: false));
+    }
+
+    [Fact]
+    public void UnlockablePresence_NeverReadyOnDesktopEvenWhenEveryOtherGatePasses()
+    {
+        Assert.False(UnlockablePresence.IsReady(false, "Present", "AA:BB:CC:DD:EE:FF",
+            true, true, true, 100, 104, requireConnectedLink: true));
+        Assert.True(UnlockablePresence.IsReady(true, "Present", "AA:BB:CC:DD:EE:FF",
+            true, true, true, 100, 104, requireConnectedLink: true));
     }
 
     [Fact]
