@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BtUnlock.Core;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -18,6 +19,30 @@ public static class SessionLocker
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const int UOI_NAME = 2;
     private static DateTime _lastInteractiveLockRequest = DateTime.MinValue;
+    // 会话锁定状态缓存（1 秒 TTL）：杜绝每轮检测枚举进程；
+    // 源为 WTS 会话枚举 + 目标会话令牌下的输入桌面名称，而非 Process.GetProcessesByName("LogonUI")。
+    private static readonly SessionLockCache _lockCache = new(TimeSpan.FromSeconds(1), QueryLockedState);
+    private static readonly object _sessionsLock = new();
+    private static List<int> _cachedSessions = new();
+    private static DateTime _sessionsUpdatedAt = DateTime.MinValue;
+
+    /// <summary>会话状态变化或锁屏动作后主动失效缓存，避免最多 1 秒的滞后。</summary>
+    public static void InvalidateSessionCache()
+    {
+        _lockCache.Invalidate();
+        lock (_sessionsLock) _sessionsUpdatedAt = DateTime.MinValue;
+    }
+
+    private static bool QueryLockedState()
+    {
+        if (IsInteractiveUserSession())
+            return IsInteractiveDesktopLocked();
+        var sessions = GetTargetSessions();
+        if (sessions.Count == 0) return true;
+        return sessions.All(IsSessionLockedInSession);
+    }
+
+
 
     /// <summary>是否是普通桌面会话中的交互进程（用于区分客户端与 SYSTEM 后台代理）。</summary>
     public static bool IsInteractiveUserSession()
@@ -35,17 +60,9 @@ public static class SessionLocker
     /// <summary>
     /// 目标会话是否已处于锁屏/登录界面（或根本没有可锁的会话）。
     /// 后台代理里不能用 SystemInformation.UserInteractive（会话 0 永远是 false），
-    /// 改用目标会话中是否存在 LogonUI.exe 判断。
+    /// 改用 WTS 会话枚举 + 目标会话输入桌面名称判断，结果缓存 1 秒；不枚举进程。
     /// </summary>
-    public static bool IsSessionLockedOrUnavailable()
-    {
-        if (IsInteractiveUserSession())
-            return IsInteractiveDesktopLocked();
-
-        var sessions = GetTargetSessions();
-        if (sessions.Count == 0) return true;
-        return sessions.All(IsLogonUiRunningIn);
-    }
+    public static bool IsSessionLockedOrUnavailable() => _lockCache.IsLocked(DateTime.Now);
 
     /// <summary>
     /// 判断当前交互桌面是否已切换到 Winlogon（锁屏）。
@@ -123,7 +140,7 @@ public static class SessionLocker
         }
         foreach (int sid in sessions)
         {
-            if (IsLogonUiRunningIn(sid))
+            if (IsSessionLockedInSession(sid))
             {
                 log?.Info($"自动锁屏跳过：会话 {sid} 已处于锁屏界面");
                 anyOk = true;
@@ -140,6 +157,23 @@ public static class SessionLocker
 
     /// <summary>找到需要锁屏的活动用户会话：只取真正处于 Active 的会话，优先控制台会话。</summary>
     private static List<int> GetTargetSessions()
+    {
+        var now = DateTime.Now;
+        lock (_sessionsLock)
+        {
+            if (_sessionsUpdatedAt != DateTime.MinValue && now - _sessionsUpdatedAt < TimeSpan.FromSeconds(3))
+                return new List<int>(_cachedSessions);
+        }
+        var list = EnumerateTargetSessions();
+        lock (_sessionsLock)
+        {
+            _cachedSessions = list;
+            _sessionsUpdatedAt = now;
+        }
+        return new List<int>(list);
+    }
+
+    private static List<int> EnumerateTargetSessions()
     {
         var result = new List<int>();
         IntPtr buffer = IntPtr.Zero;
@@ -170,22 +204,24 @@ public static class SessionLocker
         return result;
     }
 
-    private static bool IsLogonUiRunningIn(int sessionId)
+    /// <summary>
+    /// 通过 WTS 会话令牌模拟目标会话并读取输入桌面名称，判断是否已切换到 Winlogon 锁屏桌面；
+    /// 完全不枚举进程。模拟或查询失败时保守返回 true（按已锁定处理）。
+    /// </summary>
+    private static bool IsSessionLockedInSession(int sessionId)
     {
+        if (!WTSQueryUserToken((uint)sessionId, out IntPtr userToken)) return true;
         try
         {
-            foreach (var p in Process.GetProcessesByName("LogonUI"))
+            if (!ImpersonateLoggedOnUser(userToken)) return true;
+            try
             {
-                try
-                {
-                    if (p.SessionId == sessionId) return true;
-                }
-                catch { }
-                finally { p.Dispose(); }
+                return IsInteractiveDesktopLocked();
             }
+            finally { RevertToSelf(); }
         }
-        catch { }
-        return false;
+        catch { return true; }
+        finally { CloseHandle(userToken); }
     }
 
     /// <summary>以 SYSTEM 身份向指定用户会话启动 rundll32 user32.dll,LockWorkStation。</summary>
@@ -232,8 +268,8 @@ public static class SessionLocker
                 uint exitCode = GetExitCodeProcess(pi.hProcess, out uint code) ? code : 0xFFFFFFFF;
                 if (wait == WAIT_TIMEOUT)
                 {
-                    // 锁屏进程未及时退出：以目标会话是否已出现 LogonUI 作为实际成功依据
-                    bool locked = IsLogonUiRunningIn(sessionId);
+                    // 锁屏进程未及时退出：以目标会话输入桌面是否已切换为锁屏桌面作为实际成功依据
+                    bool locked = IsSessionLockedInSession(sessionId);
                     log?.Warn($"会话 {sessionId} 锁屏进程超时，目标已锁屏={locked}");
                     return locked;
                 }
@@ -270,7 +306,7 @@ public static class SessionLocker
     {
         foreach (int sid in GetTargetSessions())
         {
-            if (IsLogonUiRunningIn(sid)) continue; // 已锁屏，无需桌面气泡
+            if (IsSessionLockedInSession(sid)) continue; // 已锁屏，无需桌面气泡
             if (LaunchInSession(sid, exePath, arguments, log)) return true;
         }
         return false;
@@ -372,6 +408,12 @@ public static class SessionLocker
 
     [DllImport("wtsapi32.dll")]
     private static extern void WTSFreeMemory(IntPtr pMemory);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ImpersonateLoggedOnUser(IntPtr hToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool RevertToSelf();
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess,

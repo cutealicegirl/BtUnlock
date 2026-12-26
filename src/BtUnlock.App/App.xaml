@@ -163,7 +163,7 @@
             <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="8,3"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -196,16 +196,28 @@
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
         </Style>
 
-        <Style x:Key="Label" TargetType="TextBlock">
+        <!-- 统一字号阶梯：正文 12、说明 11.5、角标 11；长文本统一自动换行或省略，保证三语在高缩放下不截断 -->
+        <Style x:Key="TextBody" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="TextNote" TargetType="TextBlock">
             <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
+        <Style x:Key="TextBadge" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="Label" TargetType="TextBlock" BasedOn="{StaticResource TextNote}"/>
 
         <!-- 设备列表固定状态徽标：配对=青、连接=绿、授权=紫，未达成统一中性灰；
              三列同类信息用不同色区分，DynamicResource 随图片明暗自适应 -->
         <Style x:Key="PairChipText" TargetType="TextBlock">
             <Setter Property="TextAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="FontSize" Value="11"/>
             <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding PairOk}" Value="True">
@@ -243,7 +255,7 @@
         <!-- 小巧轻量的下拉选择框：细边框、小箭头、紧凑行高（语言 / 背景方式 / 背景颜色共用） -->
         <Style x:Key="CompactCombo" TargetType="ComboBox">
             <Setter Property="Height" Value="27"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
             <Setter Property="Background" Value="{DynamicResource InputBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
@@ -313,7 +325,7 @@
 
         <!-- 紧凑的下拉项，配合 CompactCombo 使用 -->
         <Style TargetType="ComboBoxItem">
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
             <Setter Property="Padding" Value="8,5"/>
             <Setter Property="Template">
@@ -372,7 +384,7 @@
         </Style>
 
         <Style x:Key="SwitchSmall" TargetType="CheckBox" BasedOn="{StaticResource Switch}">
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="11.5"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 

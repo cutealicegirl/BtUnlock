@@ -27,7 +27,7 @@
                            Source="pack://application:,,,/Assets/avatar/avatar-05.png" RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel Margin="9,0,0,0">
                         <TextBlock Uid="app_name" Text="蓝牙锁" FontSize="16.5" FontWeight="SemiBold" Foreground="{DynamicResource SideText}"/>
-                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="10" Foreground="{DynamicResource SideTextSub}"/>
+                        <TextBlock Uid="app_subtitle" Text="手机蓝牙靠近解锁" FontSize="11.5" Foreground="{DynamicResource SideTextSub}"/>
                     </StackPanel>
                 </StackPanel>
 
@@ -50,8 +50,8 @@
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Uid="sidebar_slogan" Text="手机靠近即解锁" FontSize="12.5" FontWeight="SemiBold"
                                        LineHeight="19" TextWrapping="Wrap" Foreground="{DynamicResource SideTipAccent}"/>
-                            <TextBlock Uid="sidebar_slogan_sub" Text="手机端无需安装 App" FontSize="9.5"
-                                       LineHeight="14" TextWrapping="Wrap" Foreground="{DynamicResource SideTipSub}"
+                            <TextBlock Uid="sidebar_slogan_sub" Text="手机端无需安装 App" FontSize="11.5"
+                                       LineHeight="18" TextWrapping="Wrap" Foreground="{DynamicResource SideTipSub}"
                                        Margin="0,3,0,0"/>
                         </StackPanel>
                     </Grid>
@@ -59,7 +59,7 @@
 
                 <Border Margin="5,16,5,0" Padding="8,4" CornerRadius="6" HorizontalAlignment="Left"
                         Background="{DynamicResource SideChipBg}">
-                    <TextBlock x:Name="TxtVersion" Text="v6.2.4" FontSize="9.5" FontFamily="Consolas"
+                    <TextBlock x:Name="TxtVersion" Text="v7.0.0" FontSize="11" FontFamily="Consolas"
                                Foreground="{DynamicResource SideTextSub}"/>
                 </Border>
             </StackPanel>
@@ -97,7 +97,7 @@
                                                FontWeight="SemiBold" Foreground="{DynamicResource WarnFg}"/>
                                     <TextBlock x:Name="BannerText" Uid="paused_banner_text" FontSize="11.5" TextWrapping="Wrap"
                                                Foreground="{DynamicResource WarnText}" Margin="0,4,0,0"
-                                               Text="期间不会自动锁屏，也无法用蓝牙解锁。"/>
+                                               Text="请重新打开「蓝牙检测」，识别会自动继续。"/>
                                 </StackPanel>
                                 <Button x:Name="BtnResumeDetection" Grid.Column="2" Uid="paused_banner_btn"
                                         Content="立即开启检测" Style="{StaticResource PrimaryBtn}" Padding="12,7"
@@ -117,11 +117,11 @@
                                                Foreground="{DynamicResource StateInfo}"/>
                                     <WrapPanel Margin="0,10,0,0">
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
-                                            <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11"
+                                            <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11.5"
                                                        Foreground="{DynamicResource StateAuth}"/>
                                         </Border>
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
-                                            <TextBlock x:Name="StatusReady" Text="自动解锁：未就绪" FontSize="11"
+                                            <TextBlock x:Name="StatusReady" Text="自动解锁：未就绪" FontSize="11.5"
                                                        Foreground="{DynamicResource StateWarn}"/>
                                         </Border>
                                     </WrapPanel>
@@ -186,7 +186,7 @@
                                 <Grid>
                                     <TextBlock Uid="recent_title" Text="最近记录" Style="{StaticResource SectionTitle}"/>
                                     <Button Uid="btn_clear" Content="清空记录" HorizontalAlignment="Right" Style="{StaticResource SecondaryBtn}"
-                                            Padding="10,4" FontSize="11" Click="BtnClearLog_Click"/>
+                                            Padding="10,4" FontSize="12" Click="BtnClearLog_Click"/>
                                 </Grid>
                                 <ListBox x:Name="LogList" Height="190" Margin="0,10,0,0" BorderThickness="0"
                                          Background="{DynamicResource RowBg}"
@@ -228,10 +228,10 @@
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Foreground="{DynamicResource TextMain}"/>
                                                             <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
+                                                                <TextBlock Text="{Binding TypeText}" FontSize="11" Foreground="{DynamicResource TypeBadgeFg}"/>
                                                             </Border>
                                                         </StackPanel>
-                                                        <TextBlock Text="{Binding Mac}" FontSize="11" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="11.5" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                     <!-- 配对与连接状态分成两个固定徽标，互不轮换 -->
                                                     <Grid Grid.Column="1" Width="164" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -247,7 +247,7 @@
                                         </Border>
                                                     </Grid>
                                                     <Button Grid.Column="2" Content="{Binding RevokeText}" Tag="{Binding Mac}"
-                                                            Style="{StaticResource DangerBtn}" Padding="10,5" FontSize="11" Margin="0,0,0,0"
+                                                            Style="{StaticResource DangerBtn}" Padding="10,5" FontSize="12" Margin="0,0,0,0"
                                                             Click="BtnRevoke_Click"/>
                                                 </Grid>
                                             </Border>
@@ -269,7 +269,7 @@
                                                   VerticalAlignment="Center" Margin="0,0,12,0"
                                                   Click="ChkOnlyPhoneWearable_Click"/>
                                         <Button Uid="btn_rescan" Content="重新扫描设备" Style="{StaticResource SecondaryBtn}"
-                                                Padding="10,4" FontSize="11" Click="BtnRefresh_Click"/>
+                                                Padding="10,4" FontSize="12" Click="BtnRefresh_Click"/>
                                     </StackPanel>
                                 </Grid>
                                 <ItemsControl x:Name="DiscoveredList" MaxHeight="260" Margin="0,2,0,0">
@@ -288,10 +288,10 @@
                                                         <StackPanel Orientation="Horizontal">
                                                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource TextMain}"/>
                                                             <Border Background="{DynamicResource TypeBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding TypeText}" FontSize="10" Foreground="{DynamicResource TypeBadgeFg}"/>
+                                                                <TextBlock Text="{Binding TypeText}" FontSize="11" Foreground="{DynamicResource TypeBadgeFg}"/>
                                                             </Border>
                                                         </StackPanel>
-                                                        <TextBlock Text="{Binding Mac}" FontSize="10" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
+                                                        <TextBlock Text="{Binding Mac}" FontSize="11" Foreground="{DynamicResource TextSub}" FontFamily="Consolas" Margin="0,2,0,0"/>
                                                     </StackPanel>
                                                     <!-- 三列固定槽位：配对状态、连接状态、授权状态，各自独立不轮换 -->
                                                     <Grid Grid.Column="1" Width="228" VerticalAlignment="Center">
@@ -307,13 +307,13 @@
                                             <TextBlock Text="{Binding LinkStatusText}" Style="{StaticResource LinkChipText}"/>
                                         </Border>
                                                         <Border Grid.Column="2" Background="{Binding AuthBadgeBg}" CornerRadius="4" Padding="3,2">
-                                                            <TextBlock Text="{Binding AuthMarkText}" TextAlignment="Center" FontSize="10.5"
+                                                            <TextBlock Text="{Binding AuthMarkText}" TextAlignment="Center" FontSize="11"
                                                                        FontWeight="SemiBold" Foreground="{Binding AuthMarkFg}"/>
                                                         </Border>
                                                     </Grid>
                                                     <Button Grid.Column="2" Content="{Binding GrantText}" Tag="{Binding Mac}"
                                                             IsEnabled="{Binding CanGrant}"
-                                                            Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="11"
+                                                            Style="{StaticResource PrimaryBtn}" Padding="11,4" FontSize="12"
                                                             Click="BtnGrant_Click"/>
                                                 </Grid>
                                             </Border>
@@ -495,9 +495,9 @@
                                     <TextBlock Uid="bg_image_path" Text="图片文件" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
                                     <TextBox x:Name="TxtBgImage" Grid.Column="1" Style="{StaticResource Input}" IsReadOnly="True" Margin="0,0,8,0"/>
                                     <Button x:Name="BtnPickImage" Uid="bg_pick" Content="选择背景图片" Grid.Column="2" Style="{StaticResource SecondaryBtn}"
-                                            Padding="10,6" FontSize="11" Margin="0,0,6,0" Click="BtnPickImage_Click"/>
+                                            Padding="10,6" FontSize="12" Margin="0,0,6,0" Click="BtnPickImage_Click"/>
                                     <Button x:Name="BtnClearImage" Uid="bg_clear" Content="恢复纯色背景" Grid.Column="3" Style="{StaticResource SecondaryBtn}"
-                                            Padding="10,6" FontSize="11" Click="BtnClearImage_Click"/>
+                                            Padding="10,6" FontSize="12" Click="BtnClearImage_Click"/>
                                 </Grid>
                                 <Grid>
                                     <Grid.ColumnDefinitions>

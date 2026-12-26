@@ -84,7 +84,8 @@ public static class InstallationService
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException("需要管理员权限：" + ex.Message);
+            App.Log.Technical("RunElevated failed: " + ex.Message);
+            throw new InvalidOperationException(L.Fmt("inst_err_elevate_detail", ex.Message));
         }
     }
 
@@ -105,9 +106,9 @@ public static class InstallationService
 
     public static (bool Ok, string Message) InstallCredentialProvider()
     {
-        if (!IsAdmin()) return (false, "需要管理员权限，请点击「以管理员身份安装」");
+        if (!IsAdmin()) return (false, L.Get("inst_err_elevate"));
         if (!IsCpDllBuilt)
-            return (false, "解锁组件文件缺失，请重新运行 BtUnlock 安装包修复安装");
+            return (false, L.Get("inst_err_cp_missing"));
 
         Directory.CreateDirectory(AppConfig.InstallDir);
         var target = AppConfig.CpDllPath;
@@ -116,30 +117,30 @@ public static class InstallationService
             File.Copy(source, target, true);
 
         var reg = RunCmd("reg", $"add \"HKCR\\CLSID\\{CpClsid}\\InprocServer32\" /ve /t REG_SZ /d \"{target}\" /f", 8000);
-        if (reg.ExitCode != 0) return (false, "注册 COM 组件失败：" + reg.Error);
+        if (reg.ExitCode != 0) { App.Log.Technical("CP CLSID reg failed: " + reg.Error); return (false, L.Get("inst_err_cp_reg")); }
         RunCmd("reg", $"add \"HKCR\\CLSID\\{CpClsid}\\InprocServer32\" /v ThreadingModel /t REG_SZ /d Apartment /f", 8000);
         RunCmd("reg", $"add \"HKCR\\CLSID\\{CpClsid}\" /ve /t REG_SZ /d \"BtUnlock Credential Provider\" /f", 8000);
         var cp = RunCmd("reg",
             $@"add ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /ve /t REG_SZ /d ""BtUnlock"" /f", 8000);
-        if (cp.ExitCode != 0) return (false, "注册凭据提供程序失败：" + cp.Error);
+        if (cp.ExitCode != 0) { App.Log.Technical("CP provider reg failed: " + cp.Error); return (false, L.Get("inst_err_cp_reg")); }
 
-        return (true, "锁屏解锁组件已安装，下次锁屏生效");
+        return (true, L.Get("inst_ok_cp_installed"));
     }
 
     public static (bool Ok, string Message) UninstallCredentialProvider()
     {
-        if (!IsAdmin()) return (false, "需要管理员权限");
+        if (!IsAdmin()) return (false, L.Get("inst_err_elevate"));
         RunCmd("reg", $"delete \"HKCR\\CLSID\\{CpClsid}\" /f", 8000);
         RunCmd("reg",
             $@"delete ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /f", 8000);
         try { if (File.Exists(AppConfig.CpDllPath)) File.Delete(AppConfig.CpDllPath); } catch { }
-        return (true, "锁屏解锁组件已移除，下次锁屏生效");
+        return (true, L.Get("inst_ok_cp_removed"));
     }
 
     /// <summary>重启蓝牙 PAN 网卡以恢复手机蓝牙网络共享链路（需管理员）。</summary>
     public static (bool Ok, string Message) ResetPanAdapter()
     {
-        if (!IsAdmin()) return (false, "需要管理员权限");
+        if (!IsAdmin()) return (false, L.Get("inst_err_elevate"));
         var list = RunCmd("netsh", "interface show interface", 8000);
         string? name = null;
         foreach (var line in list.Output.Split('\n'))
@@ -151,32 +152,36 @@ public static class InstallationService
                 if (parts.Length >= 3) { name = parts[2].Trim(); break; }
             }
         }
-        if (string.IsNullOrEmpty(name)) return (false, "未找到蓝牙 PAN 网络适配器，请确认手机已开启「蓝牙网络共享」并在 Windows 中连接过接入点");
+        if (string.IsNullOrEmpty(name)) return (false, L.Get("inst_err_pan_missing"));
         RunCmd("netsh", $"interface set interface name=\"{name}\" admin=disabled", 10000);
         Thread.Sleep(1500);
         var r = RunCmd("netsh", $"interface set interface name=\"{name}\" admin=enabled", 10000);
-        return r.ExitCode == 0 ? (true, $"已重置蓝牙 PAN 适配器：{name}") : (false, "重置失败：" + r.Error);
+        if (r.ExitCode != 0) App.Log.Technical("ResetPanAdapter failed: " + r.Error);
+        return r.ExitCode == 0 ? (true, L.Fmt("inst_ok_pan", name)) : (false, L.Get("inst_err_pan"));
     }
 
     public static (bool Ok, string Message) FullInstall()
     {
-        if (!IsAdmin()) return (false, "请以管理员身份运行安装");
+        if (!IsAdmin()) return (false, L.Get("inst_err_admin_install"));
         Directory.CreateDirectory(AppConfig.DataDir);
         if (!SecureAcl.ProtectDirectory(AppConfig.DataDir))
-            return (false, "无法收紧数据目录权限，请检查 " + AppConfig.DataDir + " 的 ACL 后重试");
+        {
+            App.Log.Technical("SecureAcl.ProtectDirectory failed for " + AppConfig.DataDir);
+            return (false, L.Get("inst_err_data_acl"));
+        }
         var messages = new List<string>();
         // 升级/修复安装一律删除旧 cred.bin（不读取其内容），要求重新输入登录密码
         bool hadCred = CredentialService.HasCredential;
         CredentialService.Delete();
-        if (hadCred) messages.Add("✔ 已清除旧版登录密码，请在客户端重新输入");
+        if (hadCred) messages.Add("✔ " + L.Get("inst_msg_pwd_cleared"));
         var (b, mb) = EnsureBootMonitor();
         messages.Add((b ? "✔ " : "✘ ") + mb);
         if (IsCpDllBuilt)
         {
             var (c, mc) = InstallCredentialProvider();
-            messages.Add((c ? "✔ " : "✘ ") + (c ? "锁屏解锁组件已安装" : mc));
+            messages.Add((c ? "✔ " : "✘ ") + (c ? L.Get("inst_msg_cp_installed") : mc));
         }
-        else messages.Add("✘ 解锁组件缺失，自动解锁暂不可用");
+        else messages.Add("✘ " + L.Get("inst_msg_cp_missing"));
         var h = LockScreenHintService.Restore();
         if (!h.Ok) messages.Add("⚠ " + h.Message);
         return (true, string.Join("\n", messages));
@@ -197,7 +202,7 @@ public static class InstallationService
 
     public static (bool Ok, string Message) EnsureBootMonitor()
     {
-        if (!IsAdmin()) return (false, "需要管理员权限");
+        if (!IsAdmin()) return (false, L.Get("inst_err_elevate"));
         // 计划任务 XML 必须放在普通用户无法篡改的安装目录，避免用户可写的 %TEMP% 文件被替换后
         // 由提权进程导入造成本地提权（TOCTOU）
         var xmlPath = Path.Combine(AppConfig.InstallDir, "BtUnlockBootMonitor.xml");
@@ -218,11 +223,11 @@ public static class InstallationService
                 File.WriteAllText(xmlPath, xml, Encoding.Unicode);
             }
             var r = RunCmd("schtasks", $"/Create /TN \"{BootTaskName}\" /XML \"{xmlPath}\" /F", 10000);
-            if (r.ExitCode != 0) return (false, "设置后台服务失败：" + r.Error);
+            if (r.ExitCode != 0) { App.Log.Technical("schtasks create failed: " + r.Error); return (false, L.Get("inst_err_bg")); }
             RunCmd("schtasks", $"/Run /TN \"{BootTaskName}\"", 8000);
-            return (true, "后台服务已就绪，开机自动运行");
+            return (true, L.Get("inst_ok_bg"));
         }
-        catch (Exception ex) { return (false, "设置后台服务失败：" + ex.Message); }
+        catch (Exception ex) { App.Log.Technical("EnsureBootMonitor failed: " + ex.Message); return (false, L.Get("inst_err_bg")); }
         finally { if (tempFallback) { try { File.Delete(xmlPath); } catch { } } }
     }
 
@@ -238,7 +243,7 @@ public static class InstallationService
             }
         }
         catch { }
-        return (true, "已停止后台服务");
+        return (true, L.Get("inst_ok_bg_stopped"));
     }
 
     /// <summary>检测当前安装状态，供安装包与客户端决定全新安装 / 修复 / 卸载重装。</summary>
@@ -317,15 +322,15 @@ public static class InstallationService
 
     public static (bool Ok, string Message) FullUninstall(bool keepAuthorizedDevices = false)
     {
-        if (!IsAdmin()) return (false, "请以管理员身份运行卸载");
+        if (!IsAdmin()) return (false, L.Get("inst_err_admin_uninstall"));
         var messages = new List<string>();
-        messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + "已停止自动解锁与离开自动锁屏");
-        messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + "已移除锁屏解锁组件");
+        messages.Add((DisableBootMonitor().Ok ? "✔ " : "✘ ") + L.Get("inst_msg_bg_stopped"));
+        messages.Add((UninstallCredentialProvider().Ok ? "✔ " : "✘ ") + L.Get("inst_msg_cp_removed"));
         var h = LockScreenHintService.Restore();
         messages.Add((h.Ok ? "✔ " : "⚠ ") + h.Message);
         CredentialService.Delete();
         PresenceStore.Clear();
-        messages.Add("✔ 已删除保存的 Windows 登录密码");
+        messages.Add("✔ " + L.Get("inst_msg_pwd_deleted"));
         if (!keepAuthorizedDevices)
         {
             try
@@ -339,13 +344,13 @@ public static class InstallationService
                     if (!Directory.EnumerateFileSystemEntries(AppConfig.DataDir).Any())
                         Directory.Delete(AppConfig.DataDir);
                 }
-                messages.Add("✔ 已删除授权设备列表、设置与日志");
+                messages.Add("✔ " + L.Get("inst_msg_data_deleted"));
             }
-            catch (Exception ex) { messages.Add("⚠ 数据清理未完成：" + ex.Message); }
+            catch (Exception ex) { App.Log.Technical("Data cleanup failed: " + ex.Message); messages.Add("⚠ " + L.Get("inst_msg_data_clean_failed")); }
         }
         else if (File.Exists(AppConfig.ConfigPath))
         {
-            messages.Add("✔ 已保留授权设备列表，方便以后重新安装");
+            messages.Add("✔ " + L.Get("inst_msg_data_kept"));
         }
 
         // 清理快捷方式、启动项与安装登记，确保彻底卸载
@@ -362,9 +367,9 @@ public static class InstallationService
             Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(
                 @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BtUnlock", false);
             Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(@"Software\BtUnlock", false);
-            messages.Add("✔ 已清除快捷方式、启动项与安装登记");
+            messages.Add("✔ " + L.Get("inst_msg_shortcuts_deleted"));
         }
-        catch (Exception ex) { messages.Add("⚠ 清理安装登记失败：" + ex.Message); }
+        catch (Exception ex) { App.Log.Technical("Registry/shortcut cleanup failed: " + ex.Message); messages.Add("⚠ " + L.Get("inst_msg_shortcuts_failed")); }
 
         var uninstaller = Path.Combine(AppConfig.InstallDir, "uninstall.exe");
         if (!File.Exists(uninstaller)) RemoveProgramFiles();
@@ -386,7 +391,7 @@ public static class InstallationService
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
-            using var p = Process.Start(psi) ?? throw new Exception("无法启动进程");
+            using var p = Process.Start(psi) ?? throw new Exception(L.Get("inst_err_run_cmd"));
             // 异步排空标准输出/错误，避免管道填满导致子进程阻塞、WaitForExit 超时失效
             var outTask = p.StandardOutput.ReadToEndAsync();
             var errTask = p.StandardError.ReadToEndAsync();
@@ -394,7 +399,7 @@ public static class InstallationService
             {
                 try { p.Kill(entireProcessTree: true); } catch { }
                 try { p.WaitForExit(1000); } catch { }
-                return (-1, outTask.IsCompleted ? outTask.Result : "", "命令执行超时");
+                return (-1, outTask.IsCompleted ? outTask.Result : "", L.Get("inst_err_cmd_timeout"));
             }
             try { Task.WaitAll(new Task[] { outTask, errTask }, 2000); } catch { }
             return (p.ExitCode, outTask.IsCompleted ? outTask.Result : "", errTask.IsCompleted ? errTask.Result : "");

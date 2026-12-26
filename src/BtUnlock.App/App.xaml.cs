@@ -1,4 +1,4 @@
-using System.Threading;
+﻿using System.Threading;
 using System.Windows;
 using BtUnlock.Models;
 using BtUnlock.Services;
@@ -8,7 +8,7 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "6.2.4";
+    public const string Version = "7.0.0";
 
     // 延迟到 OnStartup 收紧数据目录 ACL 后再加载配置，避免读到旧 ACL 下的损坏状态
     private static AppConfig? _config;
@@ -27,7 +27,7 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         // 数据目录只允许 SYSTEM 与 Administrators 访问，禁用继承并清除旧文件 ACL
         if (!SecureAcl.ProtectDirectory(AppConfig.DataDir, Log))
-            Log.Warn("数据目录权限未能完全收紧，将拒绝保存登录密码");
+            Log.Warn(L.Get("app_log_acl_warn"));
         Monitor = new BluetoothMonitor(Config, Log, isAuthority: false);
         L.SetLanguage(Config.Language);
         Log.EntryLogged += entry => Dispatcher.BeginInvoke(() =>
@@ -53,13 +53,13 @@ public partial class App : System.Windows.Application
         {
             CredentialService.Delete();
             CredentialResetNotice = !silent;
-            Log.Info("已清除旧版加密密码，请在「解锁设置」重新输入 Windows 登录密码");
+            Log.Info(L.Get("app_log_pwd_reset"));
         }
         if (args.Contains("--restore-lock-screen"))
         {
             var r = LockScreenHintService.RestoreDefault();
             if (!silent)
-                MessageBox.Show(r.Message, "BtUnlock 锁屏壁纸", MessageBoxButton.OK,
+                MessageBox.Show(r.Message, L.Get("app_title_wallpaper"), MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
             Shutdown();
             return;
@@ -76,7 +76,7 @@ public partial class App : System.Windows.Application
         {
             var r = InstallationService.FullInstall();
             if (!silent)
-                MessageBox.Show(r.Message, "BtUnlock 安装", MessageBoxButton.OK,
+                MessageBox.Show(r.Message, L.Get("app_title_install"), MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
             Shutdown(r.Ok ? 0 : 1);
             return;
@@ -88,7 +88,7 @@ public partial class App : System.Windows.Application
             if (args.Contains("--uninstall-full"))
                 InstallationService.RunNsUninstaller();
             if (!silent)
-                MessageBox.Show(r.Message, "BtUnlock 卸载", MessageBoxButton.OK,
+                MessageBox.Show(r.Message, L.Get("app_title_uninstall"), MessageBoxButton.OK,
                     r.Ok ? MessageBoxImage.Information : MessageBoxImage.Warning);
             Shutdown();
             return;
@@ -119,8 +119,8 @@ public partial class App : System.Windows.Application
         window.Show();
         if (CredentialResetNotice)
             Dispatcher.BeginInvoke(new Action(() => MessageBox.Show(
-                "已从旧版升级：出于安全考虑，已删除保存的 Windows 登录密码。\r\n请在「解锁设置」中重新输入并保存密码，自动解锁才能生效。",
-                "BtUnlock 安全升级", MessageBoxButton.OK, MessageBoxImage.Information)));
+                L.Get("app_msg_upgrade_reset"),
+                L.Get("app_title_upgrade"), MessageBoxButton.OK, MessageBoxImage.Information)));
     }
 
     /// <summary>从托盘 / 单实例唤起窗口：先 Show 恢复隐藏状态，再还原并激活，避免任务栏无按钮、窗口不出现。</summary>

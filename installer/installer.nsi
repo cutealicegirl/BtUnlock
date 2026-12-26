@@ -5,11 +5,15 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "6.2.4"
+!define APPVER "7.0.0"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
 !define PROJECT_URL "https://github.com/cutealicegirl/BtUnlock"
+; 微软官方 .NET 10 Desktop Runtime (x64) 直链；仅在用户同意且本机缺失时下载，下载后校验微软数字签名
+!define DOTNET10_VER "10.0.16"
+!define DOTNET10_EXE "windowsdesktop-runtime-${DOTNET10_VER}-win-x64.exe"
+!define DOTNET10_URL "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/${DOTNET10_VER}/${DOTNET10_EXE}"
 
 Name "BtUnlock ${APPVER}"
 ; 安装程序窗口兼用于维护（修复 / 重装 / 卸载），标题不写死「安装」以免卸载流程出现安装文案；
@@ -26,7 +30,7 @@ SetCompressor /SOLID lzma
 ; 64 MB 字典在 solid LZMA 下进一步压缩自包含运行时，安装期内存开销可控
 SetCompressorDictSize 64
 
-VIProductVersion "6.2.4.0"
+VIProductVersion "7.0.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -53,9 +57,9 @@ VIAddVersionKey /LANG=2052 "LegalCopyright" "MIT License"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\BtUnlock.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "打开 BtUnlock"
 !define MUI_WELCOMEPAGE_TITLE "BtUnlock v${APPVER}"
-!define MUI_WELCOMEPAGE_TEXT "已配对并实测连接的授权设备靠近时解锁，离开时自动锁屏。$\r$\n仅用于个人电脑，客户端需管理员权限，请勿用于生产或高安全环境。"
+!define MUI_WELCOMEPAGE_TEXT "手机放在电脑旁时，可在锁屏界面点「解锁」；手机拿走后自动锁屏。$\r$\n仅用于个人电脑，请勿用于公用电脑或存放重要资料的电脑。"
 !define MUI_FINISHPAGE_TITLE "安装完成"
-!define MUI_FINISHPAGE_TEXT "已安装 BtUnlock v${APPVER}，后台监控已启动。$\r$\n以管理员身份打开主程序，授权已配对并连接的设备并输入 Windows 登录密码。"
+!define MUI_FINISHPAGE_TEXT "已安装 BtUnlock v${APPVER}，后台检测已启动。$\r$\n接下来打开主程序，授权手机并保存 Windows 登录密码。"
 !define MUI_FINISHPAGE_LINK "GitHub 项目主页"
 !define MUI_FINISHPAGE_LINK_LOCATION "${PROJECT_URL}"
 
@@ -93,11 +97,16 @@ Var /GLOBAL FontModeTitle
 Var /GLOBAL FontModeBody
 Var /GLOBAL FontModeSmall
 Var /GLOBAL UiDpi
+Var /GLOBAL HasDotNet10
+Var /GLOBAL DotNetRoot
+Var /GLOBAL RtFind
+Var /GLOBAL RtName
 
 ; 首次安装：欢迎页 → 安装；已安装：维护方式页 → 按选择进入清理/卸载或安装，绝不混用文案
 !define MUI_PAGE_CUSTOMFUNCTION_PRE PreWelcome
 !insertmacro MUI_PAGE_WELCOME
 Page custom PageInstallMode PageInstallModeLeave
+Page custom PageDotNetRuntime
 Page custom PageCleanReinstall PageCleanReinstallLeave
 Page custom PageUninstallOnly PageUninstallOnlyLeave
 ; 不再提供安装目录选择页：固定安装到 $PROGRAMFILES64\BtUnlock，旧自定义目录由安装器自动清理
@@ -165,6 +174,129 @@ det_dir_done:
         StrCmp $InstalledVersion "" 0 not_installed
             StrCpy $InstalledVersion "旧版"
 not_installed:
+    ; 在任何系统改动与旧版清理之前，先只读检测 64 位 .NET 10 桌面运行时
+    Call DetectDotNet10Desktop
+FunctionEnd
+
+; 通过已安装的 dotnet 根目录枚举 shared\Microsoft.WindowsDesktop.App 下的 10.* 版本目录。
+; 不依赖 PATH，兼容自定义安装位置；检测失败一律按「未安装」处理（fail-closed）。
+Function DetectDotNet10Desktop
+    StrCpy $HasDotNet10 "0"
+    StrCpy $DotNetRoot ""
+    ReadRegStr $DotNetRoot HKLM "SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedhost" "Path"
+    ${If} $DotNetRoot == ""
+        StrCpy $DotNetRoot "$PROGRAMFILES64\dotnet"
+    ${EndIf}
+    IfFileExists "$DotNetRoot\shared\Microsoft.WindowsDesktop.App" 0 rt_detect_done
+    FindFirst $RtFind $RtName "$DotNetRoot\shared\Microsoft.WindowsDesktop.App\*"
+rt_detect_loop:
+    StrCmp $RtName "" rt_detect_close
+    StrCpy $0 $RtName 3
+    ${If} $0 == "10."
+        StrCpy $HasDotNet10 "1"
+        Goto rt_detect_close
+    ${EndIf}
+    FindNext $RtFind $RtName
+    Goto rt_detect_loop
+rt_detect_close:
+    FindClose $RtFind
+rt_detect_done:
+    Push "dotnet10 x64 desktop=$HasDotNet10 root=$DotNetRoot"
+    Call FileWriteSetupLog
+FunctionEnd
+
+; 缺失运行时的说明与授权页：位于所有系统改动、清理旧版之前
+Function PageDotNetRuntime
+    ${If} $HasDotNet10 == "1"
+        Abort
+    ${EndIf}
+    ; 仅卸载不需要运行 BtUnlock，不强迫安装运行时
+    ${If} $InstallMode == "2"
+        Abort
+    ${EndIf}
+    IfSilent 0 rt_ask
+        ; 静默安装无法取得用户同意，直接返回非零错误码，不改动系统和现有版本
+        Push "silent install aborted: missing .NET 10 Desktop Runtime x64"
+        Call FileWriteSetupLog
+        SetErrorLevel 1603
+        Quit
+rt_ask:
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON1 \
+        "这台电脑还没有安装 Microsoft .NET 10 桌面运行时（64 位），BtUnlock 需要它才能启动。$\r$\n$\r$\n是否同意从微软官网下载并安装？$\r$\n如果取消、下载失败或无法联网，本次安装会停止，现有版本保持不变。" \
+        IDNO rt_cancel
+    Call InstallDotNet10Runtime
+    Abort
+rt_cancel:
+    Push "user declined .NET 10 Desktop Runtime install"
+    Call FileWriteSetupLog
+    SetErrorLevel 1602
+    Quit
+FunctionEnd
+
+Function InstallDotNet10Runtime
+    DetailPrint "正在从微软官网下载 .NET 10 桌面运行时…"
+    NSISdl::download "${DOTNET10_URL}" "$PLUGINSDIR\${DOTNET10_EXE}"
+    Pop $0
+    ${If} $0 != "success"
+        Push "dotnet download failed: $0"
+        Call FileWriteSetupLog
+        Goto rt_fail_network
+    ${EndIf}
+
+    ; 核验微软 Authenticode 数字签名，未通过签名校验的安装包绝不执行
+    DetailPrint "正在校验微软数字签名…"
+    nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\verify-dotnet.ps1" "$PLUGINSDIR\${DOTNET10_EXE}"'
+    Pop $0
+    Pop $1
+    Push "dotnet signature verify rc=$1 out=$0"
+    Call FileWriteSetupLog
+    ${If} $1 != "0"
+        Goto rt_fail_signature
+    ${EndIf}
+
+    DetailPrint "正在安装 .NET 10 桌面运行时…"
+    ExecWait '"$PLUGINSDIR\${DOTNET10_EXE}" /install /quiet /norestart' $0
+    Push "dotnet runtime install rc=$0"
+    Call FileWriteSetupLog
+    ${If} $0 != "0"
+    ${AndIf} $0 != "3010"
+        Goto rt_fail_install
+    ${EndIf}
+
+    Call DetectDotNet10Desktop
+    ${If} $HasDotNet10 != "1"
+        Goto rt_fail_install
+    ${EndIf}
+    Return
+
+rt_fail_network:
+    MessageBox MB_OK|MB_ICONSTOP "无法从微软官网下载 .NET 10 桌面运行时，请检查网络后重试。$\r$\n本次安装已停止，现有版本保持不变。"
+    SetErrorLevel 1603
+    Quit
+rt_fail_signature:
+    MessageBox MB_OK|MB_ICONSTOP "下载文件的微软数字签名校验未通过，已停止安装。$\r$\n请从微软官网手动安装 .NET 10 桌面运行时（64 位）后重试。"
+    SetErrorLevel 1603
+    Quit
+rt_fail_install:
+    MessageBox MB_OK|MB_ICONSTOP ".NET 10 桌面运行时安装失败或未生效。$\r$\n请从微软官网手动安装 .NET 10 桌面运行时（64 位）后重试，本次安装已停止，现有版本保持不变。"
+    SetErrorLevel 1603
+    Quit
+FunctionEnd
+
+; 升级清理：先停服务和程序，再清空旧版安装目录根文件（含自包含 .NET 运行时 DLL），
+; 配置和授权设备位于 %ProgramData%\BtUnlock，完全不受影响。
+Function RemoveStaleProgramFiles
+    FindFirst $0 $1 "$INSTDIR\*"
+stale_loop:
+    StrCmp $1 "" stale_done
+    StrCmp $1 "." stale_next
+    StrCmp $1 ".." stale_next
+    Delete /REBOOTOK "$INSTDIR\$1"
+stale_next:
+    FindNext $0 $1
+    Goto stale_loop
+stale_done:
+    FindClose $0
 FunctionEnd
 
 Function un.onInit
@@ -220,6 +352,7 @@ Function OnGuiInit
     File "/oname=$PLUGINSDIR\opt-repair.bmp" "art\opt-repair.bmp"
     File "/oname=$PLUGINSDIR\opt-clean.bmp" "art\opt-clean.bmp"
     File "/oname=$PLUGINSDIR\opt-uninstall.bmp" "art\opt-uninstall.bmp"
+    File "/oname=$PLUGINSDIR\verify-dotnet.ps1" "verify-dotnet.ps1"
     Call InitInstallerUi
     ; 窗口标题只写当前流程名称，不把「卸载」误标成「安装」
     ${If} $IsInstalled == "1"
@@ -828,13 +961,17 @@ Section "安装 BtUnlock" SecMain
     nsExec::Exec 'schtasks /Delete /TN "BtUnlockAutoStart" /F'
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "BtUnlock"
 
-    ; 3. 复制文件（自包含发布：.NET 10 运行时与主题资源一并随安装包分发，不依赖系统预装运行时）
-    DetailPrint "正在复制程序文件与内置 .NET 10 运行时…"
+    ; 3. 升级清理：删除旧版自带的 .NET 运行时与遗留 DLL，保留 %ProgramData%\BtUnlock 中的配置和授权设备
+    DetailPrint "正在清理旧版程序文件…"
+    Call RemoveStaleProgramFiles
+
+    ; 4. 复制框架依赖发布产物（需系统已安装 64 位 .NET 10 桌面运行时）
+    DetailPrint "正在复制程序文件…"
     SetOutPath "$INSTDIR"
     File /r "${STAGE}\*.*"
 
     ; 4. 凭据提供程序注册 + 保持系统默认锁屏壁纸（调用客户端内置安装例程，静默执行）
-    DetailPrint "正在注册凭据提供程序…"
+    DetailPrint "正在安装锁屏解锁…"
     ExecWait '"$INSTDIR\BtUnlock.exe" --install --silent' $0
     StrCmp $0 "0" 0 install_failed
 
@@ -857,12 +994,12 @@ Section "安装 BtUnlock" SecMain
     StrCmp $0 "0" 0 acl_failed
     Goto acl_done
 install_failed:
-    DetailPrint "凭据提供程序注册失败（退出码 $0）"
-    MessageBox MB_OK|MB_ICONSTOP "安装例程执行失败（退出码 $0），安装已中止。$\r$\n请检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    DetailPrint "锁屏解锁组件安装失败（详见安装日志）"
+    MessageBox MB_OK|MB_ICONSTOP "锁屏解锁组件没有装好，本次安装已中止。$\r$\n请以管理员身份重新运行安装包，或先修复系统后重试。"
     Abort
 acl_failed:
-    DetailPrint "数据目录权限收紧失败（退出码 $0）"
-    MessageBox MB_OK|MB_ICONSTOP "无法将数据目录权限收紧为 SYSTEM / Administrators（退出码 $0）。$\r$\n安装已中止，请以管理员身份检查 $APPDATA\BtUnlock 的 ACL 后重试。"
+    DetailPrint "程序数据保护设置失败（详见安装日志）"
+    MessageBox MB_OK|MB_ICONSTOP "这台电脑的安全设置阻止了安装，本次安装已中止。$\r$\n请以管理员身份重新运行安装包后重试。"
     Abort
 acl_done:
 

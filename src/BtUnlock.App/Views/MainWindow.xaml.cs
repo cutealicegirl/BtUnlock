@@ -150,9 +150,23 @@ public partial class MainWindow : Window
         bool visible = IsVisible && WindowState != WindowState.Minimized;
         if (visible == _lastVisible) return;
         _lastVisible = visible;
-        // 窗口不可见/最小化时 1 秒刷新（原 3 秒），配合 state.json 签名推送避免返回桌面看到旧耗时
-        _timer.Interval = TimeSpan.FromSeconds(visible ? 0.5 : 1);
-        if (visible) RefreshStatus(true);
+        if (visible)
+        {
+            _timer.Interval = TimeSpan.FromMilliseconds(500);
+            _timer.Start();
+            ApplyBackground();
+            RefreshStatus(true);
+        }
+        else
+        {
+            // 窗口隐藏/最小化时停止界面定时器并释放背景图片，后台检测与状态日志不受影响
+            _timer.Stop();
+            _bgBitmap = null;
+            _bgBitmapPath = "";
+            _bgAnalysis = new BackgroundAnalysis(0.92, 1, 0, 0);
+            BgLayer.Background = null;
+            ThemeResources.ClearImageCache();
+        }
     }
 
     private void LoadConfigToUi()
@@ -232,29 +246,44 @@ public partial class MainWindow : Window
         var bgKey = c.BackgroundMode == "theme"
             ? "pack:" + AppThemes.Get(c.ThemeId).Id
             : c.BackgroundMode == "image" ? "file:" + c.BackgroundImagePath : "";
-        if (HasFloatingBackground())
+        if (HasFloatingBackground() && _lastVisible)
         {
-            // 图片只加载一次并缓存；拖动透明度滑块时不再重复读取磁盘和解码大图
-            if (_bgBitmap == null || !string.Equals(_bgBitmapPath, bgKey, StringComparison.OrdinalIgnoreCase))
+            // 按显示区域的物理像素计算解码尺寸，避免把 4K 原图整张解压进内存；
+            // 同一张图片只解码、保留一份，拖动透明度滑块时不重复读盘
+            double dips = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            double w = BgLayer.ActualWidth > 0 ? BgLayer.ActualWidth : ActualWidth;
+            double h = BgLayer.ActualHeight > 0 ? BgLayer.ActualHeight : ActualHeight;
+            int dispW = Math.Max(1, (int)Math.Round(w * dips));
+            int dispH = Math.Max(1, (int)Math.Round(h * dips));
+            var key = bgKey + $"|{dispW}x{dispH}";
+            if (_bgBitmap == null || !string.Equals(_bgBitmapPath, key, StringComparison.OrdinalIgnoreCase))
             {
                 try
                 {
                     BitmapImage? bi;
                     if (c.BackgroundMode == "theme")
                     {
-                        bi = ThemeResources.LoadBackgroundBitmap(c.ThemeId);
+                        bi = ThemeResources.LoadBackgroundBitmap(c.ThemeId, dispW, dispH);
                     }
                     else
                     {
+                        var uri = new Uri(c.BackgroundImagePath, UriKind.Absolute);
+                        var (srcW, srcH) = ThemeResources.ReadPixelSize(uri);
+                        var (dw, dh) = ImageDecodePolicy.DecodeSize(srcW, srcH, dispW, dispH);
                         bi = new BitmapImage();
                         bi.BeginInit();
                         bi.CacheOption = BitmapCacheOption.OnLoad;
-                        bi.UriSource = new Uri(c.BackgroundImagePath, UriKind.Absolute);
+                        if (dw > 0 && dh > 0 && (dw != srcW || dh != srcH))
+                        {
+                            bi.DecodePixelWidth = dw;
+                            bi.DecodePixelHeight = dh;
+                        }
+                        bi.UriSource = uri;
                         bi.EndInit();
                         bi.Freeze();
                     }
                     _bgBitmap = bi;
-                    _bgBitmapPath = bi != null ? bgKey : "";
+                    _bgBitmapPath = bi != null ? key : "";
                     _bgAnalysis = bi != null
                         ? AnalyzeBackground(bi)
                         : new BackgroundAnalysis(0.92, 1, 0, 0);
@@ -1260,7 +1289,7 @@ public partial class MainWindow : Window
 
     private void RefreshStatus(bool forceInstallCheck = false)
     {
-        if (!_uiReady) return;
+        if (!_uiReady || !_lastVisible) return;
         var st = App.Monitor.State;
         bool paused = App.Monitor.Paused;
         int authCount = App.Config.AuthorizedDevices.Count;
@@ -1301,7 +1330,7 @@ public partial class MainWindow : Window
         }
         bool reconnecting = App.Monitor.UiReconnecting;
         bool departing = App.Monitor.UiDepartureWarning;
-        // 自动解锁尚未就绪（还需完成具体设置）时按红色警示显示，与「还需完成具体的设置才可解锁」文案一致
+        // 自动解锁尚未就绪（还需完成设置）时按红色警示显示，与「还需完成设置才可解锁」文案一致
         string stateKey = radioOff ? "StateError"
             : paused ? "StateWarn"
             : !ready ? "StateError"
@@ -1454,7 +1483,7 @@ public partial class MainWindow : Window
 
     private void RefreshDevices()
     {
-        if (!_uiReady) return;
+        if (!_uiReady || !_lastVisible) return;
         var authDevices = App.Config.AuthorizedDevices.ToList();
         var authMacs = authDevices.Select(d => d.NormalizedMac).ToHashSet();
         bool onlyPhones = App.Config.OnlyShowPhonesAndWearables;

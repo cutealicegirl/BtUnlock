@@ -60,9 +60,9 @@ public static class LockScreenHintService
         using var fontSub = new Font("Microsoft YaHei UI", 11 * scale);
         using var brushWhite = new SolidBrush(Color.FromArgb(245, 250, 255));
         using var brushDim = new SolidBrush(Color.FromArgb(165, 195, 230));
-        g.DrawString(string.IsNullOrWhiteSpace(title) ? "蓝牙解锁已就绪" : title,
+        g.DrawString(string.IsNullOrWhiteSpace(title) ? L.Get("hint_default_title") : title,
             fontTitle, brushWhite, 156 * scale, barY + 22 * scale);
-        g.DrawString(string.IsNullOrWhiteSpace(subTitle) ? "BtUnlock · 无需手机 App" : subTitle,
+        g.DrawString(string.IsNullOrWhiteSpace(subTitle) ? L.Get("hint_default_sub") : subTitle,
             fontSub, brushDim, 156 * scale, barY + 62 * scale);
 
         // 右上角小标识
@@ -152,11 +152,12 @@ public static class LockScreenHintService
             Render(HintImagePath, cfg.LockScreenHintText, cfg.LockScreenHintSubText, 1920, 1080);
             var file = StorageFile.GetFileFromPathAsync(HintImagePath).AsTask().GetAwaiter().GetResult();
             LockScreen.SetImageFileAsync(file).AsTask().GetAwaiter().GetResult();
-            return (true, "锁屏功能提示已应用到 Windows 锁屏背景");
+            return (true, L.Get("hint_ok_applied"));
         }
         catch (Exception ex)
         {
-            return (false, "应用锁屏提示失败（请检查组策略是否锁定锁屏壁纸）：" + ex.Message);
+            App.Log.Technical("LockScreen.SetImageFileAsync failed: " + ex.Message);
+            return (false, L.Get("hint_err_apply"));
         }
     }
 
@@ -181,7 +182,7 @@ public static class LockScreenHintService
         try
         {
             string def = DefaultWallpaperPath;
-            if (string.IsNullOrEmpty(def)) return (false, "未找到 Windows 内置锁屏壁纸");
+            if (string.IsNullOrEmpty(def)) return (false, L.Get("hint_err_no_default"));
             var file = StorageFile.GetFileFromPathAsync(def).AsTask().GetAwaiter().GetResult();
             LockScreen.SetImageFileAsync(file).AsTask().GetAwaiter().GetResult();
             try { if (File.Exists(HintImagePath)) File.Delete(HintImagePath); } catch { }
@@ -193,9 +194,9 @@ public static class LockScreenHintService
                 cfg.Save();
             }
             catch { }
-            return (true, "已恢复 Windows 系统默认锁屏壁纸；BtUnlock 不再替换锁屏背景");
+            return (true, L.Get("hint_ok_default"));
         }
-        catch (Exception ex) { return (false, "恢复系统默认锁屏壁纸失败：" + ex.Message); }
+        catch (Exception ex) { App.Log.Technical("RestoreDefault failed: " + ex.Message); return (false, L.Get("hint_err_default")); }
     }
 
     public static (bool Ok, string Message) Restore()
@@ -206,9 +207,9 @@ public static class LockScreenHintService
             {
                 var file = StorageFile.GetFileFromPathAsync(BackupImagePath).AsTask().GetAwaiter().GetResult();
                 LockScreen.SetImageFileAsync(file).AsTask().GetAwaiter().GetResult();
-                return (true, "已恢复原始锁屏壁纸");
+                return (true, L.Get("hint_ok_original"));
             }
-            catch (Exception ex) { return (false, "恢复失败：" + ex.Message); }
+            catch (Exception ex) { App.Log.Technical("Restore backup failed: " + ex.Message); return (false, L.Get("hint_err_restore")); }
         }
         return RestoreDefault();
     }

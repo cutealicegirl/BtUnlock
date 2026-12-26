@@ -23,13 +23,17 @@ public static class CredentialService
     public static void Save(string user, string password, string domain = "")
     {
         if (!SecureAcl.EnsureDataDirectoryLockedDown())
-            throw new UnauthorizedAccessException("数据目录权限设置失败，已拒绝保存 Windows 登录密码");
+        {
+            App.Log.Technical("SecureAcl.EnsureDataDirectoryLockedDown failed before password save");
+            throw new UnauthorizedAccessException(L.Get("cred_err_dir_lock"));
+        }
         var rec = new CredentialRecord { User = user.Trim(), Password = password, Domain = domain.Trim() };
         Dpapi.WriteProtectedJson(AppConfig.CredentialPath, rec);
         if (!SecureAcl.ProtectFile(AppConfig.CredentialPath))
         {
             try { File.Delete(AppConfig.CredentialPath); } catch { }
-            throw new UnauthorizedAccessException("密码文件权限设置失败，已删除刚写入的文件并拒绝保存");
+            App.Log.Technical("SecureAcl.ProtectFile failed for credential file; removed it");
+            throw new UnauthorizedAccessException(L.Get("cred_err_file_lock"));
         }
     }
 
@@ -42,9 +46,9 @@ public static class CredentialService
     public static (bool Ok, string Error) Validate(string user, string password, string domain = "")
     {
         if (string.IsNullOrWhiteSpace(user))
-            return (false, "请先填写 Windows 账户名（例如本机用户名或 Microsoft 账户邮箱）");
+            return (false, L.Get("cred_err_user_empty"));
         if (string.IsNullOrEmpty(password))
-            return (false, "请先填写 Windows 登录密码（不是 Windows Hello PIN）");
+            return (false, L.Get("cred_err_pwd_empty"));
 
         var candidates = new List<(string Domain, string User)>();
         if (!string.IsNullOrWhiteSpace(domain))
@@ -74,10 +78,10 @@ public static class CredentialService
             if (ok)
             {
                 CloseHandle(token);
-                return (true, $"验证通过：{d}\\{u}");
+                return (true, L.Fmt("cred_validate_ok", d + "\\" + u));
             }
         }
-        return (false, "Windows 登录验证失败：请填写登录密码（不是 Hello PIN），并检查账户名");
+        return (false, L.Get("cred_err_validate"));
     }
 
     private const int LOGON32_LOGON_UNLOCK = 7;

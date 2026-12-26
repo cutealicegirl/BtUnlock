@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>6.2.4</Version>
+    <Version>7.0.0</Version>
     <!-- 仅保留 .NET 运行时英文卫星资源；界面中英日三语由 Localization.cs 字典提供，不依赖 satellite 程序集 -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Company>BtUnlock</Company>
@@ -22,6 +22,10 @@
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Core\PresenceStateMachine.cs" />
     <Compile Include="..\BtUnlock.Core\ReconnectTextDebouncer.cs" Link="Core\ReconnectTextDebouncer.cs" />
     <Compile Include="..\BtUnlock.Core\DetectionStats.cs" Link="Core\DetectionStats.cs" />
+    <Compile Include="..\BtUnlock.Core\ConfigChangeDetector.cs" Link="Core\ConfigChangeDetector.cs" />
+    <Compile Include="..\BtUnlock.Core\SessionLockCache.cs" Link="Core\SessionLockCache.cs" />
+    <Compile Include="..\BtUnlock.Core\PollingIntervalPolicy.cs" Link="Core\PollingIntervalPolicy.cs" />
+    <Compile Include="..\BtUnlock.Core\ImageDecodePolicy.cs" Link="Core\ImageDecodePolicy.cs" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
