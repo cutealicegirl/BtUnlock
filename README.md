@@ -39,9 +39,9 @@ Android 可在手机与 Windows 间连接一次「蓝牙网络共享 (PAN)」，
 | 没有自动锁屏 | 确认「授权设备离开后自动锁屏」和「蓝牙检测」两个开关均为开启 |
 | 换设备 / 卸载 | 「授权设备」取消旧设备授权；「彻底卸载蓝牙锁」清除服务、组件、密码、授权列表与程序文件 |
 
-安装包会自动检测安装状态：未安装→直接全新安装（不显示安装方式提示）；已安装→修复安装、卸载后重装（先显示卸载说明并同步清除旧版与全部数据，再进入安装向导）或仅卸载（全程卸载文案，完成后直接退出）。不再提供安装目录选择页，统一安装到 `$PROGRAMFILES64\BtUnlock`，若注册表指向旧的自定义目录会先完整清理再覆盖安装，避免双份安装；数据目录统一为 `C:\ProgramData\BtUnlock`，仅 `SYSTEM` 与 `Administrators` 可访问。安装包文件名、安装向导各页面与程序界面均显示当前版本 v7.0.1，结束页附项目 GitHub 地址。
+安装包会自动检测安装状态：未安装→直接全新安装（不显示安装方式提示）；已安装→修复安装、卸载后重装（先显示卸载说明并同步清除旧版与全部数据，再进入安装向导）或仅卸载（全程卸载文案，完成后直接退出）。不再提供安装目录选择页，统一安装到 `$PROGRAMFILES64\BtUnlock`，若注册表指向旧的自定义目录会先完整清理再覆盖安装，避免双份安装；数据目录统一为 `C:\ProgramData\BtUnlock`，仅 `SYSTEM` 与 `Administrators` 可访问。安装包文件名、安装向导各页面与程序界面均显示当前版本 v7.0.2，结束页附项目 GitHub 地址。
 
-**运行时要求（v7.0.1 起）**：客户端与后台代理改为 .NET 10 **框架依赖发布**，需系统已安装 .NET 10 桌面运行时（x64）。安装向导在改动系统或删除旧版**之前**检测该运行时；若缺失，会用通俗语言说明并征求同意，同意后从微软官方地址下载安装并校验微软 Authenticode 数字签名；用户取消、无网络、下载/签名校验/安装失败时立即中止安装，现有版本保持不变，静默安装返回非零错误码。升级时先停止旧服务与程序、清除旧版自带的全部运行时文件，再复制新文件，并保留配置与授权设备。**卸载不会移除系统 .NET 运行时**。安装与卸载对话框采用与主界面一致的浅色绿主题、品牌图标与实时卸载进度条。程序内置 12 套全局主题（00「阿布 · 原初青锁」经典原生挂锁 + 11 位蓝牙娘，默认 05 号「霓可 · 夜紫霓虹」），每位角色均有专属名字，11 位蓝牙娘各有单人全身插画背景，可在「外观与语言 → 主题与角色」中一键切换，配色、字体、背景、窗口 / 任务栏 / 桌面快捷方式 / 托盘 / 锁屏解锁界面图标全部即时同步。
+**运行时要求（v7.0.0 起）**：客户端与后台代理改为 .NET 10 **框架依赖发布**，需系统已安装 .NET 10 桌面运行时（x64）。安装向导在改动系统或删除旧版**之前**检测该运行时；若缺失，会用通俗语言说明并征求同意，同意后从微软官方地址下载安装并校验微软 Authenticode 数字签名；用户取消、无网络、下载/签名校验/安装失败时立即中止安装，现有版本保持不变，静默安装返回非零错误码。升级时先停止旧服务与程序、清除旧版自带的全部运行时文件，再复制新文件，并保留配置与授权设备。**卸载不会移除系统 .NET 运行时**。安装与卸载对话框采用与主界面一致的浅色绿主题、品牌图标与实时卸载进度条。程序内置 12 套全局主题（00「阿布 · 原初青锁」经典原生挂锁 + 11 位蓝牙娘，默认 05 号「霓可 · 夜紫霓虹」），每位角色均有专属名字，11 位蓝牙娘各有单人全身插画背景，可在「外观与语言 → 主题与角色」中一键切换，配色、字体、背景、窗口 / 任务栏 / 桌面快捷方式 / 托盘 / 锁屏解锁界面图标全部即时同步。
 
 ---
 
@@ -49,7 +49,7 @@ Android 可在手机与 Windows 间连接一次「蓝牙网络共享 (PAN)」，
 
 **BtUnlock** lets a paired phone or wearable unlock Windows without any phone app. When a trusted device is nearby, the lock screen shows a persistent **BtUnlock** tile; left-click, press **Enter** or **Space** to submit unlock. When the device moves away or turns off Bluetooth, the PC auto-locks in ~5–10 seconds. A SYSTEM background service handles detection, so the settings window does not need to stay open.
 
-**Quick start:** pair the device in Windows Bluetooth settings → authorize it in **Trusted Devices** → save your Windows sign-in password (not a Hello PIN) in **Unlock Setup** → press `Win+L` and click **Unlock**. From v7.0.1 the app is published framework-dependent and requires the Microsoft .NET 10 Desktop Runtime (x64); the installer checks for it before changing the system and can download it from Microsoft with Authenticode signature verification (uninstall never removes the runtime).
+**Quick start:** pair the device in Windows Bluetooth settings → authorize it in **Trusted Devices** → save your Windows sign-in password (not a Hello PIN) in **Unlock Setup** → press `Win+L` and click **Unlock**. From v7.0.0 the app is published framework-dependent and requires the Microsoft .NET 10 Desktop Runtime (x64); the installer checks for it before changing the system and can download it from Microsoft with Authenticode signature verification (uninstall never removes the runtime).
 
 **Highlights:** click-to-unlock only (no injected input), auto-lock with pre-lock recheck, requires a paired and actually connected trusted device (BLE advertisements only trigger a recheck), SYSTEM/Administrators-only data directory, dedicated `BtUnlockAgent` as the sole detection authority, last & average detection time on the Status page (excluding the wait for your click), zh/en/ja languages, 12 switchable themes (00 Aobu · Verdigris Classic + 11 Bluetooth Girls with names, full-body anime backgrounds and synchronized window/taskbar/shortcut/tray/lock-screen icons, default No.05 Niko · Violet Neon), custom background color/image with opacity, default Windows lock-screen wallpaper preserved.
 
@@ -61,6 +61,7 @@ Android 可在手机与 Windows 间连接一次「蓝牙网络共享 (PAN)」，
 
 - 结构：`src/BtUnlock.App`（WPF 客户端与检测逻辑）、`src/BtUnlock.BootAgent`（SYSTEM 后台服务）、`src/BtUnlock.CredentialProvider`（C++ COM 凭据提供程序）、`installer`（NSIS 安装包）。
 - 构建：`scripts\build-app.cmd` → `scripts\build-cp.cmd` → `scripts\build-installer.cmd`（.NET 10 SDK + C++ 桌面工具或便携 Zig + NSIS 3）；纯在场状态机单元测试：`dotnet test tests\BtUnlock.Core.Tests\BtUnlock.Core.Tests.csproj`。
+- **7.0.2 更新**：「当前状态」离场预警改为读取后台代理写入的权威状态（state.json 的 DepartureWarning），不再由客户端用本地蓝牙观测独立推断，消除界面显示「手机已离开，马上锁屏」而后台未进入 5+4 秒锁定倒计时、没有真正锁屏的分叉。解锁条件、5+4 秒锁屏时序与安全闸门均未改动。
 - **7.0.1 更新**：「当前状态」在自动解锁尚未激活时，主提示词合并显示「设备连接状态 + 请完成设置激活功能」（中 / 英 / 日三语同步），并隐藏重复「自动解锁：还需完成设置…」角标，具体缺项只在下方「完整功能设置清单」展示；修复运行时签名校验脚本在中文 Windows 下的编码问题（UTF-8 BOM + CRLF）。未改动解锁条件、5+4 秒锁屏时序与安全闸门。
 - **7.0.0 更新**：① 客户端与后台代理改为 .NET 10 框架依赖发布（`--self-contained false`），安装前检测 x64 桌面运行时，缺失时经用户同意从微软官方下载并校验数字签名，取消/断网/校验失败即中止且保留现有版本，静默安装返回非零错误码；升级先停止服务与程序并清除旧版自带运行时文件，保留配置与授权设备；卸载不移除 .NET 运行时。② 中/英/日三语文案全面口语化，先说现状再说该做什么、一条提示只讲一个原因，界面不再出现 ACL / COM / 凭据提供程序 / 错误码（技术细节仅写日志）；「提交解锁」改「解锁」，「离场」改口语；四个服务中写死的中文全部迁入本地化字典（三语各 271 键）；统一正文字号阶梯（正文 ≥12、说明 ≥11.5、角标 ≥11）。③ 资源优化：WTS 会话状态 1 秒缓存与会话列表 3 秒缓存替代每轮枚举进程；`config.json` / `state.json` 仅在时间戳或长度变化时重新解析、同一轮只读一次；在场稳定 3 秒后降低轮询频率，锁屏与离场 5+4 秒阶段保持原速；头像/背景图片单例与按显示尺寸解码、窗口隐藏释放图片并停止界面定时器、头像 PNG 近无损压缩 80.3%；后台服务关闭并发 GC；实测 Win32 托盘气泡比 WinForms 节省约 7.2 MB 工作集后改用 Win32 实现；WPF 不启用裁剪。解锁条件、5+4 秒锁屏时序与安全闸门均未放宽或改动。
 - **6.2.4 更新**：全面消除运行中界面与锁屏解锁界面的重复提示文案：当前状态页在检测关闭/电脑蓝牙未开启时由顶部横幅统一说明，状态卡与设置清单不再复述同一原因与缺项；复选框标签与悬浮说明分工、设置清单动词化、数量只在结论中显示一次；安装摘要不再逐项重复明细；使用说明合并重复安全提醒；桌面气泡改用独立口语化文案。锁屏界面：标题与状态行分职，验证失败冷却期间显示一致语义，并在授权设备重新连上瞬间清除旧的失败冷却与否定提示，避免「等待设备靠近 / 验证失败」滞留掩盖已可提交解锁的状态（中/英/日三语同步）。未改动检测、锁屏判定、ACL 等其他功能。

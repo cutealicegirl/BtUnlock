@@ -438,12 +438,19 @@ public sealed class BluetoothMonitor : IDisposable
         bool changed = _state != PresenceState.Unknown;
         _state = PresenceState.Unknown;
         if (_isAuthority)
+        {
+            if (_agentState.DepartureWarning)
+            {
+                _agentState.DepartureWarning = false;
+                AgentStateStore.Save(_agentState);
+            }
             PresenceStore.Write(new PresenceSnapshot
             {
                 Mac = "", Name = "", State = "Unknown",
                 Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 AutoSubmit = false, Enabled = false, RadioOk = false, Connected = false, SignalAt = 0
             });
+        }
         if (changed)
         {
             DevicesUpdated?.Invoke();
@@ -703,7 +710,19 @@ public sealed class BluetoothMonitor : IDisposable
         bool showReconnect = _uiDebouncer.Step(rawReconnect, now);
         _uiReconnectAttempts = showReconnect ? Math.Max(_uiReconnectAttempts, bgAttempts) : 0;
 
-        _uiDepartureWarning = result.DepartureWarning && auth.Count > 0;
+        // 离场预警以 SYSTEM 后台代理的权威状态为准：客户端只读 state.json 展示，
+        // 避免本地蓝牙观测与代理分叉时界面显示「马上锁屏」而后台实际并未进入锁定倒计时。
+        if (_isAuthority)
+        {
+            bool agentWarning = result.DepartureWarning && auth.Count > 0;
+            if (_agentState.DepartureWarning != agentWarning)
+            {
+                _agentState.DepartureWarning = agentWarning;
+                AgentStateStore.Save(_agentState);
+            }
+            _uiDepartureWarning = agentWarning;
+        }
+        else _uiDepartureWarning = uiState.DepartureWarning && auth.Count > 0;
         // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏、桌面离场气泡与主动重连
         if (_isAuthority)
         {
