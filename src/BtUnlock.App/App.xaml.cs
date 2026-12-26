@@ -8,7 +8,7 @@ namespace BtUnlock;
 public partial class App : System.Windows.Application
 {
     /// <summary>与安装包、程序集版本保持一致的显示版本号。</summary>
-    public const string Version = "7.0.6";
+    public const string Version = "7.0.7";
 
     // 延迟到 OnStartup 收紧数据目录 ACL 后再加载配置，避免读到旧 ACL 下的损坏状态
     private static AppConfig? _config;
@@ -108,6 +108,8 @@ public partial class App : System.Windows.Application
         });
 
         Monitor.Start();
+        // 预热共享安装状态缓存，避免托盘 500ms 状态同步首次触发 schtasks 子进程造成界面卡顿
+        _ = Task.Run(() => InstallationService.GetInstallStateCached(force: true));
         Tray = new TrayIconService(Monitor, ShowMainWindow, () =>
         {
             Monitor.Dispose();

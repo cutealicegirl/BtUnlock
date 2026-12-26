@@ -705,7 +705,8 @@ public sealed class BluetoothMonitor : IDisposable
         {
             var msg = _state switch
             {
-                PresenceState.Present => L.Fmt("log_present", L.Get("app_name")),
+                // 「可解锁」只在锁屏 / 登录界面生效，桌面侧统一记为「可锁定」
+                PresenceState.Present => L.Fmt(tick.WorkstationLocked ? "log_present" : "log_present_lockable", L.Get("app_name")),
                 PresenceState.Absent => auth.Count == 0 ? L.Get("log_no_auth") : L.Get("log_absent"),
                 _ => L.Get("status_paused")
             };

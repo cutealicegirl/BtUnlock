@@ -25,6 +25,32 @@ public static class InstallationService
     public const string BootTaskName = "BtUnlockBootMonitor";
     public const string CpClsid = "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}";
 
+    // 托盘与桌面状态卡片共用同一份安装/服务状态缓存，保证两者「就绪」判定完全一致，
+    // 同时避免每 500ms 状态刷新反复调用 schtasks / 注册表查询。
+    private static readonly object StateCacheLock = new();
+    private static InstallState? _stateCache;
+
+    /// <summary>
+    /// 安装状态缓存读取：非 force 时永不执行 schtasks 子进程，直接返回最近一次后台刷新结果，
+    /// 保证 500ms 托盘 / 界面状态同步绝不卡顿；后台每 30 秒或组件变更后以 force=true 刷新。
+    /// </summary>
+    public static InstallState GetInstallStateCached(bool force = false)
+    {
+        if (!force)
+        {
+            lock (StateCacheLock)
+                if (_stateCache != null) return _stateCache;
+        }
+        var state = GetInstallState();
+        lock (StateCacheLock) _stateCache = state;
+        return state;
+    }
+
+    public static void InvalidateInstallStateCache()
+    {
+        lock (StateCacheLock) _stateCache = null;
+    }
+
     private const string BootMonitorXml = """
         <?xml version="1.0" encoding="UTF-16"?>
         <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -124,6 +150,7 @@ public static class InstallationService
             $@"add ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /ve /t REG_SZ /d ""BtUnlock"" /f", 8000);
         if (cp.ExitCode != 0) { App.Log.Technical("CP provider reg failed: " + cp.Error); return (false, L.Get("inst_err_cp_reg")); }
 
+        InvalidateInstallStateCache();
         return (true, L.Get("inst_ok_cp_installed"));
     }
 
@@ -134,6 +161,7 @@ public static class InstallationService
         RunCmd("reg",
             $@"delete ""HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{CpClsid}"" /f", 8000);
         try { if (File.Exists(AppConfig.CpDllPath)) File.Delete(AppConfig.CpDllPath); } catch { }
+        InvalidateInstallStateCache();
         return (true, L.Get("inst_ok_cp_removed"));
     }
 
@@ -184,6 +212,7 @@ public static class InstallationService
         else messages.Add("✘ " + L.Get("inst_msg_cp_missing"));
         var h = LockScreenHintService.Restore();
         if (!h.Ok) messages.Add("⚠ " + h.Message);
+        InvalidateInstallStateCache();
         return (true, string.Join("\n", messages));
     }
 
@@ -225,6 +254,7 @@ public static class InstallationService
             var r = RunCmd("schtasks", $"/Create /TN \"{BootTaskName}\" /XML \"{xmlPath}\" /F", 10000);
             if (r.ExitCode != 0) { App.Log.Technical("schtasks create failed: " + r.Error); return (false, L.Get("inst_err_bg")); }
             RunCmd("schtasks", $"/Run /TN \"{BootTaskName}\"", 8000);
+            InvalidateInstallStateCache();
             return (true, L.Get("inst_ok_bg"));
         }
         catch (Exception ex) { App.Log.Technical("EnsureBootMonitor failed: " + ex.Message); return (false, L.Get("inst_err_bg")); }
@@ -243,6 +273,7 @@ public static class InstallationService
             }
         }
         catch { }
+        InvalidateInstallStateCache();
         return (true, L.Get("inst_ok_bg_stopped"));
     }
 
@@ -373,6 +404,7 @@ public static class InstallationService
 
         var uninstaller = Path.Combine(AppConfig.InstallDir, "uninstall.exe");
         if (!File.Exists(uninstaller)) RemoveProgramFiles();
+        InvalidateInstallStateCache();
         return (true, string.Join("\n", messages));
     }
 
