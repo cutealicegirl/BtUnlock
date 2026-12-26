@@ -1,4 +1,4 @@
-param([Parameter(Mandatory = $true)][string]$Path)
+﻿param([Parameter(Mandatory = $true)][string]$Path)
 
 # 仅用于安装向导核验微软官方 .NET 运行时安装包的 Authenticode 数字签名。
 # 返回 0 表示签名有效且由 Microsoft Corporation 签发并具备代码签名用途；其他值均为失败。
