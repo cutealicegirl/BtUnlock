@@ -195,6 +195,27 @@ public class DetectionStatsTests
     }
 
     [Fact]
+    public void MarkDeviceDetected_UsesDetectingRoundStart_ExcludesDepartureWait()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000); // 离场占位起点
+        // 离场 37.5 秒后才开始新一轮检测，该轮耗时 1.5 秒发现设备
+        s.MarkDeviceDetected(40_000, 38_500);
+        Assert.Equal(38_500, s.StartTickMs);
+        Assert.Equal(1.5, s.DetectionPhaseSeconds, 3);
+        s.MarkUnlockableSnapshot(40_400);
+        Assert.Equal(1.9, s.LiveSeconds(60_000), 3); // 终点冻结，停留时间不计
+        Assert.True(s.Complete());
+        Assert.Equal(1.9, s.LastSeconds, 3);
+
+        // 非法检测轮起点（晚于发现时刻）不得覆盖起点
+        s.Start(100_000);
+        s.MarkDeviceDetected(101_000, 102_000);
+        Assert.False(s.DeviceDetected);
+        Assert.Equal(100_000, s.StartTickMs);
+    }
+
+    [Fact]
     public void Complete_RequiresFullDepartureReconnectConfirmChain()
     {
         var s = new DetectionStats();

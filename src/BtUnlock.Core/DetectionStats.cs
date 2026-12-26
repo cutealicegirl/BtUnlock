@@ -1,10 +1,11 @@
 namespace BtUnlock.Core;
 
 /// <summary>
-/// 历时检测耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
-/// 统计口径是「离场 → 检测到重新连接上 → 确认可解锁状态」这一不可中断的原子时间段：
-/// 起点为授权设备离场（Present → Absent），中点为重新检测到设备连接，终点为最后一次确认满足
-/// CP 放行条件（可解锁状态）的瞬间；提交解锁前停留在可解锁界面的时间一律不计入。
+/// 检测用时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
+/// 统计口径是「检测到设备的那一轮检测开始 → 检测到设备 → 确认可解锁状态」这一不可中断的原子时间段：
+/// 离场（Present → Absent）只用于开启待确认段，离场后到成功检测开始的等待时间一律不计入；
+/// 起点为检测到设备那一轮轮询/扫描的开始时刻，终点为最后一次确认满足 CP 放行条件（可解锁状态）的瞬间，
+/// 提交解锁前停留在可解锁界面的时间同样不计入。
 /// 只有「每次提交解锁前最后一次」完整原子过程才会计入平均值；中途任何异常
 /// （设备再次离场、链路丢失、放行失效、检测抛异常）都会废弃此前累计的起点与分段。
 /// 桌面常驻阶段既不置为「可解锁」，也不启动/重启/完成原子计时。
@@ -21,15 +22,15 @@ public sealed class DetectionStats
     private long _unlockableTickMs;
     private bool _running;
 
-    /// <summary>最近一次有效历时检测耗时（秒）；无样本时为 -1。仅用于兼容历史状态与日志。</summary>
+    /// <summary>最近一次有效检测用时（秒）；无样本时为 -1。仅用于兼容历史状态与日志。</summary>
     public double LastSeconds { get; private set; } = -1;
 
     public IReadOnlyList<double> Samples => _samples;
 
-    /// <summary>历史平均历时检测耗时（秒）；无样本时为 -1。</summary>
+    /// <summary>历史平均检测用时（秒）；无样本时为 -1。</summary>
     public double AverageSeconds => _samples.Count == 0 ? -1 : _samples.Average();
 
-    /// <summary>是否存在进行中的「离场 → 重连 → 可解锁」原子段。</summary>
+    /// <summary>是否存在进行中的「离场待确认 → 检测 → 可解锁」原子段。</summary>
     public bool Running => _running;
 
     /// <summary>离场后是否已检测到重新连接上。</summary>
@@ -44,7 +45,7 @@ public sealed class DetectionStats
     /// <summary>最后一次确认可解锁的单调时刻（毫秒）；0 表示本原子段尚未确认可解锁。</summary>
     public long UnlockableTickMs => _unlockableTickMs;
 
-    /// <summary>当前原子段起点的单调时刻（毫秒，离场时刻）。</summary>
+    /// <summary>当前原子段有效起点的单调时刻（毫秒；检测到设备前为离场时刻，检测到设备后覆盖为该轮检测开始时刻）。</summary>
     public long StartTickMs => _startTickMs;
 
     /// <summary>检测到重新连接上的单调时刻（毫秒）；0 表示尚未检测到。</summary>
@@ -54,7 +55,7 @@ public sealed class DetectionStats
     public DetectionSampleDiscardReason LastDiscardReason { get; private set; } =
         DetectionSampleDiscardReason.NotRunning;
 
-    /// <summary>以离场时刻为起点开启一次原子段（桌面与锁屏阶段均可能触发）。</summary>
+    /// <summary>离场边沿：开启一次待确认原子段，临时以离场时刻占位；检测到设备时将由该轮检测开始时刻覆盖。</summary>
     public void Start(long nowTickMs)
     {
         _startTickMs = nowTickMs;
@@ -63,10 +64,20 @@ public sealed class DetectionStats
         _running = true;
     }
 
-    /// <summary>记录离场后检测到重新连接上的时刻，用于拆分为「重连」与「确认可解锁」两段。</summary>
-    public void MarkDeviceDetected(long nowTickMs)
+    /// <summary>
+    /// 记录检测到设备那一轮检测的开始与发现时刻：把起点覆盖为该轮检测开始时刻，
+    /// 从而剔除离场后到该轮检测开始前的全部等待时间。
+    /// roundStartTickMs 为 0 时按发现时刻起算（兼容未提供轮询起点的调用）。
+    /// </summary>
+    public void MarkDeviceDetected(long nowTickMs, long roundStartTickMs = 0)
     {
         if (!_running || _deviceTickMs != 0 || nowTickMs < _startTickMs) return;
+        if (roundStartTickMs > 0)
+        {
+            if (nowTickMs < roundStartTickMs) return;
+            // 用发现设备那轮检测的开始时刻覆盖离场占位起点
+            _startTickMs = roundStartTickMs;
+        }
         _deviceTickMs = nowTickMs;
     }
 
@@ -78,7 +89,7 @@ public sealed class DetectionStats
     }
 
     /// <summary>
-    /// 原子段异常中止后的复位入口：从当前时刻重新以离场为起点起算，清空重连/确认锚点，
+    /// 原子段异常中止后的复位入口：从当前时刻重新以离场占位起点起算，清空重连/确认锚点，
     /// 保持计时运行且不写样本。重启前的中间耗时一律不计入统计。
     /// </summary>
     public void Restart(long nowTickMs)
@@ -105,7 +116,7 @@ public sealed class DetectionStats
 
     public void Stop() => _running = false;
 
-    /// <summary>实时历时耗时（秒）：确认可解锁后立即冻结在该终点，停留时间不继续累加。</summary>
+    /// <summary>实时检测用时（秒）：确认可解锁后立即冻结在该终点，停留时间不继续累加。</summary>
     public double LiveSeconds(long nowTickMs)
     {
         if (!_running) return 0;
@@ -115,16 +126,16 @@ public sealed class DetectionStats
         return Math.Min(sec, MaxSampleSeconds);
     }
 
-    /// <summary>从离场到检测到重新连接上的耗时（秒）；尚未检测到时为 0。</summary>
+    /// <summary>检测到设备的那一轮检测本身耗时（秒）；尚未检测到设备时为 0。</summary>
     public double DetectionPhaseSeconds => _deviceTickMs == 0 ? 0 : Math.Max(0, (_deviceTickMs - _startTickMs) / 1000.0);
 
-    /// <summary>从检测到重新连接上到确认可解锁的耗时（秒）；尚未检测到重连时为 0。</summary>
+    /// <summary>从检测到设备到确认可解锁的耗时（秒）；尚未检测到设备时为 0。</summary>
     public double RecognitionPhaseSeconds(long nowTickMs) =>
         _deviceTickMs == 0 ? 0 : Math.Max(0, ((_unlockableTickMs != 0 ? _unlockableTickMs : nowTickMs) - _deviceTickMs) / 1000.0);
 
     /// <summary>
-    /// 完成一次历时检测并记录样本：要求「离场 → 检测到重新连接上 → 确认可解锁」三段齐全，
-    /// 终点严格是最后一次确认可解锁的瞬间，提交前的停留时间不参与计算；
+    /// 完成一次检测并记录样本：要求「检测到设备的那轮检测开始 → 检测到设备 → 确认可解锁」齐全，
+    /// 起点已剔除离场等待时间，终点严格是最后一次确认可解锁的瞬间，提交前的停留时间不参与计算；
     /// 未完成链条或超过上限一律丢弃。
     /// </summary>
     public bool Complete()

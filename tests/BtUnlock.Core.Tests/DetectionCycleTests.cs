@@ -62,7 +62,7 @@ public class DetectionCycleTests
         cycle.OnPoll(false, true, false, false, stateWasPresent: true, stateIsAbsent: true,
             hardLinkLost: true, departureWarningStarted: true);
 
-    /// <summary>完整链路：桌面离场 → 自动锁屏 → 靠近重连 → 确认可解锁 → 停留 → 提交解锁。</summary>
+    /// <summary>完整链路：桌面离场 → 自动锁屏 → 检测到设备的那轮检测 → 确认可解锁 → 停留 → 提交解锁。</summary>
     [Fact]
     public void Departure_Reconnect_ConfirmUnlockable_SubmitUnlock_RecordsElapsedAndUnlockTime()
     {
@@ -72,26 +72,62 @@ public class DetectionCycleTests
         clock.Advance(9);
         cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面");
         clock.Advance(3);
-        cycle.OnPoll(true, true, true, false, false, false, false, false); // 检测到重新连接
+        long roundStart = clock.Tick;                    // T12 本轮检测开始
+        clock.Advance(1.5);
+        cycle.OnPoll(true, true, true, false, false, false, false, false, roundStart); // 本轮检测到重新连接
         clock.Advance(0.5);
         var confirm = cycle.OnPoll(true, true, false, true, true, false, false, false); // 确认可解锁
         Assert.True(confirm.JustUnlockable);
         Assert.True(state.LockScreenUnlockable);
-        Assert.Equal(12.5, state.DetectionLiveSeconds, 3);
+        Assert.Equal(2.0, state.DetectionLiveSeconds, 3);
 
         clock.Advance(4); // 可解锁界面停留不计入
-        Assert.Equal(12.5, state.DetectionLiveSeconds, 3);
+        Assert.Equal(2.0, state.DetectionLiveSeconds, 3);
         long submitUnixMs = clock.UnixMs;
         Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
 
         Assert.Single(logs);
         Assert.True(logs[0].Accepted);
-        Assert.Equal(12.5, logs[0].Seconds, 3);
-        Assert.Contains("离场→重连 12.0 + 重连→可解锁 0.5", logs[0].Format());
-        Assert.Equal(12.5, state.DetectionDurations.Single(), 3);
+        Assert.Equal(2.0, logs[0].Seconds, 3);
+        Assert.Contains("本次检测 1.5 + 确认可解锁 0.5", logs[0].Format());
+        Assert.Equal(2.0, state.DetectionDurations.Single(), 3);
         Assert.Equal(submitUnixMs, state.LastUnlockUnixMs);
         Assert.Equal(0, state.DetectionStartUnixMs);
         Assert.False(state.LockScreenUnlockable);
+    }
+
+    /// <summary>离场等待与之前无效的检测轮都不计入用时，只从成功检测到设备那一轮检测开始起算。</summary>
+    [Fact]
+    public void DepartureWaitAndFailedRounds_Excluded_OnlyDetectingRoundStartCounts()
+    {
+        var (cycle, state, logs, clock) = Create();
+        Depart(cycle);
+        clock.Advance(28);
+        cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面");
+        // 之前多轮检测均未发现设备，不得把等待时间计入
+        for (int i = 0; i < 4; i++)
+        {
+            long failedStart = clock.Tick;
+            clock.Advance(0.25);
+            cycle.OnPoll(true, true, false, false, false, false, false, false, failedStart);
+            clock.Advance(4);
+        }
+        long successfulStart = clock.Tick;
+        clock.Advance(2.3);
+        cycle.OnPoll(true, true, true, false, false, false, false, false, successfulStart);
+        clock.Advance(0.4);
+        cycle.OnPoll(true, true, false, true, true, false, false, false);
+        clock.Advance(6);
+        Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
+
+        Assert.Single(logs);
+        Assert.True(logs[0].Accepted);
+        Assert.Equal(2.7, logs[0].Seconds, 3);
+        Assert.Contains("本次检测 2.3 + 确认可解锁 0.4", logs[0].Format());
+        Assert.Equal(2.7, state.DetectionDurations.Single(), 3);
+        var client = state.Reload();
+        Assert.Equal(2.7, client.DetectionDurations.Single(), 3);
+        Assert.NotEmpty(DetectionCycleDisplay.FormatUnlockTime(client.LastUnlockUnixMs));
     }
 
     /// <summary>宽限期内仍可解锁时物理链路断开：绝不重启计时，已记录终点保持不变。</summary>

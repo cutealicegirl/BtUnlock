@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BtUnlock.WtsProbe</AssemblyName>
     <RootNamespace>BtUnlock.WtsProbe</RootNamespace>
-    <Version>7.4.0</Version>
+    <Version>7.4.1</Version>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Company>BtUnlock</Company>
     <Product>BtUnlock WTS 会话状态只读诊断</Product>
