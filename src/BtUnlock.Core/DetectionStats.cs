@@ -2,8 +2,11 @@ namespace BtUnlock.Core;
 
 /// <summary>
 /// 识别耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
-/// 统计口径：锁定后进入锁屏界面，或开机后进入锁屏界面 → 开始检测 → 检测到授权设备
+/// 统计口径是一次不可中断的原子过程：锁定后进入锁屏界面（或异常后重启）→ 开始检测 → 检测到授权设备
 /// → 将放行快照置为可通过鼠标/键盘提交解锁为止的总耗时。
+/// 原子过程中一旦出现任何异常（设备突然下线/不在场、链路丢失、放行失效、检测抛异常），
+/// 已累计的起点与分段全部作废，必须从当前时刻重新起算一次完整原子过程，不写样本；
+/// 最终计入「上次 / 平均」的是点击提交进入桌面前最后一次完整原子过程的耗时。
 /// 终点必须覆盖 CP worker 的 400ms 复检周期，避免同轮轮询写出快照即记为 0 秒。
 /// 仅后台权威代理计时并写入 state.json，客户端只读展示，避免两套时钟造成数值不更新或错误。
 /// </summary>
@@ -31,6 +34,12 @@ public sealed class DetectionStats
 
     /// <summary>是否存在进行中的锁屏识别周期。</summary>
     public bool Running => _running;
+
+    /// <summary>本次原子过程是否已记录到一手授权设备证据。</summary>
+    public bool DeviceDetected => _deviceTickMs != 0;
+
+    /// <summary>本次锁屏内原子过程因异常重起的次数（不含首次 Start）。</summary>
+    public int RestartCount { get; private set; }
 
     /// <summary>是否已经写出满足 CP 放行条件的快照；写出后需再等一个 CP 复检周期才到达计时终点。</summary>
     public bool UnlockableSnapshotWritten => _unlockableTickMs != 0;
@@ -63,6 +72,19 @@ public sealed class DetectionStats
 
     /// <summary>放行快照失效：取消尚未完成的 CP 确认窗口，待下次放行重新起算。</summary>
     public void ResetUnlockableSnapshot() => _unlockableTickMs = 0;
+
+    /// <summary>
+    /// 原子过程异常中止后的唯一复位入口：从当前时刻重新起算，清空起点、检测/识别分段与放行锚点，
+    /// 保持计时运行且不写样本。重启前的中间耗时一律不计入统计。
+    /// </summary>
+    public void Restart(long nowTickMs)
+    {
+        _startTickMs = nowTickMs;
+        _deviceTickMs = 0;
+        _unlockableTickMs = 0;
+        _running = true;
+        RestartCount++;
+    }
 
     /// <summary>CP 复检周期已过，锁屏界面此刻必然可提交解锁。</summary>
     public bool IsCpReady(long nowTickMs) =>
@@ -146,6 +168,25 @@ public static class UnlockablePresence
         if (signalAtUnixSec <= 0) return false;
         long age = nowUnixSec - signalAtUnixSec;
         return age >= -30 && age <= maxSignalAgeSec;
+    }
+}
+
+/// <summary>
+/// 原子检测过程的异常边沿判定（纯逻辑）：设备突然下线/不在场、实测链路断开、
+/// 离场预警起始或放行条件由有效转为失效时，必须废弃已有起点并重起整个原子过程。
+/// 仅判定「边沿」，设备自锁屏起一直不在场的等待阶段不会反复重置起点。
+/// </summary>
+public static class DetectionAnomaly
+{
+    public static bool ShouldRestart(
+        bool cycleRelevant,
+        bool wasUnlockable, bool unlockable,
+        bool stateWasPresent, bool stateIsAbsent,
+        bool hardLinkLost, bool departureWarningStarted)
+    {
+        if (!cycleRelevant) return false;
+        if (wasUnlockable && !unlockable) return true;
+        return (stateWasPresent && stateIsAbsent) || hardLinkLost || departureWarningStarted;
     }
 }
 

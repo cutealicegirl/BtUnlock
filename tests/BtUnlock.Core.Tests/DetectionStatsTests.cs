@@ -218,6 +218,90 @@ public class DetectionStatsTests
     }
 
     [Fact]
+    public void Restart_AtomicProcessDiscardsPartialProgressAndMeasuresOnlyFinalCycle()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000);
+        s.MarkDeviceDetected(2_000);
+        s.MarkUnlockableSnapshot(2_500);
+        Assert.True(s.DeviceDetected);
+        Assert.True(s.UnlockableSnapshotWritten);
+        Assert.Equal(1.5, s.LiveSeconds(2_500), 3);
+
+        // 设备中途下线：整个原子过程作废，从当前时刻重新起算，不写样本
+        s.Restart(5_000);
+        Assert.Equal(1, s.RestartCount);
+        Assert.True(s.Running);
+        Assert.Equal(0, s.LiveSeconds(5_000), 3);
+        Assert.False(s.DeviceDetected);
+        Assert.Equal(0, s.DetectionPhaseSeconds, 3);
+        Assert.False(s.UnlockableSnapshotWritten);
+        Assert.Equal(0, s.CpReadyTickMs);
+        Assert.Equal(-1, s.LastSeconds);
+        Assert.Empty(s.Samples);
+        // 重启前时间戳的迟到标记不得污染新原子过程
+        s.MarkDeviceDetected(4_900);
+        s.MarkUnlockableSnapshot(4_900);
+        Assert.False(s.DeviceDetected);
+        Assert.False(s.UnlockableSnapshotWritten);
+
+        // 最后一次完整原子过程：5.0s 起算 → 6.0s 检测到 → 6.1s 放行 → 6.5s CP 可提交，计 1.5 秒
+        s.MarkDeviceDetected(6_000);
+        s.MarkUnlockableSnapshot(6_100);
+        Assert.True(s.Complete(6_500));
+        Assert.Equal(1.5, s.LastSeconds, 3);
+        Assert.Single(s.Samples);
+        Assert.False(s.Running);
+    }
+
+    [Fact]
+    public void Restart_AfterCompletedCycle_KeepsOldSampleUntilFinalCycleCompletes()
+    {
+        var s = new DetectionStats();
+        s.Start(1_000);
+        s.MarkDeviceDetected(1_200);
+        s.MarkUnlockableSnapshot(1_250);
+        Assert.True(s.Complete(1_650)); // 0.65 秒
+        Assert.Equal(0.65, s.LastSeconds, 3);
+
+        // 放行后设备离线：重起新的原子过程，但旧样本保持到新过程完成前不被清除
+        s.Restart(10_000);
+        Assert.Equal(1, s.RestartCount);
+        Assert.Equal(0.65, s.LastSeconds, 3);
+        Assert.Single(s.Samples);
+        Assert.Equal(0, s.LiveSeconds(10_000), 3);
+
+        // 新过程未完成就解锁：作废，不把 0.65 秒误换成新过程的中间值
+        s.Cancel();
+        Assert.Equal(0.65, s.LastSeconds, 3);
+
+        // 再次重起并完成：只记录最后一次原子过程的耗时
+        s.Restart(20_000);
+        s.MarkDeviceDetected(21_000);
+        s.MarkUnlockableSnapshot(21_050);
+        Assert.True(s.Complete(21_450)); // 1.45 秒
+        Assert.Equal(1.45, s.LastSeconds, 3);
+        Assert.Equal(2, s.Samples.Count);
+    }
+
+    [Fact]
+    public void DetectionAnomaly_RestartsOnlyOnHealthToFailureEdges()
+    {
+        // 锁屏起设备一直不在场：不放宽/不反复归零，等待阶段保留锁屏起点
+        Assert.False(DetectionAnomaly.ShouldRestart(true, false, false, false, false, false, false));
+        Assert.False(DetectionAnomaly.ShouldRestart(true, false, false, false, true, false, false));
+        // 设备突然下线：放行条件失效 / Present→Absent / 链路断开 / 离场预警起始
+        Assert.True(DetectionAnomaly.ShouldRestart(true, true, false, true, true, true, true));
+        Assert.True(DetectionAnomaly.ShouldRestart(true, false, false, true, true, false, false));
+        Assert.True(DetectionAnomaly.ShouldRestart(true, false, false, true, false, true, false));
+        Assert.True(DetectionAnomaly.ShouldRestart(true, false, false, true, false, false, true));
+        // 放行条件恢复有效的边沿不是异常
+        Assert.False(DetectionAnomaly.ShouldRestart(true, false, true, false, false, false, false));
+        // 无锁屏周期时无需重启
+        Assert.False(DetectionAnomaly.ShouldRestart(false, true, false, true, true, true, true));
+    }
+
+    [Fact]
     public void StatsSignature_ChangesImmediatelyOnNewSampleOrStart()
     {
         var empty = DetectionStatsView.Of(-1, Array.Empty<double>(), 0);
