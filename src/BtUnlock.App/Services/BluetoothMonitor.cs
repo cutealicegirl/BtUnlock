@@ -155,6 +155,26 @@ public sealed class BluetoothMonitor : IDisposable
     }
 
     /// <summary>
+    /// 原子检测过程异常中止（设备突然下线/不在场、链路丢失、放行条件失效、检测抛异常）：
+    /// 废弃本次已累计的起点与检测/识别分段，从当前时刻重新起算一次完整原子过程，不写样本。
+    /// 只有「点击提交进入桌面前最后一次」完整原子过程才会计入样本；state.json 的计时起点同步重启，
+    /// 客户端实时检测耗时立即归零重计。
+    /// </summary>
+    private void RestartDetectionCycle(string reason)
+    {
+        if (!_isAuthority || !_sessionLocked || _paused || !_radioAvailable) return;
+        var tick = Environment.TickCount64;
+        _stats.Restart(tick);
+        _lockCycleActive = true;
+        _lockCycleSampled = false;
+        _lastSnapshotUnlockable = false;
+        _agentState.DetectionStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        AgentStateStore.Save(_agentState);
+        _log.Debug("检测耗时原子过程已重启：" + reason);
+        StatsChanged?.Invoke();
+    }
+
+    /// <summary>
     /// 完成一次锁屏识别：终点是代理写出满足 CP 放行条件的快照的瞬间，
     /// 即使状态机 _state 在锁屏前后都保持 Present 也会准确采样。
     /// </summary>
@@ -352,6 +372,8 @@ public sealed class BluetoothMonitor : IDisposable
                 // 任何异常都按「拒绝解锁」处理：清空本地信号并写无效快照（仅代理写）
                 _log.Error("检测手机时出错：" + ex.Message);
                 InvalidatePresence(L.Get("status_detecting"));
+                // 异常打断原子过程：从当前时刻重新起算，异常前的中间耗时全部作废
+                if (_isAuthority) RestartDetectionCycle("检测过程出现异常");
             }
             if (Interlocked.CompareExchange(ref _forcePoll, 0, 1) == 1) continue;
             // 只在「在场且连续稳定 3 秒以上、链路实测连通、无离场预警与重连」时降频；
@@ -662,6 +684,7 @@ public sealed class BluetoothMonitor : IDisposable
         _activeMac = _state == PresenceState.Present
             ? DeviceKeyExt.AuthMacFormat(result.ActiveKey) : "";
         _activeRssi = result.ActiveRssi;
+        bool prevHardLinked = _lastHardLinked;
         _lastHardLinked = observations.Any(o => o.Connected);
         foreach (var dev in auth)
         {
@@ -713,6 +736,7 @@ public sealed class BluetoothMonitor : IDisposable
 
         // 离场预警以 SYSTEM 后台代理的权威状态为准：客户端只读 state.json 展示，
         // 避免本地蓝牙观测与代理分叉时界面显示「马上锁屏」而后台实际并未进入锁定倒计时。
+        bool prevDepartureWarning = _uiDepartureWarning;
         if (_isAuthority)
         {
             bool agentWarning = result.DepartureWarning && auth.Count > 0;
@@ -767,6 +791,19 @@ public sealed class BluetoothMonitor : IDisposable
             bool unlockable = UnlockablePresence.IsReady(
                 snapshot.State, snapshot.Mac, snapshot.Enabled, snapshot.RadioOk,
                 snapshot.Connected, snapshot.SignalAt, nowUnix, gate.RequireConnectedLink);
+            // 原子过程异常边沿：设备突然下线/不在场、实测链路断开、离场预警起始或放行条件失效，
+            // 一律废弃此前累计的起点与分段，从当前时刻重起一次完整原子过程（不写样本）。
+            // 自锁屏起设备就一直不在场的等待阶段不触发边沿，保留锁屏起点，避免反复归零。
+            bool anomaly = DetectionAnomaly.ShouldRestart(
+                cycleRelevant: _stats.Running || _lockCycleSampled,
+                wasUnlockable: _lastSnapshotUnlockable, unlockable,
+                stateWasPresent: prevState == PresenceState.Present,
+                stateIsAbsent: _state == PresenceState.Absent,
+                hardLinkLost: prevHardLinked && !_lastHardLinked,
+                departureWarningStarted: result.DepartureWarning && !prevDepartureWarning);
+            if (anomaly)
+                RestartDetectionCycle(_lastSnapshotUnlockable && !unlockable
+                    ? "设备下线/放行条件失效" : "设备不在场/链路丢失");
             bool justUnlockable = unlockable && !_lastSnapshotUnlockable;
             _lastSnapshotUnlockable = unlockable;
             if (justUnlockable)
@@ -777,7 +814,6 @@ public sealed class BluetoothMonitor : IDisposable
                     _stats.MarkUnlockableSnapshot(Environment.TickCount64);
             }
             else PresenceStore.Write(snapshot);
-            if (!unlockable && _stats.Running) _stats.ResetUnlockableSnapshot();
             if (unlockable && _lockCycleActive && _stats.Running &&
                 _stats.IsCpReady(Environment.TickCount64))
                 CompleteDetectionCycle("检测到设备并置为可解锁");
