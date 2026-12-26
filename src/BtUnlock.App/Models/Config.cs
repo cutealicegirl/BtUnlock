@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 9;
+    public const int CurrentSchemaVersion = 10;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -59,7 +59,8 @@ public sealed class AppConfig
     /// <summary>显示离场预警后到执行自动锁屏的倒计时秒数（2 秒）；9 秒内设备恢复即随时解除锁定指令。</summary>
     public int LockCountdownSec { get; set; } = 2;
     /// <summary>锁屏瞬间强制断开授权设备链路后，在锁屏界面停留多少秒才开始检测设备（默认 1 秒；不影响离场锁屏时序）。</summary>
-    public int LockScreenDetectDelaySec { get; set; } = 1;
+    /// <summary>保留字段以兼容旧配置；v7.4.0 起不再锁屏强制断连，锁屏后立即正常检测。</summary>
+    public int LockScreenDetectDelaySec { get; set; }
     /// <summary>SDP 探测成功的有效窗口（秒）。</summary>
     public int PokeFreshSec { get; set; } = 12;
     /// <summary>SDP 探测超时（毫秒），更短的超时让靠近后更快可解锁。</summary>
@@ -218,7 +219,7 @@ public sealed class AppConfig
                     {
                         cfg.SchemaVersion = CurrentSchemaVersion;
                         // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）；
-                        // schema 8 → 9 时把离场时序迁移为 7 秒确认 + 2 秒锁定（9 秒内恢复随时撤销），不触发密码重录
+                        // schema 8 → 9 迁移为 7 秒确认 + 2 秒锁定；schema 9 → 10 取消锁屏强制断连与 1 秒检测等待，不触发密码重录
                         cfg.Enabled = true;
                         // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
                         // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
@@ -231,7 +232,7 @@ public sealed class AppConfig
                         cfg.LinkGraceSec = 5;
                         cfg.DepartureWarningSec = 7;
                         cfg.LockCountdownSec = 2;
-                        cfg.LockScreenDetectDelaySec = 1;
+                        cfg.LockScreenDetectDelaySec = 0;
                         cfg.PokeFreshSec = 12;
                         cfg.ProbeTimeoutMs = 1500;
                         cfg.DepartureRecheckMs = 900;

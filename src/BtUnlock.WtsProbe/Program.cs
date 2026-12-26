@@ -38,7 +38,7 @@ internal static class Program
 
         int currentSession = Process.GetCurrentProcess().SessionId;
         uint consoleSession = WTSGetActiveConsoleSessionId();
-        Console.WriteLine("BtUnlock WTS 只读诊断 (v7.3.0)");
+        Console.WriteLine("BtUnlock WTS 只读诊断 (v7.4.0)");
         Console.WriteLine($"当前进程会话={currentSession}  控制台会话={consoleSession}");
         Console.WriteLine($"WTSINFOEX_W 偏移: Level={WtsSessionInfoEx.LevelOffset}, " +
                           $"Data={WtsSessionInfoEx.DataOffset}, " +

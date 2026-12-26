@@ -1340,35 +1340,24 @@ public partial class MainWindow : Window
         SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn") : "StateOk");
         ChkDetection.IsChecked = !paused;
 
-        // 识别耗时固定分为「本次」与「平均」两项：每次提交解锁进入桌面时由后台代理落盘刷新 state.json，
-        // 客户端只读展示，绝不用本地扫描状态/本地时钟拼接，避免两套口径造成不更新或数值错误。
+        // 当前状态只显示「本次解锁时间点」与「平均历时检测耗时」，不显示本次检测耗时与实时计时：
+        // 每次提交解锁进入桌面时由后台代理落盘 state.json，客户端只读展示，避免两套时钟口径分叉。
         var mon = App.Monitor;
-        var noteKind = DetectionCycleDisplay.ResolveNoteKind(
-            radioOff, paused, status.WorkstationLocked, mon.CurrentDetectionSeconds, mon.LastDetectionSeconds);
-        switch (noteKind)
+        var noteKind = DetectionCycleDisplay.ResolveNoteKind(radioOff, paused);
+        if (noteKind == DetectionNoteKind.Summary)
         {
-            case DetectionNoteKind.RadioOff:
-                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
-                SetStateBrush(DetectNote, "StateError");
-                break;
-            case DetectionNoteKind.Paused:
-                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
-                SetStateBrush(DetectNote, "StateWarn");
-                break;
-            case DetectionNoteKind.Live:
-                // 仅锁屏 / 登录界面存在识别耗时原子过程；桌面常驻阶段即使设备在场也不显示实时检测计时
-                DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind), mon.CurrentDetectionSeconds);
-                SetStateBrush(DetectNote, "StateInfo");
-                break;
-            case DetectionNoteKind.Last:
-                DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind),
-                    mon.LastDetectionSeconds, mon.AverageDetectionSeconds);
-                SetStateBrush(DetectNote, "StateMuted");
-                break;
-            default:
-                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
-                SetStateBrush(DetectNote, "StateMuted");
-                break;
+            string timeText = DetectionCycleDisplay.FormatUnlockTime(mon.LastUnlockUnixMs);
+            if (timeText.Length == 0) timeText = L.Get("detect_none");
+            string avgText = mon.AverageDetectionSeconds >= 0
+                ? L.Fmt("detect_avg_value", mon.AverageDetectionSeconds)
+                : L.Get("detect_none");
+            DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind), timeText, avgText);
+            SetStateBrush(DetectNote, "StateMuted");
+        }
+        else
+        {
+            DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
+            SetStateBrush(DetectNote, noteKind == DetectionNoteKind.RadioOff ? "StateError" : "StateWarn");
         }
 
         // 明细已在下方逐行展示，摘要只给出步数，不再重复列举同一批项目名
