@@ -239,7 +239,7 @@ public class DetectionCycleTests
     }
 
     [Fact]
-    public void Discard_UnlockableTrulyLost_ThenTooShortReacquire()
+    public void UnlockableTrulyLost_RestartsThenQuickReacquire_RecordsShortSample()
     {
         var (cycle, state, logs, clock) = Create(1.5, new[] { 1.5 });
         cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面");
@@ -250,16 +250,15 @@ public class DetectionCycleTests
         var failed = cycle.OnPoll(true, true, false, true, true, true, true, "设备下线/放行条件失效");
         Assert.True(failed.Restarted);
         Assert.Equal(1, cycle.Stats.RestartCount);
-        // 60ms 内重新满足放行：低于 0.05s 门槛
+        // 20ms 后重新满足放行：重起后的新原子过程合法完成
         clock.Advance(0.02);
         cycle.OnPoll(true, true, true, false, false, false, false, "设备不在场/链路丢失");
         Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
 
         Assert.Single(logs);
-        Assert.False(logs[0].Accepted);
-        Assert.Contains("耗时低于有效样本门槛", logs[0].Format());
-        Assert.Equal(1.5, state.LastDetectionSeconds, 3);
-        Assert.Single(state.DetectionDurations);
+        Assert.True(logs[0].Accepted);
+        Assert.Equal(0.02, state.LastDetectionSeconds, 3);
+        Assert.Equal(new[] { 1.5, 0.02 }, state.DetectionDurations);
     }
 
     [Fact]
@@ -289,7 +288,6 @@ public class DetectionCycleTests
         Assert.Equal("未启动计时", DetectionStats.ReasonText(DetectionSampleDiscardReason.NotRunning));
         Assert.Equal("未置为可解锁", DetectionStats.ReasonText(DetectionSampleDiscardReason.NoUnlockableSnapshot));
         Assert.Equal("时钟回退", DetectionStats.ReasonText(DetectionSampleDiscardReason.ClockRollback));
-        Assert.Equal("耗时低于有效样本门槛", DetectionStats.ReasonText(DetectionSampleDiscardReason.TooShort));
         Assert.Equal("耗时超过有效样本上限", DetectionStats.ReasonText(DetectionSampleDiscardReason.TooLong));
         Assert.Equal("周期已作废", DetectionStats.ReasonText(DetectionSampleDiscardReason.Cancelled));
     }
@@ -348,6 +346,27 @@ public class DetectionCycleTests
         Assert.False(state.LockScreenUnlockable);
         Assert.Equal(2.2, state.LastDetectionSeconds, 3);
         Assert.Single(state.DetectionDurations);
+    }
+
+    /// <summary>
+    /// 实机日志暴露的第二个根因：设备自锁屏起就在场时，CheckSessionTransition 的 Start
+    /// 与同一轮 PollOnceAsync 的 MarkUnlockableSnapshot 落在同一帧，真实耗时 0~20ms，
+    /// 旧 0.05s 下限门槛把正常样本丢弃，导致界面不刷新。
+    /// </summary>
+    [Fact]
+    public void AlreadyPresentAtLock_SamePollStartAndUnlockable_RecordsSample()
+    {
+        var (cycle, state, logs, _) = Create(1.5, new[] { 1.5 });
+        Record(logs, cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面"));
+        cycle.Stats.MarkDeviceDetected(cycle.Stats.StartTickMs);
+        var poll = cycle.OnPoll(true, true, true, true, false, false, false, "设备不在场/链路丢失");
+        Assert.True(poll.JustUnlockable);
+        Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
+
+        Assert.Single(logs);
+        Assert.True(logs[0].Accepted);
+        Assert.Equal(0, state.LastDetectionSeconds, 3);
+        Assert.Equal(new[] { 1.5, 0.0 }, state.DetectionDurations);
     }
 
     [Fact]

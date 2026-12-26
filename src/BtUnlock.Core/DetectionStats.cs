@@ -15,7 +15,9 @@ public sealed class DetectionStats
 {
     public const double MaxSampleSeconds = 600;
     public const int MaxSignalAgeSec = 8;
-    private const double MinSampleSeconds = 0.05;
+    // 设备自锁屏起即在场时，起点与放行终点可能落在同一帧（0~20ms），属合法真实耗时，
+    // 不得再按「过短」丢弃，否则每次提交解锁进入桌面都不刷新「本次检测耗时」。
+    private const double MinSampleSeconds = 0;
     private const int MaxSamples = 30;
     private readonly List<double> _samples = new();
     private long _startTickMs;
@@ -121,7 +123,8 @@ public sealed class DetectionStats
 
     /// <summary>
     /// 完成一次识别并记录样本：终点严格是「最后一次置为可解锁」的瞬间，
-    /// 提交前的停留时间不参与计算；未置为可解锁、过短（含 0 毫秒）、超长或时钟回退一律丢弃。
+    /// 提交前的停留时间不参与计算；未置为可解锁、超长或时钟回退一律丢弃。
+    /// 设备自锁屏起即在场导致的 0 毫秒样本是合法结果，必须记录并刷新界面。
     /// </summary>
     public bool Complete()
     {
@@ -133,9 +136,7 @@ public sealed class DetectionStats
         if (!wasRunning) { LastDiscardReason = DetectionSampleDiscardReason.NotRunning; return false; }
         if (endTick == 0) { LastDiscardReason = DetectionSampleDiscardReason.NoUnlockableSnapshot; return false; }
         if (endTick < _startTickMs) { LastDiscardReason = DetectionSampleDiscardReason.ClockRollback; return false; }
-        long delta = endTick - _startTickMs;
-        double sec = delta / 1000.0;
-        if (sec < MinSampleSeconds) { LastDiscardReason = DetectionSampleDiscardReason.TooShort; return false; }
+        double sec = (endTick - _startTickMs) / 1000.0;
         if (sec >= MaxSampleSeconds) { LastDiscardReason = DetectionSampleDiscardReason.TooLong; return false; }
         LastDiscardReason = DetectionSampleDiscardReason.None;
         LastSeconds = sec;
@@ -149,7 +150,6 @@ public sealed class DetectionStats
         DetectionSampleDiscardReason.NotRunning => "未启动计时",
         DetectionSampleDiscardReason.NoUnlockableSnapshot => "未置为可解锁",
         DetectionSampleDiscardReason.ClockRollback => "时钟回退",
-        DetectionSampleDiscardReason.TooShort => "耗时低于有效样本门槛",
         DetectionSampleDiscardReason.TooLong => "耗时超过有效样本上限",
         DetectionSampleDiscardReason.Cancelled => "周期已作废",
         _ => "未知原因"
@@ -174,7 +174,6 @@ public enum DetectionSampleDiscardReason
     NotRunning,
     NoUnlockableSnapshot,
     ClockRollback,
-    TooShort,
     TooLong,
     Cancelled
 }

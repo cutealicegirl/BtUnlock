@@ -202,17 +202,17 @@ public class DetectionStatsTests
     }
 
     [Fact]
-    public void Complete_RejectsZeroMillisecondAndSubThresholdSamples()
+    public void Complete_RecordsZeroMillisecondAndShortSamples_WhenSnapshotWritten()
     {
         var s = new DetectionStats();
         s.Start(10_000);
-        s.MarkUnlockableSnapshot(10_000); // 0 毫秒
-        Assert.False(s.Complete());
-        Assert.Equal(-1, s.LastSeconds);
+        s.MarkUnlockableSnapshot(10_000); // 0 毫秒：锁屏瞬间设备已在场
+        Assert.True(s.Complete());
+        Assert.Equal(0, s.LastSeconds, 3);
         s.Start(20_000);
-        s.MarkUnlockableSnapshot(20_020); // 20 毫秒，低于有效样本门槛
-        Assert.False(s.Complete());
-        Assert.Empty(s.Samples);
+        s.MarkUnlockableSnapshot(20_020); // 20 毫秒
+        Assert.True(s.Complete());
+        Assert.Equal(new[] { 0.0, 0.02 }, s.Samples);
     }
 
     [Fact]
