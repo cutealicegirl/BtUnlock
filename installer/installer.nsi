@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "8.0"
+!define APPVER "8.0.1"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -30,7 +30,7 @@ SetCompressor /SOLID lzma
 ; 64 MB 字典在 solid LZMA 下进一步压缩自包含运行时，安装期内存开销可控
 SetCompressorDictSize 64
 
-VIProductVersion "8.0.0.0"
+VIProductVersion "8.0.1.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"
@@ -719,34 +719,34 @@ Function PageCleanReinstall
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\icon-clean.bmp" $BmpHandle
     ${NSD_CreateLabel} 34u 0u 246u 18u "卸载 BtUnlock $0"
     Pop $CleanTitle
-    SendMessage $CleanTitle ${WM_SETFONT} $FontBold 0
+    SendMessage $CleanTitle ${WM_SETFONT} $FontModeTitle 0
     SetCtlColors $CleanTitle 111827 transparent
     ${NSD_CreateLabel} 34u 17u 246u 18u "清除旧版程序与数据"
     Pop $2
-    SendMessage $2 ${WM_SETFONT} $FontSmall 0
+    SendMessage $2 ${WM_SETFONT} $FontModeSmall 0
     SetCtlColors $2 6B7280 transparent
     ${NSD_CreateLabel} 0 36u 100% 1 ""
     Pop $2
     SetCtlColors $2 FFFFFF E9EDF3
 
-    ; 实时卸载进度区
+    ; 实时卸载进度区：字号与「选择操作」页一致；状态文字必须不透明底色，否则高频刷新会叠字
     ${NSD_CreateLabel} 0 46u 235u 18u "准备卸载…"
     Pop $CleanStepLabel
-    SendMessage $CleanStepLabel ${WM_SETFONT} $FontBold 0
-    SetCtlColors $CleanStepLabel 0369A1 transparent
+    SendMessage $CleanStepLabel ${WM_SETFONT} $FontModeBody 0
+    SetCtlColors $CleanStepLabel 0369A1 FFFFFF
     ${NSD_CreateLabel} 240u 46u 60u 18u "0%"
     Pop $CleanPctLabel
     ${NSD_AddStyle} $CleanPctLabel ${SS_RIGHT}
-    SendMessage $CleanPctLabel ${WM_SETFONT} $FontBold 0
-    SetCtlColors $CleanPctLabel 0369A1 transparent
-    ${NSD_CreateProgressBar} 0 64u 100% 12u ""
+    SendMessage $CleanPctLabel ${WM_SETFONT} $FontModeBody 0
+    SetCtlColors $CleanPctLabel 0369A1 FFFFFF
+    ${NSD_CreateProgressBar} 0 64u 100% 8u ""
     Pop $CleanProgress
     ${NSD_AddStyle} $CleanProgress 0x1 ; PBS_SMOOTH
     ${NSD_ProgressBar_SetRange32} $CleanProgress 0 100
     ${NSD_ProgressBar_SetPos} $CleanProgress 0
-    ${NSD_CreateLabel} 0 80u 100% 18u "请稍候…"
+    ${NSD_CreateLabel} 0 76u 100% 18u "请稍候…"
     Pop $CleanHint
-    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
+    SendMessage $CleanHint ${WM_SETFONT} $FontModeSmall 0
     SetCtlColors $CleanHint 6B7280 transparent
     nsDialogs::Show
 FunctionEnd
@@ -788,6 +788,9 @@ Function PageUninstallOnly
 
     GetDlgItem $0 $HWNDPARENT 1
     System::Call 'user32::SendMessageW(i$0, i${WM_SETTEXT}, i0, w "卸载(U)")'
+    ; 仅卸载页是单步动作，隐藏「上一步」，点击「卸载」后直接执行并退出
+    GetDlgItem $0 $HWNDPARENT 3
+    ShowWindow $0 ${SW_HIDE}
 
     ${If} $InstalledVersion == "旧版"
         StrCpy $0 "旧版"
@@ -799,34 +802,35 @@ Function PageUninstallOnly
     ${NSD_SetBitmap} $1 "$PLUGINSDIR\icon-uninstall.bmp" $BmpHandle
     ${NSD_CreateLabel} 34u 0u 246u 18u "卸载 BtUnlock $0"
     Pop $CleanTitle
-    SendMessage $CleanTitle ${WM_SETFONT} $FontBold 0
+    SendMessage $CleanTitle ${WM_SETFONT} $FontModeTitle 0
     SetCtlColors $CleanTitle 111827 transparent
     ${NSD_CreateLabel} 34u 17u 246u 18u "移除程序、组件与全部数据"
     Pop $2
-    SendMessage $2 ${WM_SETFONT} $FontSmall 0
+    SendMessage $2 ${WM_SETFONT} $FontModeSmall 0
     SetCtlColors $2 6B7280 transparent
     ${NSD_CreateLabel} 0 36u 100% 1 ""
     Pop $2
     SetCtlColors $2 FFFFFF E9EDF3
 
-    ; 实时卸载进度区：红色语义色对应「移除 / 卸载」
+    ; 实时卸载进度区：与安装向导「选择操作」页同字体；红色语义色对应「移除 / 卸载」，
+    ; 状态文字用不透明白底，避免高频刷新时旧字形擦不掉造成叠层
     ${NSD_CreateLabel} 0 46u 235u 18u "准备卸载…"
     Pop $CleanStepLabel
-    SendMessage $CleanStepLabel ${WM_SETFONT} $FontBold 0
-    SetCtlColors $CleanStepLabel DC2626 transparent
+    SendMessage $CleanStepLabel ${WM_SETFONT} $FontModeBody 0
+    SetCtlColors $CleanStepLabel DC2626 FFFFFF
     ${NSD_CreateLabel} 240u 46u 60u 18u "0%"
     Pop $CleanPctLabel
     ${NSD_AddStyle} $CleanPctLabel ${SS_RIGHT}
-    SendMessage $CleanPctLabel ${WM_SETFONT} $FontBold 0
-    SetCtlColors $CleanPctLabel DC2626 transparent
-    ${NSD_CreateProgressBar} 0 64u 100% 12u ""
+    SendMessage $CleanPctLabel ${WM_SETFONT} $FontModeBody 0
+    SetCtlColors $CleanPctLabel DC2626 FFFFFF
+    ${NSD_CreateProgressBar} 0 64u 100% 8u ""
     Pop $CleanProgress
     ${NSD_AddStyle} $CleanProgress 0x1 ; PBS_SMOOTH
     ${NSD_ProgressBar_SetRange32} $CleanProgress 0 100
     ${NSD_ProgressBar_SetPos} $CleanProgress 0
-    ${NSD_CreateLabel} 0 80u 100% 18u "请稍候…"
+    ${NSD_CreateLabel} 0 76u 100% 18u "请稍候…"
     Pop $CleanHint
-    SendMessage $CleanHint ${WM_SETFONT} $FontSmall 0
+    SendMessage $CleanHint ${WM_SETFONT} $FontModeSmall 0
     SetCtlColors $CleanHint 6B7280 transparent
     nsDialogs::Show
 FunctionEnd
@@ -847,7 +851,7 @@ Function PageUninstallOnlyLeave
     EnableWindow $0 1
     GetDlgItem $0 $HWNDPARENT 3
     EnableWindow $0 1
-    MessageBox MB_OK|MB_ICONINFORMATION "BtUnlock v${APPVER} 已卸载。"
+    ; 完成后直接退出，不再弹「已卸载」确认框，点一次「卸载」即完成整个卸载流程
     Quit
 FunctionEnd
 
