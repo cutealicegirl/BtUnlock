@@ -2,6 +2,7 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using System.Windows.Threading;
 using BtUnlock.Core;
 using BtUnlock.Models;
 
@@ -26,8 +27,10 @@ public sealed class TrayIconService : IDisposable
     private string _avatarId;
     private readonly Image _imgOpen, _imgLock, _imgPause, _imgResume, _imgExit;
     private readonly Image _dotGreen, _dotBlue, _dotAmber, _dotRed;
-    private enum IconState { Ok, Info, Paused, Error }
-    private IconState _lastIconState = IconState.Info;
+    private StatusLevel _lastIconState = StatusLevel.Info;
+    // 托盘图标此前只在 PresenceChanged / 打开菜单时刷新，授权设备、凭据、安装状态或离场预警变化时
+    // 偶发滞留旧颜色；与桌面状态卡片同频 500ms 刷新（颜色未变则不重建图标，开销极低）。
+    private readonly DispatcherTimer _syncTimer;
 
     // 与 App.xaml 的 IconOk / IconInfo / IconPaused / IconError 静态四色一一对应
     private static readonly Color StateBlue = Color.FromArgb(0x3B, 0x82, 0xF6);
@@ -109,16 +112,13 @@ public sealed class TrayIconService : IDisposable
         _icon.ContextMenuStrip = _menu;
         _menu.Opening += (_, _) => RefreshMenu();
 
-        L.Changed += () =>
-        {
-            RefreshMenu();
-            UpdateTrayText();
-        };
-        _monitor.PresenceChanged += (_, _) =>
-        {
-            RefreshMenu();
-            UpdateTrayText();
-        };
+        L.Changed += RefreshMenu;
+        _monitor.PresenceChanged += (_, _) => RefreshMenu();
+        _monitor.StatsChanged += RefreshMenu;
+        _monitor.DevicesUpdated += RefreshMenu;
+        _syncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        _syncTimer.Tick += (_, _) => RefreshMenu();
+        _syncTimer.Start();
         RefreshMenu();
     }
 
@@ -134,44 +134,28 @@ public sealed class TrayIconService : IDisposable
         return item;
     }
 
-    /// <summary>静态四色状态判定：绿=正常/在场、蓝=检测中/信息、黄=检测关闭、红=异常/缺失。
-    /// 不触发子进程查询，只用本地配置与凭据状态判断，可安全用于托盘事件。</summary>
-    private IconState ResolveIconState()
-    {
-        if (_monitor.Paused) return IconState.Paused;
-        // 电脑蓝牙未开启属于异常而非普通等待：静态红色图标 + 明确状态文字
-        if (!_monitor.RadioAvailable) return IconState.Error;
-        if (BtUnlock.App.Config.AuthorizedDevices.Count == 0 || !CredentialService.HasCredential)
-            return IconState.Error;
-        return _monitor.State == PresenceState.Present ? IconState.Ok : IconState.Info;
-    }
+    /// <summary>共享系统状态：与桌面状态卡片使用同一份就绪判定、优先级与文案口径。</summary>
+    private StatusSnapshot ResolveStatus() =>
+        SystemStatus.Resolve(_monitor, BtUnlock.App.Config.AuthorizedDevices.Count);
 
-    private Icon IconFor(IconState s) => s switch
+    private Icon IconFor(StatusLevel s) => s switch
     {
-        IconState.Ok => _iconGreen,
-        IconState.Paused => _iconAmber,
-        IconState.Error => _iconRed,
+        StatusLevel.Ok => _iconGreen,
+        StatusLevel.Paused => _iconAmber,
+        StatusLevel.Error => _iconRed,
         _ => _iconBlue
     };
 
-    private Image DotFor(IconState s) => s switch
+    private Image DotFor(StatusLevel s) => s switch
     {
-        IconState.Ok => _dotGreen,
-        IconState.Paused => _dotAmber,
-        IconState.Error => _dotRed,
+        StatusLevel.Ok => _dotGreen,
+        StatusLevel.Paused => _dotAmber,
+        StatusLevel.Error => _dotRed,
         _ => _dotBlue
     };
 
-    private string StateTextFor(IconState s) => s switch
-    {
-        IconState.Ok => L.Get("status_present"),
-        IconState.Paused => L.Get("status_paused_alert"),
-        IconState.Error => !_monitor.RadioAvailable ? L.Get("status_radio_off") : L.Get("ready_no"),
-        _ => L.Get("status_detecting")
-    };
-
-    /// <summary>仅在状态真正变化时更换图标，避免频繁重建托盘图标导致闪烁。</summary>
-    private void ApplyIconState(IconState s)
+    /// <summary>仅在状态分级真正变化时更换图标，避免频繁重建托盘图标导致闪烁。</summary>
+    private void ApplyIconState(StatusLevel s)
     {
         if (s == _lastIconState) return;
         _lastIconState = s;
@@ -193,7 +177,7 @@ public sealed class TrayIconService : IDisposable
         _iconGreen = green;
         _iconAmber = amber;
         _iconRed = red;
-        var state = ResolveIconState();
+        var state = ResolveStatus().Level;
         _lastIconState = state;
         _icon.Icon = IconFor(state);
         foreach (var o in old)
@@ -272,26 +256,35 @@ public sealed class TrayIconService : IDisposable
         catch { return null; }
     }
 
+    private static void SetText(ToolStripMenuItem item, string text)
+    {
+        if (item.Text != text) item.Text = text;
+    }
+
     private void RefreshMenu()
     {
         bool paused = _monitor.Paused;
-        var state = ResolveIconState();
-        // 标题保持精简，状态用左侧圆点表示，避免长文本把托盘弹框撑宽
-        _header.Text = L.Get("app_name") + " · v" + BtUnlock.App.Version;
-        _header.ToolTipText = StateTextFor(state);
-        _header.Image = DotFor(state);
-        _open.Text = L.Get("tray_open");
-        _lockNow.Text = L.Get("btn_lock_now");
-        _pause.Text = L.Get(paused ? "btn_resume" : "btn_pause");
-        _pause.Image = paused ? _imgResume : _imgPause;
-        _exit.Text = L.Get("tray_exit");
-        ApplyIconState(state);
-        UpdateTrayText();
+        var status = ResolveStatus();
+        // 标题保持精简，状态用左侧圆点表示，避免长文本把托盘弹框撑宽；
+        // 500ms 同频同步仅在内容真正变化时写入控件，避免无谓的托盘重绘。
+        SetText(_header, L.Get("app_name") + " · v" + BtUnlock.App.Version);
+        if (_header.ToolTipText != status.TrayText) _header.ToolTipText = status.TrayText;
+        var dot = DotFor(status.Level);
+        if (!ReferenceEquals(_header.Image, dot)) _header.Image = dot;
+        SetText(_open, L.Get("tray_open"));
+        SetText(_lockNow, L.Get("btn_lock_now"));
+        SetText(_pause, L.Get(paused ? "btn_resume" : "btn_pause"));
+        var pauseImg = paused ? _imgResume : _imgPause;
+        if (!ReferenceEquals(_pause.Image, pauseImg)) _pause.Image = pauseImg;
+        SetText(_exit, L.Get("tray_exit"));
+        ApplyIconState(status.Level);
+        UpdateTrayText(status);
     }
 
-    private void UpdateTrayText()
+    private void UpdateTrayText(StatusSnapshot status)
     {
-        _icon.Text = L.Get("app_name") + " · " + StateTextFor(ResolveIconState());
+        string text = L.Get("app_name") + " · " + status.TrayText;
+        if (_icon.Text != text) _icon.Text = text;
     }
 
     public void Notify(string title, string text)
@@ -374,6 +367,7 @@ public sealed class TrayIconService : IDisposable
 
     public void Dispose()
     {
+        _syncTimer.Stop();
         _icon.Visible = false;
         _icon.Dispose();
         _menu.Dispose();

@@ -31,7 +31,6 @@ public partial class MainWindow : Window
     private bool _uiReady;
     private DateTime _lastInstallCheck = DateTime.MinValue;
     private bool _installCheckBusy;
-    private InstallState _cachedInstall = new(false, "", false, false, false, false);
     private bool _loadingAppearance;
     private readonly Dictionary<string, TextBlock> _themeLabels = new();
     private string _lastDevicesSig = "";
@@ -1290,11 +1289,9 @@ public partial class MainWindow : Window
     private void RefreshStatus(bool forceInstallCheck = false)
     {
         if (!_uiReady || !_lastVisible) return;
-        var st = App.Monitor.State;
-        bool paused = App.Monitor.Paused;
         int authCount = App.Config.AuthorizedDevices.Count;
-        // schtasks 查询会创建子进程，绝不能在 1 秒 UI 定时器里同步执行；
-        // 放到后台任务并缓存结果，界面始终只读缓存
+        // schtasks 查询会创建子进程，绝不能在 500ms UI / 托盘刷新里同步执行；
+        // 放到后台任务并写入共享缓存，托盘与状态卡片始终读取同一份结果，杜绝颜色/文案分叉。
         if (!_installCheckBusy &&
             (forceInstallCheck || (DateTime.Now - _lastInstallCheck).TotalSeconds >= 30))
         {
@@ -1302,24 +1299,25 @@ public partial class MainWindow : Window
             _lastInstallCheck = DateTime.Now;
             _ = Task.Run(() =>
             {
-                var state = InstallationService.GetInstallState();
+                InstallationService.GetInstallStateCached(force: true);
                 Dispatcher.BeginInvoke(new Action(() =>
                 {
-                    _cachedInstall = state;
                     _installCheckBusy = false;
                     if (_uiReady) RefreshStatus();
                 }));
             });
         }
-        var inst = _cachedInstall;
+        var inst = InstallationService.GetInstallStateCached();
+        var status = SystemStatus.Resolve(App.Monitor, authCount, inst);
         bool cpOk = inst.CpRegistered;
         bool bgOk = inst.BackgroundActive;
         bool credOk = CredentialService.HasCredential;
-        bool ready = cpOk && bgOk && credOk && authCount > 0;
+        bool ready = status.Ready;
+        bool radioOff = status.RadioOff;
+        bool paused = status.Paused;
+        bool alert = status.Alert;
 
         // 能力不可用时给出最高优先级重点提示：检测关闭=琥珀，电脑蓝牙未开启=红色
-        bool radioOff = !App.Monitor.RadioAvailable;
-        bool alert = paused || radioOff;
         PausedBanner.Visibility = alert ? Visibility.Visible : Visibility.Collapsed;
         if (alert)
         {
@@ -1328,40 +1326,11 @@ public partial class MainWindow : Window
             // 蓝牙未开启不是软件开关能恢复的，隐藏「立即开启检测」避免误导用户
             BtnResumeDetection.Visibility = radioOff ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool reconnecting = App.Monitor.UiReconnecting;
-        bool departing = App.Monitor.UiDepartureWarning;
-        // 自动解锁尚未就绪（还需完成设置）时按红色警示显示，与「还需完成设置才可解锁」文案一致
-        string stateKey = radioOff ? "StateError"
-            : paused ? "StateWarn"
-            : !ready ? "StateError"
-            : departing ? "StateWarn"
-            : reconnecting ? "StateInfo"
-            : st == PresenceState.Present ? "StateOk" : "StateWarn";
-        // 图标使用固定静态四色：绿=正常、蓝=检测中/信息、黄=检测关闭、红=异常/未就绪
-        string iconKey = radioOff ? "IconError"
-            : paused ? "IconPaused"
-            : !ready ? "IconError"
-            : departing ? "IconInfo"
-            : reconnecting ? "IconInfo"
-            : st == PresenceState.Present ? "IconOk" : "IconInfo";
-        SetStateBrush(StatusDot, iconKey);
-        SetStateBrush(StatusTitle, stateKey);
-        // 同一状态卡片内按功能分层：主标题与圆点同色，授权设备数用紫色，就绪结论用绿/琥珀
-        // 自动解锁尚未激活时，主提示词直接给出「设备连接状态 + 请完成设置激活功能」；
-        // 具体缺项已在下方「完整功能设置清单」逐行展示，状态卡片不再重复列举，避免同一信息出现两处。
-        bool needsSetup = !alert && !ready;
-        string deviceStatus = radioOff ? L.Get("status_alert_radio")
-            : paused ? L.Get("status_alert_paused")
-            : departing ? L.Get("status_departing")
-            : reconnecting ? L.Get("status_reconnecting")
-            : st == PresenceState.Present
-                ? (ready ? L.Get("status_present") : L.Get("status_present_device"))
-            : authCount == 0 ? L.Get("status_no_auth")
-            : (ready ? L.Get("status_absent") : L.Get("status_absent_device"));
-        StatusTitle.Text = needsSetup
-            ? L.Fmt("status_activate_setup", deviceStatus)
-            : deviceStatus;
-        StatusReadyChip.Visibility = needsSetup ? Visibility.Collapsed : Visibility.Visible;
+        // 与托盘图标、托盘菜单共用同一状态分级与文案：桌面=可锁定，锁屏/登录界面=可解锁
+        SetStateBrush(StatusDot, status.IconBrushKey);
+        SetStateBrush(StatusTitle, status.StateBrushKey);
+        StatusTitle.Text = status.MainTitleText;
+        StatusReadyChip.Visibility = status.NeedsSetup ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_paused") : L.Get("ready_yes"));
         SetStateBrush(StatusDevices, authCount > 0 ? "StateAuth" : "StateWarn");
