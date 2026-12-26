@@ -46,6 +46,8 @@ public sealed class BluetoothMonitor : IDisposable
     private int _cleanupTick;
     private DateTime _lastSessionCheck = DateTime.MinValue;
     private bool _sessionLocked;
+    // 锁屏保持期是否由本进程禁用了授权设备的 PANU 服务；任何退出路径都要恢复，避免残留断连
+    private bool _panDisabledByLock;
     private DateTime _bleFastAt = DateTime.MinValue;
     private bool _radioAvailable = true;
     // 最近一次在场状态切换时间：用于判定「在场且稳定」，避免在刚连上/刚离开时降频
@@ -72,7 +74,7 @@ public sealed class BluetoothMonitor : IDisposable
     public int ReconnectAttempts => MachineState.ReconnectAttempts;
     /// <summary>界面展示用重连状态：仅在去抖通过时置位，不影响解锁判定。</summary>
     public bool UiReconnecting => _uiDebouncer.Visible;
-    /// <summary>检测不到设备满 5 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
+    /// <summary>检测不到设备满 7 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
     public bool UiDepartureWarning => _uiDepartureWarning;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => MachineState.LastAnySignalAt == default
@@ -128,7 +130,8 @@ public sealed class BluetoothMonitor : IDisposable
     /// <summary>进入锁屏 / 登录界面后启动一次锁屏识别计时（统计的唯一合法起点）。</summary>
     private void StartDetectionCycle(string reason)
     {
-        if (!_isAuthority || !StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable)) return;
+        if (!_isAuthority || _cycle.HoldActive ||
+            !StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable)) return;
         _cycle.Start(true, reason);
         _log.Debug("开始识别计时：" + reason);
         StatsChanged?.Invoke();
@@ -170,18 +173,27 @@ public sealed class BluetoothMonitor : IDisposable
         if (locked == _sessionLocked) return;
         bool wasLocked = _sessionLocked;
         _sessionLocked = locked;
+        double holdSec = Math.Max(0, _cfg.LockScreenDetectDelaySec);
         var entry = _cycle.OnSessionTransition(wasLocked, locked,
             StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable),
-            locked ? "进入锁屏 / 登录界面" : "会话已解锁");
+            locked ? "进入锁屏 / 登录界面" : "会话已解锁", now, holdSec);
         if (entry != null) LogCycleEnd(entry);
         StatsChanged?.Invoke();
         if (locked)
         {
+            if (_cycle.HoldActive)
+            {
+                // 锁屏瞬间强制断开授权设备并写下线快照，停留 holdSec 秒后才开始检测与计时
+                ForceDisconnectAuthorized();
+                PresenceStore.WriteNow(OfflineSnapshot());
+                _log.Info($"已进入锁屏界面，已强制断开授权设备，停留 {holdSec:0.#} 秒后开始检测");
+            }
+            else _log.Debug("已进入锁屏 / 登录界面，开始快速识别");
             Interlocked.Exchange(ref _forcePoll, 1);
-            _log.Debug("已进入锁屏 / 登录界面，开始快速识别");
         }
         else
         {
+            RestoreAuthorizedPan();
             // 进入桌面后立即清除锁屏放行快照：桌面只存在「可锁定」语义，
             // 不允许残留可解锁状态供下一次锁屏直接重放，也不能继续跑识别耗时原子过程。
             PresenceStore.WriteNow(new PresenceSnapshot
@@ -195,6 +207,59 @@ public sealed class BluetoothMonitor : IDisposable
             _log.Debug("会话已解锁，恢复常规检测（已清除可解锁快照）");
         }
     }
+
+    private static bool TryDeviceAddress(AuthorizedDevice dev, out ulong address)
+    {
+        address = 0;
+        if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) return false;
+        var hex = new string(norm.Where(char.IsAsciiHexDigit).ToArray());
+        return hex.Length == 12 &&
+               ulong.TryParse(hex, System.Globalization.NumberStyles.HexNumber,
+                   System.Globalization.CultureInfo.InvariantCulture, out address) &&
+               address != 0;
+    }
+
+    /// <summary>锁屏瞬间禁用授权设备的 PANU 服务，强制断开其链路，使设备在检测等待期内真实下线。</summary>
+    private void ForceDisconnectAuthorized()
+    {
+        if (!_isAuthority) return;
+        foreach (var dev in _cfg.AuthorizedDevices)
+        {
+            if (!TryDeviceAddress(dev, out var addr)) continue;
+            try
+            {
+                var res = Win32Bluetooth.SetPanServiceState(addr, false);
+                _panDisabledByLock = true;
+                _log.Info("锁屏强制断开授权设备：" + res);
+            }
+            catch (Exception ex) { _log.Error("锁屏强制断开失败：" + ex.Message); }
+        }
+    }
+
+    /// <summary>恢复授权设备的 PANU 服务；保持期结束、中途解锁或代理重启时调用，绝不残留断连状态。</summary>
+    private void RestoreAuthorizedPan(bool force = false)
+    {
+        if (!_isAuthority || (!_panDisabledByLock && !force)) return;
+        _panDisabledByLock = false;
+        foreach (var dev in _cfg.AuthorizedDevices)
+        {
+            if (!TryDeviceAddress(dev, out var addr)) continue;
+            try
+            {
+                var res = Win32Bluetooth.SetPanServiceState(addr, true);
+                _log.Info("恢复授权设备链路：" + res);
+            }
+            catch (Exception ex) { _log.Error("恢复授权设备链路失败：" + ex.Message); }
+        }
+    }
+
+    private PresenceSnapshot OfflineSnapshot() => new()
+    {
+        Mac = "", Name = "", State = PresenceState.Absent.ToString(),
+        Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+        AutoSubmit = false, Enabled = false, RadioOk = _radioAvailable,
+        Connected = false, Reconnecting = false, SignalAt = 0
+    };
 
     public BluetoothMonitor(AppConfig cfg, Logger log, bool isAuthority)
     {
@@ -229,6 +294,8 @@ public sealed class BluetoothMonitor : IDisposable
         // 锁屏起点由首轮 CheckSessionTransition 判定（覆盖「开机后进入锁屏界面」场景），
         // 不在启动时无条件起算，避免开机未锁屏时把桌面常驻时间混入统计。
         _cts = new CancellationTokenSource();
+        // 修复上次进程异常退出可能残留的 PANU 禁用状态（仅授权设备，幂等）
+        RestoreAuthorizedPan(force: true);
         StartBleWatcher();
         _ = Task.Run(() => LoopAsync(_cts.Token));
         _log.Info(_isAuthority ? "后台在场检测已启动" : "客户端设备扫描已启动");
@@ -340,7 +407,7 @@ public sealed class BluetoothMonitor : IDisposable
             }
             if (Interlocked.CompareExchange(ref _forcePoll, 0, 1) == 1) continue;
             // 只在「在场且连续稳定 3 秒以上、链路实测连通、无离场预警与重连」时降频；
-            // 锁屏识别与离场 5+4 秒确认阶段始终维持原速，不改变任何判定与锁屏时序
+            // 锁屏识别与离场 7+2 秒确认阶段始终维持原速，不改变任何判定与锁屏时序
             bool workstationLocked = _sessionLocked || IsWorkstationLocked;
             bool reconnecting = MachineState.Reconnecting || _uiDebouncer.Visible;
             bool stablePresent = _state == PresenceState.Present && _lastHardLinked &&
@@ -447,6 +514,21 @@ public sealed class BluetoothMonitor : IDisposable
         var signalBefore = MachineState.LastAnySignalAt;
 
         CheckSessionTransition(now);
+
+        // 锁屏保持期：强制断连后停留 1 秒，期间只维持下线快照，不检测、不放行、不计时
+        if (_isAuthority && _cycle.HoldActive)
+        {
+            if (_cycle.TryEndHold(now))
+            {
+                RestoreAuthorizedPan();
+                bool allowed = StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable);
+                _cycle.Start(allowed, $"锁屏停留 {Math.Max(0, _cfg.LockScreenDetectDelaySec):0.#} 秒后开始检测");
+                _log.Info(allowed ? "锁屏检测等待结束，恢复授权设备链路并开始检测" : "锁屏检测等待结束，恢复授权设备链路");
+                StatsChanged?.Invoke();
+                Interlocked.Exchange(ref _forcePoll, 1);
+            }
+            else return;
+        }
 
         GateConfig gate = ReadGate();
         bool radio = Win32Bluetooth.IsRadioAvailable();

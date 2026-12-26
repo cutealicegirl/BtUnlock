@@ -5,7 +5,7 @@
 !include "nsDialogs.nsh"
 
 !define APPNAME "BtUnlock"
-!define APPVER "7.2.0"
+!define APPVER "7.3.0"
 !define PUBLISHER "BtUnlock"
 !define STAGE "..\dist\stage"
 !define CLSID "{7E6F3A41-9C2B-4D8E-B1A5-2F0C8D4E7A19}"
@@ -30,7 +30,7 @@ SetCompressor /SOLID lzma
 ; 64 MB 字典在 solid LZMA 下进一步压缩自包含运行时，安装期内存开销可控
 SetCompressorDictSize 64
 
-VIProductVersion "7.2.0.0"
+VIProductVersion "7.3.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "BtUnlock"
 VIAddVersionKey /LANG=2052 "FileDescription" "BtUnlock 安装程序"
 VIAddVersionKey /LANG=2052 "CompanyName" "${PUBLISHER}"

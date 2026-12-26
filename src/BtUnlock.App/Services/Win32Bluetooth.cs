@@ -283,6 +283,30 @@ public static class Win32Bluetooth
     }
 
     /// <summary>
+    /// 启用或禁用指定已配对设备的 PANU 服务：禁用会强制断开该设备的 PAN 链路（锁屏保持期使用），
+    /// 启用允许 Windows 重新建立连接。仅作用于授权设备，不改动配对关系与系统蓝牙开关。
+    /// </summary>
+    public static string SetPanServiceState(ulong address, bool enabled)
+    {
+        var hRadio = OpenFirstRadio();
+        if (hRadio == IntPtr.Zero) return "未找到蓝牙适配器";
+        try
+        {
+            var info = NewDeviceInfo();
+            info.Address = address;
+            var err = BluetoothGetDeviceInfo(hRadio, ref info);
+            if (err != 0) return $"查询设备失败（Win32 {err}）";
+            Guid panu = GuidPanu;
+            uint flags = enabled ? 1u : 0u; // BLUETOOTH_SERVICE_ENABLE / BLUETOOTH_SERVICE_DISABLE
+            var setErr = BluetoothSetServiceState(hRadio, ref info, ref panu, flags);
+            return setErr == 0
+                ? (enabled ? "已恢复 PANU 服务" : "已强制断开 PANU 服务")
+                : $"设置服务状态返回 Win32 {setErr}";
+        }
+        finally { CloseHandle(hRadio); }
+    }
+
+    /// <summary>
     /// 触发 Windows 与已配对设备重建链路（BluetoothAuthenticateDeviceEx 副作用）。
     /// 对音频/HID/PAN 服务挂载均有机会唤起连接，不会弹出 UI（hwndParent = NULL）。
     /// </summary>

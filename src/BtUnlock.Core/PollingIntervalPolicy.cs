@@ -20,7 +20,7 @@ public static class PollingIntervalPolicy
     {
         int fast = Math.Max(150, fastPollMs);
         int slow = Math.Max(150, slowPollMs);
-        // 锁屏识别、离场 5+4 秒确认阶段、重连确认与未在场：维持原速，绝不放宽
+        // 锁屏识别、离场 7+2 秒确认阶段、重连确认与未在场：维持原速，绝不放宽
         if (workstationLocked || departureWarning || reconnecting || !present)
             return fast;
         if (!stablePresent)

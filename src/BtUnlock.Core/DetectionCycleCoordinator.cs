@@ -48,10 +48,14 @@ public sealed class DetectionCycleCoordinator
     private bool _cycleActive;
     private bool _cycleSampled;
     private bool _lastSnapshotUnlockable;
+    private bool _holding;
+    private DateTime _holdUntil = DateTime.MinValue;
 
     public DetectionStats Stats => _stats;
     public bool CycleActive => _cycleActive;
     public bool CycleSampled => _cycleSampled;
+    /// <summary>锁屏后强制断连、等待 N 秒才开始检测设备的保持期。</summary>
+    public bool HoldActive => _holding;
     public bool LastSnapshotUnlockable
     {
         get => _lastSnapshotUnlockable;
@@ -87,10 +91,57 @@ public sealed class DetectionCycleCoordinator
         }
     }
 
+    /// <summary>
+    /// 锁屏后进入「强制断连 + 停留 N 秒」保持期：不清空历史样本，
+    /// 但作废任何进行中的起点与放行标记，保持期内不检测、不计时、不放行。
+    /// </summary>
+    public void BeginHold(DateTime now, double delaySeconds)
+    {
+        _holding = true;
+        _holdUntil = now.AddSeconds(Math.Max(0, delaySeconds));
+        _stats.Cancel();
+        _cycleActive = false;
+        _cycleSampled = false;
+        _lastSnapshotUnlockable = false;
+        ClearProgress();
+    }
+
+    /// <summary>保持期是否已到时；到时后由调用方恢复链路并调用 Start 开始一次检测周期。</summary>
+    public bool TryEndHold(DateTime now)
+    {
+        if (!_holding || now < _holdUntil) return false;
+        _holding = false;
+        _holdUntil = DateTime.MinValue;
+        return true;
+    }
+
+    /// <summary>保持期内用户已提交解锁进入桌面：立即结束保持期且不写样本。</summary>
+    public void EndHold()
+    {
+        _holding = false;
+        _holdUntil = DateTime.MinValue;
+        _stats.Cancel();
+        _cycleActive = false;
+        _cycleSampled = false;
+        _lastSnapshotUnlockable = false;
+        ClearProgress();
+    }
+
+    private void ClearProgress()
+    {
+        if (_state.DetectionStartUnixMs != 0 || _state.DetectionLiveSeconds != 0 || _state.LockScreenUnlockable)
+        {
+            _state.DetectionStartUnixMs = 0;
+            _state.DetectionLiveSeconds = 0;
+            _state.LockScreenUnlockable = false;
+            Save();
+        }
+    }
+
     /// <summary>进入锁屏 / 登录界面后启动一次锁屏识别计时（统计的唯一合法起点）。</summary>
     public void Start(bool cycleAllowed, string reason)
     {
-        if (!cycleAllowed) return;
+        if (!cycleAllowed || _holding) return;
         _stats.Start(_tickMs());
         _cycleActive = true;
         _cycleSampled = false;
@@ -127,7 +178,7 @@ public sealed class DetectionCycleCoordinator
     /// <summary>原子过程异常中止：废弃已累计起点与分段，从当前时刻重起，不写样本。</summary>
     public void Restart(bool cycleAllowed, string reason)
     {
-        if (!cycleAllowed) return;
+        if (!cycleAllowed || _holding) return;
         _stats.Restart(_tickMs());
         _cycleActive = true;
         _cycleSampled = false;
@@ -167,15 +218,21 @@ public sealed class DetectionCycleCoordinator
             : DetectionCycleLog.Discarded(fullReason + "，" + DetectionStats.ReasonText(_stats.LastDiscardReason), seconds);
     }
 
-    /// <summary>对应 CheckSessionTransition 的锁定/解锁边沿。</summary>
-    public DetectionCycleLog? OnSessionTransition(bool wasLocked, bool isLocked, bool cycleAllowed, string reason)
+    /// <summary>对应 CheckSessionTransition 的锁定/解锁边沿；lockDelaySeconds &gt; 0 时先进入强制断连保持期。</summary>
+    public DetectionCycleLog? OnSessionTransition(
+        bool wasLocked, bool isLocked, bool cycleAllowed, string reason,
+        DateTime now = default, double lockDelaySeconds = 0)
     {
         if (wasLocked == isLocked) return null;
         if (isLocked)
         {
-            Start(cycleAllowed, reason);
+            if (cycleAllowed && lockDelaySeconds > 0)
+                BeginHold(now, lockDelaySeconds);
+            else
+                Start(cycleAllowed, reason);
             return null;
         }
+        if (_holding) EndHold();
         var log = Cancel(reason, snapshotAlreadyDelivered: true);
         if (_state.LockScreenUnlockable || _state.DetectionLiveSeconds != 0)
         {
@@ -192,6 +249,12 @@ public sealed class DetectionCycleCoordinator
         bool unlockable, bool stateWasPresent, bool stateIsAbsent,
         bool hardLinkLost, bool departureWarningStarted, string restartReason)
     {
+        // 锁屏保持期内强制下线：不判异常、不重启、不置可解锁、不冻结终点
+        if (_holding)
+        {
+            _lastSnapshotUnlockable = false;
+            return new DetectionCyclePollResult(false, false, false);
+        }
         if (!lockScreenContext) _lastSnapshotUnlockable = false;
         bool anomaly = lockScreenContext && DetectionAnomaly.ShouldRestart(
             cycleRelevant: _stats.Running || _cycleSampled,

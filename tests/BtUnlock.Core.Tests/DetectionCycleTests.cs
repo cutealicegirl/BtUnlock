@@ -25,6 +25,7 @@ public class DetectionCycleTests
     {
         public long Tick = 100_000;
         public long UnixMs = 1_700_000_000_000;
+        public DateTime Now => DateTimeOffset.FromUnixTimeMilliseconds(UnixMs).UtcDateTime;
         public void Advance(double seconds)
         {
             long ms = (long)(seconds * 1000);
@@ -389,5 +390,64 @@ public class DetectionCycleTests
         var redacted = DetectionCycleLog.Discarded("设备 AA:BB:CC:DD:EE:FF 下线", 0).Format();
         Assert.Contains("[MAC]", redacted);
         Assert.DoesNotContain("AA:BB:CC:DD:EE:FF", redacted);
+    }
+
+    /// <summary>锁屏强制断连后停留 1 秒才开始检测：保持期内不放行、不计时，结束后才起算并采样。</summary>
+    [Fact]
+    public void LockHold_ForcedOfflineOneSecond_DelaysDetectionAndRecordsSample()
+    {
+        var (cycle, state, logs, clock) = Create(1.5, new[] { 1.5 });
+        var lockAt = clock.Now;
+        cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面", lockAt, 1.0);
+        Assert.True(cycle.HoldActive);
+        Assert.False(cycle.CycleActive);
+        Assert.Equal(0, state.DetectionStartUnixMs);
+
+        // 保持期内即使链路恢复、设备已可解锁，也绝不置放行或冻结终点
+        clock.Advance(0.4);
+        var held = cycle.OnPoll(true, true, true, true, false, false, false, "设备不在场/链路丢失");
+        Assert.False(held.Restarted);
+        Assert.False(held.JustUnlockable);
+        Assert.False(cycle.CycleActive);
+        Assert.False(state.LockScreenUnlockable);
+        Assert.False(cycle.TryEndHold(clock.Now));
+
+        // 满 1 秒后恢复链路并起算检测周期，2 秒后置为可解锁，再提交解锁
+        clock.Advance(0.6);
+        Assert.True(cycle.TryEndHold(clock.Now));
+        Assert.False(cycle.HoldActive);
+        cycle.Start(true, "锁屏停留 1 秒后开始检测");
+        Assert.True(cycle.CycleActive);
+        clock.Advance(2.0);
+        cycle.OnPoll(true, true, true, true, false, false, false, "设备不在场/链路丢失");
+        Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
+        Assert.Single(logs);
+        Assert.True(logs[0].Accepted);
+        Assert.Equal(2.0, state.LastDetectionSeconds, 3);
+        Assert.Equal(new[] { 1.5, 2.0 }, state.DetectionDurations);
+    }
+
+    /// <summary>保持期内手动提交解锁：立即结束保持期，不写样本，不污染历史平均值。</summary>
+    [Fact]
+    public void LockHold_UnlockedBeforeDelayEnd_DiscardsWithoutSample()
+    {
+        var (cycle, state, logs, clock) = Create(1.5, new[] { 1.5 });
+        cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面", clock.Now, 1.0);
+        clock.Advance(0.3);
+        Record(logs, cycle.OnSessionTransition(true, false, true, "会话已解锁"));
+        Assert.False(cycle.HoldActive);
+        Assert.Empty(logs);
+        Assert.Equal(1.5, state.LastDetectionSeconds, 3);
+        Assert.Single(state.DetectionDurations);
+    }
+
+    /// <summary>延迟为 0 时与旧行为一致：锁屏边沿立即启动检测周期。</summary>
+    [Fact]
+    public void LockHold_ZeroDelay_StartsImmediately()
+    {
+        var (cycle, _, _, clock) = Create();
+        cycle.OnSessionTransition(false, true, true, "进入锁屏 / 登录界面", clock.Now, 0);
+        Assert.False(cycle.HoldActive);
+        Assert.True(cycle.CycleActive);
     }
 }
