@@ -127,7 +127,7 @@
                                                        Foreground="{DynamicResource StateWarn}"/>
                                         </Border>
                                     </WrapPanel>
-                                    <!-- 识别耗时以备注形式附在状态卡片内，随检测 / 解锁实时刷新 -->
+                                    <!-- 本次解锁时间点与平均历时检测耗时附在状态卡片内，提交解锁后刷新 -->
                                     <TextBlock x:Name="DetectNote" Style="{StaticResource Label}" TextWrapping="Wrap"
                                                Foreground="{DynamicResource StateMuted}" Margin="0,2,0,0" Text=""/>
                                 </StackPanel>
