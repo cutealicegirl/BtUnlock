@@ -14,6 +14,12 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // 用户会话空闲探测子进程：以退出码回传 GetLastInputInfo 的空闲秒数（255=读取失败）
+        if (args.Any(a => a.Equals("--idle-seconds", StringComparison.OrdinalIgnoreCase)))
+            return IdleProbe.QueryIdleSeconds() is int sec
+                ? Math.Clamp(sec, 0, IdleProbe.MaxSeconds - 1)
+                : IdleProbe.FailureExitCode;
+
         bool force = args.Any(a => a.Equals("--force", StringComparison.OrdinalIgnoreCase));
         string mutexName = force ? @"Global\BtUnlockBootAgentTest" : @"Global\BtUnlockBootAgent";
 

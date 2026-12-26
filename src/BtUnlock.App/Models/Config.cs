@@ -5,7 +5,7 @@ namespace BtUnlock.Models;
 
 public sealed class AppConfig
 {
-    public const int CurrentSchemaVersion = 10;
+    public const int CurrentSchemaVersion = 11;
 
     /// <summary>配置版本，用于把旧版本的内置检测参数无声升级到新默认值，不覆盖用户授权设备与常用开关。</summary>
     /// <remarks>默认值保持 0：旧配置缺少该字段时才能识别为旧版并触发一次迁移。</remarks>
@@ -54,10 +54,14 @@ public sealed class AppConfig
     public int FastPollMs { get; set; } = 200;
     /// <summary>最后一次实测链路连通后的宽限秒数（严格小于）：期间仍视为在场，但不刷新 SignalAt。</summary>
     public int LinkGraceSec { get; set; } = 5;
-    /// <summary>检测不到设备时先预留的确认秒数；满 7 秒仍未检测到即显示「设备已离场 · 即将锁定」。</summary>
-    public int DepartureWarningSec { get; set; } = 7;
-    /// <summary>显示离场预警后到执行自动锁屏的倒计时秒数（2 秒）；9 秒内设备恢复即随时解除锁定指令。</summary>
-    public int LockCountdownSec { get; set; } = 2;
+    /// <summary>检测不到设备时先预留的确认秒数；满 20 秒仍未检测到即显示离场预警，降低短时蓝牙抖动误锁。</summary>
+    public int DepartureWarningSec { get; set; } = 20;
+    /// <summary>显示离场预警后到执行自动锁屏的倒计时秒数（5 秒）；25 秒内设备恢复即随时解除锁定指令。</summary>
+    public int LockCountdownSec { get; set; } = 5;
+    /// <summary>离场确认期间 Uncached 服务查询超时（毫秒）；放宽到 5 秒以等到最终探测结束。</summary>
+    public int DepartureProbeTimeoutMs { get; set; } = 5000;
+    /// <summary>锁屏前用户会话空闲秒数门槛：空闲不足 30 秒则推迟并持续复查；取不到时按原逻辑锁屏。</summary>
+    public int UserIdleLockSec { get; set; } = 30;
     /// <summary>锁屏瞬间强制断开授权设备链路后，在锁屏界面停留多少秒才开始检测设备（默认 1 秒；不影响离场锁屏时序）。</summary>
     /// <summary>保留字段以兼容旧配置；v7.4.0 起不再锁屏强制断连，锁屏后立即正常检测。</summary>
     public int LockScreenDetectDelaySec { get; set; }
@@ -218,8 +222,9 @@ public sealed class AppConfig
                     if (loadedSchema < CurrentSchemaVersion)
                     {
                         cfg.SchemaVersion = CurrentSchemaVersion;
-                        // 升级到更快的靠近响应与更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）；
-                        // schema 8 → 9 迁移为 7 秒确认 + 2 秒锁定；schema 9 → 10 取消锁屏强制断连与 1 秒检测等待，不触发密码重录
+                        // 升级到更稳的离开判定（保留授权设备、AutoLock/AutoUnlock 等用户选择）；
+                        // schema 9 → 10 取消锁屏强制断连与 1 秒检测等待；schema 10 → 11 迁移为 20 秒预警 + 5 秒倒计时、
+                        // 5 秒 Uncached 最终探测与 30 秒用户空闲守卫，均不触发密码重录
                         cfg.Enabled = true;
                         // 保留用户的「蓝牙检测」开关：迁移只升级内置检测参数，
                         // 不能把用户主动关闭的检测重新打开（否则配置闸门会被静默放行）
@@ -230,8 +235,10 @@ public sealed class AppConfig
                         cfg.PollIntervalMs = 300;
                         cfg.FastPollMs = 200;
                         cfg.LinkGraceSec = 5;
-                        cfg.DepartureWarningSec = 7;
-                        cfg.LockCountdownSec = 2;
+                        cfg.DepartureWarningSec = 20;
+                        cfg.LockCountdownSec = 5;
+                        cfg.DepartureProbeTimeoutMs = 5000;
+                        cfg.UserIdleLockSec = 30;
                         cfg.LockScreenDetectDelaySec = 0;
                         cfg.PokeFreshSec = 12;
                         cfg.ProbeTimeoutMs = 1500;

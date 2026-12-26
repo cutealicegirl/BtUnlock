@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BtUnlockAgent</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
-    <Version>7.4.3</Version>
+    <Version>8.0</Version>
     <!-- 后台常驻服务关闭并发 GC：减少堆段与后台 GC 线程，降低内存与 CPU 占用，不影响检测时序 -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -17,6 +17,7 @@
     <Compile Include="..\BtUnlock.App\Models\Config.cs" Link="Shared\Models\Config.cs" />
     <Compile Include="..\BtUnlock.App\Services\BluetoothMonitor.cs" Link="Shared\Services\BluetoothMonitor.cs" />
     <Compile Include="..\BtUnlock.App\Services\SessionLocker.cs" Link="Shared\Services\SessionLocker.cs" />
+    <Compile Include="..\BtUnlock.App\Services\IdleProbe.cs" Link="Shared\Services\IdleProbe.cs" />
     <Compile Include="..\BtUnlock.App\Services\PresenceStore.cs" Link="Shared\Services\PresenceStore.cs" />
     <Compile Include="..\BtUnlock.App\Services\AgentStateStore.cs" Link="Shared\Services\AgentStateStore.cs" />
     <Compile Include="..\BtUnlock.Core\PresenceStateMachine.cs" Link="Shared\Core\PresenceStateMachine.cs" />

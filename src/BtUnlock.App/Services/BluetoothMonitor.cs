@@ -31,6 +31,11 @@ public sealed class BluetoothMonitor : IDisposable
     private DateTime _lastReconnect = DateTime.MinValue;
     private readonly ConcurrentDictionary<string, DateTime> _lastConnectedAt = new();
     private readonly ConcurrentDictionary<string, DateTime> _pokeOk = new();
+    // 离场期间 Uncached 服务查询成功的「不锁屏」证据：与 _pokeOk / 状态机 / 放行快照完全隔离，绝不影响解锁判定
+    private readonly ConcurrentDictionary<string, DateTime> _departurePokeOk = new();
+    private DateTime _lastIdleQueryAt = DateTime.MinValue;
+    private int? _lastIdleSeconds;
+    private bool _pendingLockActive;
     private readonly AgentState _agentState;
     private int _poking;
     private int _forcePoll;
@@ -68,7 +73,7 @@ public sealed class BluetoothMonitor : IDisposable
     public int ReconnectAttempts => MachineState.ReconnectAttempts;
     /// <summary>界面展示用重连状态：仅在去抖通过时置位，不影响解锁判定。</summary>
     public bool UiReconnecting => _uiDebouncer.Visible;
-    /// <summary>检测不到设备满 7 秒后的离场预警：当前状态显示「设备已离场 · 即将锁定」。</summary>
+    /// <summary>检测不到设备满预警时间后的离场预警：当前状态显示「手机已离开，即将自动锁屏」。</summary>
     public bool UiDepartureWarning => _uiDepartureWarning;
     public int ReconnectRetryCount => Math.Max(1, _cfg.ReconnectRetryCount);
     private long SignalAtUnix => MachineState.LastAnySignalAt == default
@@ -356,12 +361,12 @@ public sealed class BluetoothMonitor : IDisposable
         int LinkGraceSec, int PokeFreshSec, int PresentConfirmCount, int AbsentConfirmCount,
         int LockGraceSec, int SignalLossTimeoutSec, int AutoLockCooldownSec,
         int ReconnectRetryCount, int ReconnectRetryIntervalSec, int ProbeTimeoutMs,
-        int DepartureWarningSec, int LockCountdownSec,
-        bool AutoSubmitCredential);
+        int DepartureWarningSec, int LockCountdownSec, int DepartureProbeTimeoutMs,
+        int UserIdleLockSec, bool AutoSubmitCredential);
 
     /// <summary>只读解析 config.json；任何异常/缺失一律保守返回 Valid=false（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig InvalidGate() => new(false, false, false, false, false,
-        true, true, false, -70, -85, 10, 5, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 5, 4, false);
+        true, true, false, -70, -85, 10, 5, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 5, 4, 5000, 30, false);
 
     private static GateConfig GateFromConfig(AppConfig c) => new(
         true, c.Enabled, c.Paused, c.AutoUnlock, c.AutoLock,
@@ -370,7 +375,8 @@ public sealed class BluetoothMonitor : IDisposable
         c.LinkGraceSec, c.PokeFreshSec, c.PresentConfirmCount, c.AbsentConfirmCount,
         c.LockGraceSec, c.SignalLossTimeoutSec, c.AutoLockCooldownSec,
         c.ReconnectRetryCount, c.ReconnectRetryIntervalSec, c.ProbeTimeoutMs,
-        c.DepartureWarningSec, c.LockCountdownSec, c.AutoSubmitCredential);
+        c.DepartureWarningSec, c.LockCountdownSec, c.DepartureProbeTimeoutMs,
+        c.UserIdleLockSec, c.AutoSubmitCredential);
 
     /// <summary>只读配置缓存：仅在 config.json 变化时重新解析；读取失败一律 InvalidGate()（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig ReadGate()
@@ -383,7 +389,10 @@ public sealed class BluetoothMonitor : IDisposable
     {
         _bleSignals.Clear();
         _pokeOk.Clear();
+        _departurePokeOk.Clear();
         _lastConnectedAt.Clear();
+        _pendingLockActive = false;
+        _lastIdleSeconds = null;
         foreach (var d in _devices.Values)
         {
             d.Rssi = -127;
@@ -606,10 +615,29 @@ public sealed class BluetoothMonitor : IDisposable
             ReconnectRetryIntervalSec: gate.ReconnectRetryIntervalSec,
             ProbeTimeoutMs: gate.ProbeTimeoutMs,
             DepartureWarningSec: gate.DepartureWarningSec,
-            LockCountdownSec: gate.LockCountdownSec);
+            LockCountdownSec: gate.LockCountdownSec,
+            UserIdleLockSec: gate.UserIdleLockSec);
+
+        // 离场确认阶段限频读取用户会话空闲时间（约每秒复查一次），取不到则传 null 由状态机按原逻辑锁屏
+        DateTime prevLastAutoLock = MachineState.LastAutoLock;
+        int? idleSeconds = null;
+        if (_isAuthority && (_machine.State == PresenceState.Absent ||
+                             _machine.DepartureWarning || _machine.PendingLockAt != default))
+        {
+            if ((now - _lastIdleQueryAt).TotalMilliseconds >= 900)
+            {
+                _lastIdleQueryAt = now;
+                _lastIdleSeconds = IdleProbe.QueryUserSessionIdleSeconds(_log);
+            }
+            idleSeconds = _lastIdleSeconds;
+        }
+        foreach (var key in _departurePokeOk.Keys)
+            if ((now - _departurePokeOk[key]).TotalSeconds > 30) _departurePokeOk.TryRemove(key, out _);
+        bool holdByDepartureProbe = _departurePokeOk.Values.Any(t => (now - t).TotalSeconds <= 10);
 
         var tick = new PresenceTick(policy, observations, IsWorkstationLocked,
-            _isAuthority && StillPresentNow(auth, now, gate), now);
+            _isAuthority && StillPresentNow(auth, now, gate), now,
+            idleSeconds, holdByDepartureProbe);
         PresenceMachineResult result;
         lock (_machineLock)
         {
@@ -737,20 +765,60 @@ public sealed class BluetoothMonitor : IDisposable
                 PresenceStore.WriteNow(snapshot);
             else
                 PresenceStore.Write(snapshot);
+            bool pendingBefore = _pendingLockActive;
+            bool pendingAfter = result.Next.PendingLockAt != default;
+            _pendingLockActive = pendingAfter;
             if (result.ShouldLock)
             {
-                _log.Info("手机已离开，自动锁屏");
-                SessionLocker.LockWorkstation(_log);
+                // 锁屏前等待一次最终 Uncached 探测结束（最长 5 秒）；成功仅作为「不锁屏」证据，不影响解锁判定
+                bool finalHold = await FinalDepartureProbeAsync(auth, gate, ct);
+                if (finalHold)
+                {
+                    MachineState = result.Next with
+                    {
+                        LastAutoLock = prevLastAutoLock,
+                        PendingLockAt = DateTime.Now.AddSeconds(1)
+                    };
+                    _pendingLockActive = true;
+                    _log.Info("自动锁屏已取消：锁屏前最终 Uncached 探测返回服务可用，继续保持桌面");
+                }
+                else
+                {
+                    string idleDesc = idleSeconds.HasValue
+                        ? $"用户空闲 {idleSeconds.Value} 秒（门槛 {gate.UserIdleLockSec} 秒）"
+                        : "无法读取用户空闲时间，按原逻辑执行";
+                    _log.Info($"自动锁屏：手机离场且锁屏前复核未发现设备，{idleDesc}");
+                    SessionLocker.LockWorkstation(_log);
+                }
+            }
+            else if (result.LockPostponed)
+            {
+                string reason = result.LockDecision == "postpone_uncached"
+                    ? "离场期间 Uncached 探测返回服务可用（仅作不锁屏证据）"
+                    : $"用户空闲 {idleSeconds?.ToString() ?? "未知"} 秒未满 {gate.UserIdleLockSec} 秒";
+                _log.Info($"自动锁屏已推迟：{reason}，稍后持续复查");
+            }
+            else if (pendingBefore && !pendingAfter)
+            {
+                string reason = result.LockDecision switch
+                {
+                    "cancel_recheck" => "锁屏前复核发现设备仍在附近",
+                    "cancel_device" => "设备重新检测在线",
+                    _ => "自动锁屏条件不再满足"
+                };
+                _log.Info($"自动锁屏已取消：{reason}");
             }
             bool needPoke = result.Next.Reconnecting || _state != PresenceState.Present || !_lastHardLinked;
             int pokeGap = result.Next.Reconnecting ? Math.Max(1, gate.ReconnectRetryIntervalSec) : Math.Max(2, _cfg.ReconnectIntervalSec);
+            bool departureMode = result.Next.Reconnecting || result.DepartureWarning ||
+                                 result.Next.PendingLockAt != default || _state == PresenceState.Absent;
             if (gate.PanWatchdog && needPoke && (now - _lastReconnect).TotalSeconds >= pokeGap)
             {
                 _lastReconnect = now;
                 foreach (var o in observations)
                 {
                     if (!_devices.TryGetValue(o.Key, out var info)) continue;
-                    _ = PokeDeviceAsync(info.BluetoothAddress, o.Key, result.Next.Reconnecting);
+                    _ = PokeDeviceAsync(info.BluetoothAddress, o.Key, result.Next.Reconnecting, departureMode);
                 }
             }
         }
@@ -822,8 +890,12 @@ public sealed class BluetoothMonitor : IDisposable
         Interlocked.Exchange(ref _forcePoll, 1);
     }
 
-    /// <summary>仅后台代理调用：对已配对手机做一次 RFCOMM 服务查询以触发重连。</summary>
-    private async Task PokeDeviceAsync(ulong address, string key, bool countAttempt)
+    /// <summary>
+    /// 仅后台代理调用：对已配对手机做一次 Uncached RFCOMM 服务查询以触发重连。
+    /// departureMode=true（离场确认期间）时超时放宽到 5 秒，Success 只写入独立的不锁屏证据，
+    /// 不写 _pokeOk、不改重连计数、不触发强制轮询，绝不影响解锁判定。
+    /// </summary>
+    private async Task PokeDeviceAsync(ulong address, string key, bool countAttempt, bool departureMode)
     {
         if (!Win32Bluetooth.IsRadioAvailable()) return;
         if (Interlocked.CompareExchange(ref _poking, 1, 0) != 0) return;
@@ -832,18 +904,26 @@ public sealed class BluetoothMonitor : IDisposable
             var bt = await BluetoothDevice.FromBluetoothAddressAsync(address);
             if (bt == null)
             {
-                RecordProbeFailure(countAttempt);
+                if (!departureMode) RecordProbeFailure(countAttempt);
                 return;
             }
+            int timeoutMs = departureMode
+                ? Math.Max(1000, _cfg.DepartureProbeTimeoutMs)
+                : Math.Max(600, _cfg.ProbeTimeoutMs);
             var task = bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask();
-            var done = await Task.WhenAny(task, Task.Delay(Math.Max(600, _cfg.ProbeTimeoutMs)));
+            var done = await Task.WhenAny(task, Task.Delay(timeoutMs));
             if (done != task)
             {
-                RecordProbeFailure(countAttempt);
+                if (!departureMode) RecordProbeFailure(countAttempt);
                 return;
             }
             var res = await task;
             bool live = res.Services.Count > 0 || bt.ConnectionStatus == BluetoothConnectionStatus.Connected;
+            if (departureMode)
+            {
+                if (live) _departurePokeOk[key] = DateTime.Now;
+                return;
+            }
             bool radioEvidence = (DateTime.Now - MachineState.LastAnySignalAt).TotalSeconds <=
                                  Math.Max(2, _cfg.FreshEvidenceWindowSec);
             if (live && radioEvidence)
@@ -853,9 +933,52 @@ public sealed class BluetoothMonitor : IDisposable
         }
         catch
         {
-            RecordProbeFailure(countAttempt);
+            if (!departureMode) RecordProbeFailure(countAttempt);
         }
         finally { Interlocked.Exchange(ref _poking, 0); }
+    }
+
+    /// <summary>
+    /// 锁屏前等待一次最终 Uncached 探测结束（最长 5 秒）。
+    /// 返回 true 仅表示拿到「不锁屏」证据；证据只写 _departurePokeOk，不进入任何在场/解锁判定。
+    /// </summary>
+    private async Task<bool> FinalDepartureProbeAsync(List<AuthorizedDevice> auth, GateConfig gate, CancellationToken ct)
+    {
+        if (!Win32Bluetooth.IsRadioAvailable() || ct.IsCancellationRequested) return false;
+        int timeoutMs = Math.Max(1000, gate.DepartureProbeTimeoutMs);
+        var probes = new List<Task<(bool Live, string Key)>>();
+        foreach (var dev in auth)
+        {
+            if (!AuthorizedDevice.TryNormalize(dev.Mac, out var norm)) continue;
+            var key = new string(norm.Where(char.IsAsciiHexDigit).ToArray()).ToUpperInvariant();
+            if (!_devices.TryGetValue(key, out var info) || info.BluetoothAddress == 0) continue;
+            probes.Add(ProbeOneAsync(key, info.BluetoothAddress, timeoutMs));
+        }
+        if (probes.Count == 0) return false;
+        // 每台探测各自在 5 秒内收尾，并发等待一次最终探测结束
+        var results = await Task.WhenAll(probes);
+        foreach (var (live, key) in results)
+        {
+            if (!live) continue;
+            _departurePokeOk[key] = DateTime.Now;
+            return true;
+        }
+        return false;
+    }
+
+    private static async Task<(bool Live, string Key)> ProbeOneAsync(string key, ulong address, int timeoutMs)
+    {
+        try
+        {
+            var bt = await BluetoothDevice.FromBluetoothAddressAsync(address);
+            if (bt == null) return (false, key);
+            var task = bt.GetRfcommServicesAsync(BluetoothCacheMode.Uncached).AsTask();
+            var done = await Task.WhenAny(task, Task.Delay(timeoutMs));
+            if (done != task) return (false, key);
+            var res = await task;
+            return (res.Services.Count > 0 || bt.ConnectionStatus == BluetoothConnectionStatus.Connected, key);
+        }
+        catch { return (false, key); }
     }
 
     /// <summary>前台手动锁屏入口：转交独立进程，避免在 UI 线程同步调用导致卡死。</summary>

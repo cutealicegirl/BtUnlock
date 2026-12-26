@@ -1414,7 +1414,8 @@ public partial class MainWindow : Window
         if (sig == _lastTodoSig) return;
         _lastTodoSig = sig;
         int left = rows.Count(r => !r.Done);
-        // 数量已在「自动解锁」结论中给出，这里只在全部完成时给出简洁徽标，避免同屏重复
+        // 全部完成时清单折叠为「标题 + 全部完成」一行；仍有缺项时才展开明细
+        TodoList.Visibility = left == 0 ? Visibility.Collapsed : Visibility.Visible;
         TodoCount.Text = left == 0 ? "✔ " + L.Get("todo_done") : "";
         SetStateBrush(TodoCount, left == 0 ? "StateOk" : "StateWarn");
         var res = Application.Current.Resources;

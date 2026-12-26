@@ -49,7 +49,8 @@ public sealed record PresencePolicy(
     int ReconnectRetryIntervalSec,
     int ProbeTimeoutMs,
     int DepartureWarningSec,
-    int LockCountdownSec
+    int LockCountdownSec,
+    int UserIdleLockSec = 30
 );
 
 /// <summary>状态机内部记忆（全部为不可变值，便于单元测试与重放）。</summary>
@@ -73,7 +74,9 @@ public sealed record PresenceTick(
     IReadOnlyList<DeviceObservation> Devices,
     bool WorkstationLocked,
     bool StillPresentNow,
-    DateTime Now
+    DateTime Now,
+    int? UserIdleSeconds = null,
+    bool HoldLockOnly = false
 );
 
 public sealed record PresenceMachineResult(
@@ -85,7 +88,9 @@ public sealed record PresenceMachineResult(
     string ActiveKey,
     int ActiveRssi,
     bool GateEnabled,
-    bool DepartureWarning
+    bool DepartureWarning,
+    bool LockPostponed = false,
+    string LockDecision = ""
 );
 
 /// <summary>
@@ -202,9 +207,9 @@ public static class PresenceStateMachine
         DateTime lastPresent = confirmed ? now : prev.LastPresent;
 
         // 离场计时锚定最后一次一手检测证据（链路宽限期不刷新 LastAnySignalAt）：
-        // 检测不到仅预留 DepartureWarningSec（默认 7 秒），满 7 秒仍未确认在场即进入离场预警，
-        // 再过 LockCountdownSec（默认 2 秒）且锁屏前复核仍未发现设备时执行锁屏；
-        // 9 秒内任一时刻重新检测到设备即恢复 Present 并清除待执行锁定。
+        // 检测不到预留 DepartureWarningSec（默认 20 秒），满 20 秒仍未确认在场即进入离场预警，
+        // 再过 LockCountdownSec（默认 5 秒）且锁屏前复核、最终探测与用户空闲守卫均通过时才锁屏；
+        // 25 秒内任一时刻重新检测到设备即恢复 Present 并清除待执行锁定。
         int warnSec = Math.Max(1, p.DepartureWarningSec);
         int countdownSec = Math.Max(1, p.LockCountdownSec);
         bool hasEvidence = lastSignal != default;
@@ -213,7 +218,7 @@ public static class PresenceStateMachine
         bool leaveWindowElapsed = noDevice && hasEvidence && sinceEvidence >= warnSec;
 
         // 离开前的限时重连确认：预警与倒计时期间仍持续主动重连，
-        // 但绝不延长 5s + 4s 的锁定时间表；计数仍只存在于 PresenceMachineState。
+        // 但绝不延长预警 + 倒计时的锁定时间表；计数仍只存在于 PresenceMachineState。
         bool canReconnect = p.AutoLock && noDevice &&
                             (prev.State == PresenceState.Present || prev.DepartureWarning);
         bool reconnecting = canReconnect;
@@ -251,11 +256,16 @@ public static class PresenceStateMachine
 
         bool warning = leaveWindowElapsed && p.AutoLock && !tick.WorkstationLocked && !cancelledByRecheck;
         bool shouldLock = false;
+        bool lockPostponed = false;
+        string lockDecision = "";
         DateTime pendingLockAt = (cancelledByRecheck || state == PresenceState.Present)
             ? default : prev.PendingLockAt;
         if (warning && pendingLockAt == default)
             pendingLockAt = now.AddSeconds(countdownSec);
         DateTime lastAutoLock = prev.LastAutoLock;
+        if (prev.PendingLockAt != default && pendingLockAt == default)
+            lockDecision = cancelledByRecheck ? "cancel_recheck"
+                : state == PresenceState.Present ? "cancel_device" : "cancel_disabled";
         if (pendingLockAt != default && now >= pendingLockAt)
         {
             pendingLockAt = default;
@@ -263,8 +273,27 @@ public static class PresenceStateMachine
                 (now - lastAutoLock).TotalSeconds >= Math.Max(0, p.AutoLockCooldownSec) &&
                 !tick.StillPresentNow)
             {
-                shouldLock = true;
-                lastAutoLock = now;
+                if (tick.HoldLockOnly)
+                {
+                    // Uncached 服务查询成功仅作为「不锁屏」证据：不改在场判定、不刷新解锁证据，顺延复查
+                    lockPostponed = true;
+                    lockDecision = "postpone_uncached";
+                    pendingLockAt = now.AddSeconds(1);
+                }
+                else if (tick.UserIdleSeconds.HasValue &&
+                         tick.UserIdleSeconds.Value < Math.Max(1, p.UserIdleLockSec))
+                {
+                    // 用户仍在操作：推迟锁屏并持续复查；不刷新 lastAutoLock，也不放宽解锁条件
+                    lockPostponed = true;
+                    lockDecision = "postpone_idle";
+                    pendingLockAt = now.AddSeconds(1);
+                }
+                else
+                {
+                    shouldLock = true;
+                    lastAutoLock = now;
+                    lockDecision = tick.UserIdleSeconds.HasValue ? "lock_idle" : "lock_idle_unknown";
+                }
             }
         }
 
@@ -284,7 +313,8 @@ public static class PresenceStateMachine
             DepartureWarning: showWarning);
 
         return new PresenceMachineResult(next, confirmed, weakNearby, shouldLock, true,
-            state == PresenceState.Present ? bestKey : "", bestRssi, true, showWarning);
+            state == PresenceState.Present ? bestKey : "", bestRssi, true, showWarning,
+            lockPostponed, lockDecision);
     }
 
     /// <summary>

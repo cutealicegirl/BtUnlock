@@ -299,6 +299,89 @@ public static class SessionLocker
         }
     }
 
+    /// <summary>
+    /// 以 SYSTEM 身份在已登录的交互用户会话中启动隐藏子进程（复用 WTSQueryUserToken / CreateProcessAsUserW，
+    /// 供 GetLastInputInfo 空闲探测等在用户会话中运行的轻量子进程使用）。
+    /// 仅投递到未锁屏的 Active 会话；waitMs 内退出时通过 exitCode 回传结果，超时则 exitCode 保持 -1。
+    /// </summary>
+    public static bool LaunchInUserSession(string exePath, string arguments, Logger? log,
+        int waitMs, out int exitCode)
+    {
+        exitCode = -1;
+        foreach (int sid in GetTargetSessions())
+        {
+            if (IsSessionLockedInSession(sid)) continue;
+            if (LaunchInSession(sid, exePath, arguments, log, waitMs, out exitCode)) return true;
+        }
+        return false;
+    }
+
+    private static bool LaunchInSession(int sessionId, string exePath, string arguments,
+        Logger? log, int waitMs, out int exitCode)
+    {
+        exitCode = -1;
+        if (!WTSQueryUserToken((uint)sessionId, out IntPtr userToken))
+        {
+            log?.Warn($"WTSQueryUserToken(session={sessionId}) 失败 err={Marshal.GetLastWin32Error()}");
+            return false;
+        }
+
+        IntPtr primaryToken = IntPtr.Zero;
+        IntPtr env = IntPtr.Zero;
+        try
+        {
+            if (!DuplicateTokenEx(userToken, TOKEN_ALL_ACCESS, IntPtr.Zero,
+                    SecurityImpersonation, TokenPrimary, out primaryToken))
+            {
+                log?.Warn($"DuplicateTokenEx 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+            if (!CreateEnvironmentBlock(out env, primaryToken, false))
+            {
+                log?.Warn($"CreateEnvironmentBlock 失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+
+            string cmdLine = $"\"{exePath}\" {arguments}";
+            var si = new STARTUPINFO
+            {
+                cb = Marshal.SizeOf<STARTUPINFO>(),
+                lpDesktop = @"winsta0\default"
+            };
+            if (!CreateProcessAsUserW(primaryToken, exePath, cmdLine,
+                    IntPtr.Zero, IntPtr.Zero, false, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                    env, null, ref si, out PROCESS_INFORMATION pi))
+            {
+                log?.Warn($"CreateProcessAsUser(session={sessionId}) 启动子进程失败 err={Marshal.GetLastWin32Error()}");
+                return false;
+            }
+            try
+            {
+                const uint WAIT_OBJECT_0 = 0x00000000;
+                uint wait = WaitForSingleObject(pi.hProcess, (uint)Math.Max(0, waitMs));
+                if (wait == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, out uint code))
+                    exitCode = unchecked((int)code);
+            }
+            finally
+            {
+                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+                if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Warn($"向会话 {sessionId} 启动子进程异常：{ex.Message}");
+            return false;
+        }
+        finally
+        {
+            if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+            if (primaryToken != IntPtr.Zero) CloseHandle(primaryToken);
+            CloseHandle(userToken);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct WTS_SESSION_INFO
     {

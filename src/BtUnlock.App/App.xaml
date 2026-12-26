@@ -82,7 +82,7 @@
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="12,7"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -183,7 +183,7 @@
 
         <Style x:Key="Input" TargetType="TextBox">
             <Setter Property="Padding" Value="9,6"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Background" Value="{DynamicResource InputBg}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
             <Setter Property="BorderThickness" Value="1"/>
@@ -196,19 +196,19 @@
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
         </Style>
 
-        <!-- 统一字号阶梯：正文 12、说明 11.5、角标 11；长文本统一自动换行或省略，保证三语在高缩放下不截断 -->
+        <!-- 统一字号阶梯：12 / 14 / 16 / 20 四档，最小 12；长文本统一自动换行，保证三语在最小窗口下不截断 -->
         <Style x:Key="TextBody" TargetType="TextBlock">
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="TextNote" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
             <Setter Property="TextWrapping" Value="Wrap"/>
         </Style>
         <Style x:Key="TextBadge" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
         <Style x:Key="Label" TargetType="TextBlock" BasedOn="{StaticResource TextNote}"/>
@@ -217,7 +217,8 @@
              三列同类信息用不同色区分，DynamicResource 随图片明暗自适应 -->
         <Style x:Key="PairChipText" TargetType="TextBlock">
             <Setter Property="TextAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="11"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding PairOk}" Value="True">
@@ -227,7 +228,8 @@
         </Style>
         <Style x:Key="LinkChipText" TargetType="TextBlock">
             <Setter Property="TextAlignment" Value="Center"/>
-            <Setter Property="FontSize" Value="10.5"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource StateMuted}"/>
             <Style.Triggers>
                 <DataTrigger Binding="{Binding LinkOk}" Value="True">
@@ -352,7 +354,7 @@
         <Style x:Key="Switch" TargetType="CheckBox">
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMain}"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -384,16 +386,16 @@
         </Style>
 
         <Style x:Key="SwitchSmall" TargetType="CheckBox" BasedOn="{StaticResource Switch}">
-            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="Foreground" Value="{DynamicResource TextSub}"/>
         </Style>
 
         <!-- 母菜单（左侧主导航）：默认字号明显大于页面内的子级文字，形成清晰的层级比例 -->
         <Style x:Key="NavBtn" TargetType="Button">
             <Setter Property="Foreground" Value="{DynamicResource SideText}"/>
-            <Setter Property="FontSize" Value="14.5"/>
+            <Setter Property="FontSize" Value="14"/>
             <Setter Property="HorizontalContentAlignment" Value="Left"/>
-            <Setter Property="Padding" Value="12,9"/>
+            <Setter Property="Padding" Value="9,9"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Cursor" Value="Hand"/>
