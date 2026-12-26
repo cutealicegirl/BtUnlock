@@ -145,10 +145,10 @@ public sealed class BluetoothMonitor : IDisposable
     }
 
     /// <summary>会话解锁、暂停或蓝牙关闭：作废本次锁屏周期，不计样本。
-    /// 若会话已解锁且放行快照此前已写出，说明 CP 已读到放行快照并完成解锁，立即补记样本避免丢样本。</summary>
+    /// 若会话已解锁且放行快照此前已写出，说明用户已提交解锁进入桌面，此刻立即落盘并刷新「本次检测耗时」。</summary>
     private void CancelDetectionCycle(string reason, bool snapshotAlreadyDelivered = false)
     {
-        if (snapshotAlreadyDelivered && _lockCycleActive && _stats.Running && _stats.UnlockableSnapshotWritten)
+        if (snapshotAlreadyDelivered && _stats.UnlockableSnapshotWritten)
         {
             CompleteDetectionCycle(reason + "（放行快照已生效）");
             return;
@@ -193,8 +193,9 @@ public sealed class BluetoothMonitor : IDisposable
     }
 
     /// <summary>
-    /// 完成一次锁屏识别：终点是「最后一次把状态置为可解锁」的瞬间，
-    /// 提交解锁前在可解锁界面停留的时间一律不计入；只有异常才会废弃并重起整个原子过程。
+    /// 提交解锁进入桌面瞬间落盘并刷新「本次检测耗时」：
+    /// 终点严格取「最后一次把状态置为可解锁」冻结的时刻，提交前在可解锁界面停留的时间一律不计入；
+    /// 只有中途异常才会废弃并重起整个原子过程。
     /// </summary>
     private void CompleteDetectionCycle(string reason)
     {
@@ -848,7 +849,8 @@ public sealed class BluetoothMonitor : IDisposable
             if (justUnlockable)
             {
                 PresenceStore.WriteNow(snapshot);
-                // 最后一次置为可解锁的瞬间即原子过程终点；随后提交前的停留时间不记录
+                // 最后一次置为可解锁只冻结原子过程终点，提交前的停留时间不累加；
+                // 真正的「本次检测耗时」在用户提交解锁进入桌面的瞬间落盘刷新。
                 if (lockScreenContext && _lockCycleActive && _stats.Running)
                 {
                     long tickNow = Environment.TickCount64;
@@ -856,7 +858,6 @@ public sealed class BluetoothMonitor : IDisposable
                     _agentState.DetectionLiveSeconds = _stats.LiveSeconds(tickNow);
                     _agentState.LockScreenUnlockable = unlockable;
                     AgentStateStore.Save(_agentState);
-                    CompleteDetectionCycle("检测到设备并置为可解锁");
                 }
                 else if (unlockableChanged)
                 {
