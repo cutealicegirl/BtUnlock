@@ -4,6 +4,8 @@ namespace BtUnlock.Core;
 /// 识别耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
 /// 统计口径是一次不可中断的原子过程：锁定后进入锁屏界面（或异常后重启）→ 开始检测 → 检测到授权设备
 /// → 将放行快照置为可通过鼠标/键盘提交解锁为止的总耗时。
+/// 原子过程只存在于锁屏 / 登录界面：桌面常驻阶段既不置为「可解锁」，也不启动/重启/完成原子计时，
+/// 更不产生样本；解锁进入桌面时立即作废未完成的周期（放行快照已生效则补记该最后一次样本）。
 /// 原子过程中一旦出现任何异常（设备突然下线/不在场、链路丢失、放行失效、检测抛异常），
 /// 已累计的起点与分段全部作废，必须从当前时刻重新起算一次完整原子过程，不写样本；
 /// 最终计入「上次 / 平均」的是点击提交进入桌面前最后一次完整原子过程的耗时。
@@ -153,14 +155,17 @@ public sealed class DetectionStats
 /// <summary>
 /// 与凭据提供程序 LoadPresence 放行条件严格对齐的纯判定，
 /// 用于确定「已置为可通过鼠标或键盘操作解锁」的准确计时终点。
+/// 「可解锁」只在锁屏 / 登录界面生效：桌面侧无论设备是否在场都不得返回 true。
 /// </summary>
 public static class UnlockablePresence
 {
     public static bool IsReady(
+        bool lockScreenContext,
         string? state, string? mac, bool enabled, bool radioOk, bool connected,
         long signalAtUnixSec, long nowUnixSec,
         bool requireConnectedLink = true, int maxSignalAgeSec = DetectionStats.MaxSignalAgeSec)
     {
+        if (!lockScreenContext) return false;
         if (!string.Equals(state, "Present", StringComparison.Ordinal)) return false;
         if (string.IsNullOrWhiteSpace(mac)) return false;
         if (!enabled || !radioOk) return false;

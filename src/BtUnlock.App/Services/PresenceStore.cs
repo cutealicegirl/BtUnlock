@@ -10,6 +10,8 @@ public sealed class PresenceSnapshot
     public string State { get; set; } = "Unknown";
     public long Timestamp { get; set; }
     public bool AutoSubmit { get; set; }
+    /// <summary>CP 放行闸门：只有锁屏 / 登录界面且自动解锁条件全部满足时才为 true；
+    /// 桌面常驻阶段恒为 false，确保「可解锁」状态不会在桌面被置位。</summary>
     public bool Enabled { get; set; }
     /// <summary>写入方确认本机蓝牙无线电真实可用；为 false 时锁屏组件一律拒绝解锁并给出重点提示。</summary>
     public bool RadioOk { get; set; }

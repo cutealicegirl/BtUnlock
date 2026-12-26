@@ -1350,9 +1350,9 @@ public partial class MainWindow : Window
             DetectNote.Text = L.Get("detect_note_paused");
             SetStateBrush(DetectNote, "StateWarn");
         }
-        else if (mon.CurrentDetectionSeconds > 0)
+        else if (status.WorkstationLocked && mon.CurrentDetectionSeconds > 0)
         {
-            // 锁屏识别进行中：直接展示后台代理权威计时起点的实时秒数，每 0.5 秒跳动一次
+            // 仅锁屏 / 登录界面存在识别耗时原子过程；桌面常驻阶段即使设备在场也不显示实时检测计时
             DetectNote.Text = mon.LastDetectionSeconds >= 0
                 ? L.Fmt("detect_note_live", mon.CurrentDetectionSeconds, mon.LastDetectionSeconds)
                 : L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);

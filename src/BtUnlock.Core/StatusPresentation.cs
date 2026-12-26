@@ -40,4 +40,8 @@ public static class StatusPresentation
     /// <summary>桌面且功能就绪、授权设备在场：手机离开时即可自动锁屏，即「可锁定」。</summary>
     public static bool IsLockableOnDesktop(bool workstationLocked, bool ready, bool present) =>
         !workstationLocked && ready && present;
+
+    /// <summary>识别耗时原子过程只允许存在于锁屏 / 登录界面，且检测未被暂停、蓝牙可用。</summary>
+    public static bool IsDetectionCycleAllowed(bool lockScreenContext, bool paused, bool radioAvailable) =>
+        lockScreenContext && !paused && radioAvailable;
 }
