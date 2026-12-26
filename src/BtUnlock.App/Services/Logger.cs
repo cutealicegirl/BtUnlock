@@ -95,6 +95,9 @@ public sealed class Logger
         Log(m, "DEBUG");
     }
 
+    /// <summary>仅写入日志文件的排障细节：DEBUG 级别不会出现在界面记录中。</summary>
+    public void Technical(string m) => Log(m, "DEBUG");
+
     public void Clear()
     {
         lock (_lock)

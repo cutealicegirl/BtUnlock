@@ -116,6 +116,72 @@ public sealed class AppConfig
     /// <summary>配置从旧版迁移时置位：需要删除旧 cred.bin 并提示用户重新输入密码。</summary>
     public static bool NeedsCredentialReentry { get; private set; }
 
+    private static readonly BtUnlock.Core.ConfigChangeDetector _change = new();
+    private static AppConfig? _cachedConfig;
+    private static string _cachedSignature = "";
+    private static bool _cachedValid;
+
+    /// <summary>
+    /// 配置缓存：文件时间/长度未变时不再读取与解析 config.json；
+    /// 变更或读取失败时重新解析一次，读取失败一律返回 Valid=false（拒绝解锁）。
+    /// 同时返回稳定的设置签名，供后台服务判断是否重载监控。
+    /// </summary>
+    public static (AppConfig Config, string Signature, bool Valid) LoadCachedWithSignature()
+    {
+        try
+        {
+            var fi = new FileInfo(ConfigPath);
+            if (!fi.Exists)
+            {
+                _change.Invalidate();
+                _cachedConfig = null;
+                _cachedSignature = "";
+                _cachedValid = false;
+                return (new AppConfig { SchemaVersion = CurrentSchemaVersion }, "", false);
+            }
+            if (_cachedConfig != null && !_change.ShouldReload(fi.LastWriteTimeUtc.Ticks, fi.Length))
+                return (_cachedConfig, _cachedSignature, _cachedValid);
+
+            var text = File.ReadAllText(ConfigPath);
+            using (var doc = JsonDocument.Parse(text))
+            {
+                var sb = new System.Text.StringBuilder();
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !doc.RootElement.TryGetProperty("Enabled", out _) ||
+                    !doc.RootElement.TryGetProperty("AutoUnlock", out _))
+                {
+                    _cachedValid = false;
+                    _cachedSignature = "INVALID";
+                }
+                else
+                {
+                    AppendStableSignature(doc.RootElement, sb);
+                    _cachedSignature = sb.ToString();
+                    _cachedValid = true;
+                }
+            }
+            var cfg = DeserializeAndMigrate(text);
+            _cachedConfig = cfg ?? new AppConfig { SchemaVersion = CurrentSchemaVersion };
+            _cachedValid = _cachedValid && cfg != null;
+            _configUnreadable = !_cachedValid;
+            _change.Mark(fi.LastWriteTimeUtc.Ticks, fi.Length);
+            return (_cachedConfig, _cachedSignature, _cachedValid);
+        }
+        catch
+        {
+            _change.Invalidate();
+            _cachedConfig = null;
+            _cachedSignature = "INVALID";
+            _cachedValid = false;
+            if (File.Exists(ConfigPath)) _configUnreadable = true;
+            return (new AppConfig { SchemaVersion = CurrentSchemaVersion }, "INVALID", false);
+        }
+    }
+
+    public static AppConfig LoadCached() => LoadCachedWithSignature().Config;
+
+    public static void InvalidateCache() => _change.Invalidate();
+
     public static AppConfig Load()
     {
         _configUnreadable = false;
@@ -136,9 +202,13 @@ public sealed class AppConfig
 
     private static AppConfig? LoadCore()
     {
-        if (File.Exists(ConfigPath))
+        return File.Exists(ConfigPath) ? DeserializeAndMigrate(File.ReadAllText(ConfigPath)) : null;
+    }
+
+    private static AppConfig? DeserializeAndMigrate(string text)
+    {
         {
-            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(ConfigPath), JsonOpts);
+            var cfg = JsonSerializer.Deserialize<AppConfig>(text, JsonOpts);
             if (cfg != null)
             {
                     int loadedSchema = cfg.SchemaVersion;
@@ -225,18 +295,7 @@ public sealed class AppConfig
     /// 供后台服务判断配置是否发生「影响检测行为」的变化；忽略识别耗时统计与设备实时信号
     /// （LastSeen / LastRssi），避免每次检测采样写回配置都重建监控实例、打断快速解锁。
     /// </summary>
-    public static string SettingsSignature()
-    {
-        try
-        {
-            if (!File.Exists(ConfigPath)) return "";
-            using var doc = JsonDocument.Parse(File.ReadAllText(ConfigPath));
-            var sb = new System.Text.StringBuilder();
-            AppendStableSignature(doc.RootElement, sb);
-            return sb.ToString();
-        }
-        catch { return ""; }
-    }
+    public static string SettingsSignature() => LoadCachedWithSignature().Signature;
 
     private static readonly HashSet<string> VolatileStatKeys = new(StringComparer.Ordinal)
     {
@@ -288,6 +347,7 @@ public sealed class AppConfig
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOpts));
         File.Move(tmp, ConfigPath, true);
         SecureAcl.ProtectFile(ConfigPath);
+        InvalidateCache();
     }
 }
 

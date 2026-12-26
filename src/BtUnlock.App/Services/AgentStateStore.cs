@@ -34,16 +34,27 @@ public static class AgentStateStore
     private static readonly object SaveLock = new();
     // 读取失败（原子替换瞬间、状态文件被占用）时沿用上次成功值，避免识别耗时闪回「暂无记录」
     private static AgentState? _cache;
+    private static readonly BtUnlock.Core.ConfigChangeDetector _change = new();
 
     public static AgentState Load()
     {
         try
         {
-            if (!File.Exists(AppConfig.AgentStatePath)) return _cache ?? new AgentState();
+            var fi = new FileInfo(AppConfig.AgentStatePath);
+            if (!fi.Exists) return _cache ?? new AgentState();
+            lock (SaveLock)
+            {
+                if (_cache != null && !_change.ShouldReload(fi.LastWriteTimeUtc.Ticks, fi.Length))
+                    return _cache;
+            }
             var state = JsonSerializer.Deserialize<AgentState>(File.ReadAllText(AppConfig.AgentStatePath));
             if (state != null)
             {
-                lock (SaveLock) _cache = state;
+                lock (SaveLock)
+                {
+                    _cache = state;
+                    _change.Mark(fi.LastWriteTimeUtc.Ticks, fi.Length);
+                }
                 return state;
             }
         }
@@ -66,6 +77,12 @@ public static class AgentStateStore
                 // 不在每次高频保存时重写 ACL，避免放大读取竞态窗口或误删统计文件。
                 // 保存登录密码前的 SecureAcl.EnsureDataDirectoryLockedDown 会统一核验并修正所有者。
                 _cache = state;
+                try
+                {
+                    var fi = new FileInfo(AppConfig.AgentStatePath);
+                    _change.Mark(fi.LastWriteTimeUtc.Ticks, fi.Length);
+                }
+                catch { _change.Invalidate(); }
             }
             catch { }
         }
@@ -73,7 +90,7 @@ public static class AgentStateStore
 
     public static void Clear()
     {
-        lock (SaveLock) _cache = null;
+        lock (SaveLock) { _cache = null; _change.Invalidate(); }
         try { if (File.Exists(AppConfig.AgentStatePath)) File.Delete(AppConfig.AgentStatePath); }
         catch { }
     }

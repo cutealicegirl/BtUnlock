@@ -50,6 +50,8 @@ public sealed class BluetoothMonitor : IDisposable
     private bool _sessionLocked;
     private DateTime _bleFastAt = DateTime.MinValue;
     private bool _radioAvailable = true;
+    // 最近一次在场状态切换时间：用于判定「在场且稳定」，避免在刚连上/刚离开时降频
+    private DateTime _lastStateChangeAt = DateTime.MinValue;
     // 仅用于界面展示的去抖状态：连续 3 秒才显示重连文案，显示后至少保持 2 秒；不影响解锁判定
     private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
@@ -187,7 +189,7 @@ public sealed class BluetoothMonitor : IDisposable
     private void CheckSessionTransition(DateTime now)
     {
         if (!_isAuthority) return;
-        // 250ms 粒度足够捕捉锁屏起点，又不会因高频枚举 LogonUI 影响检测性能
+        // 250ms 粒度足够捕捉锁屏起点；实际查询由 SessionLocker 的 1 秒 WTS 会话缓存承担，不枚举进程
         if ((now - _lastSessionCheck).TotalMilliseconds < 250) return;
         _lastSessionCheck = now;
         bool locked;
@@ -351,9 +353,17 @@ public sealed class BluetoothMonitor : IDisposable
                 InvalidatePresence(L.Get("status_detecting"));
             }
             if (Interlocked.CompareExchange(ref _forcePoll, 0, 1) == 1) continue;
-            int interval = _sessionLocked || _state != PresenceState.Present
-                ? Math.Max(150, _cfg.FastPollMs)
-                : Math.Max(150, _cfg.PollIntervalMs);
+            // 只在「在场且连续稳定 3 秒以上、链路实测连通、无离场预警与重连」时降频；
+            // 锁屏识别与离场 5+4 秒确认阶段始终维持原速，不改变任何判定与锁屏时序
+            bool workstationLocked = _sessionLocked || IsWorkstationLocked;
+            bool reconnecting = MachineState.Reconnecting || _uiDebouncer.Visible;
+            bool stablePresent = _state == PresenceState.Present && _lastHardLinked &&
+                                 !_uiDepartureWarning && !reconnecting &&
+                                 _lastStateChangeAt != DateTime.MinValue &&
+                                 (DateTime.Now - _lastStateChangeAt).TotalSeconds >= 3;
+            int interval = PollingIntervalPolicy.NextInterval(
+                _cfg.FastPollMs, _cfg.PollIntervalMs, workstationLocked,
+                _state == PresenceState.Present, _uiDepartureWarning, reconnecting, stablePresent);
             // 放行快照已写出、CP 复检窗口未满时，精确等到可解锁边沿的下一次轮询，
             // 让样本在真实可解锁瞬间落盘，不再多等一整个轮询周期造成统计与展示延迟。
             if (_isAuthority && _stats.Running && _stats.UnlockableSnapshotWritten &&
@@ -391,36 +401,20 @@ public sealed class BluetoothMonitor : IDisposable
     private static GateConfig InvalidGate() => new(false, false, false, false, false,
         true, true, false, -70, -85, 10, 5, 12, 1, 4, 5, 15, 10, 3, 2, 1500, 5, 4, false);
 
+    private static GateConfig GateFromConfig(AppConfig c) => new(
+        true, c.Enabled, c.Paused, c.AutoUnlock, c.AutoLock,
+        c.RequireConnectedLink, c.StrictPairedOnly, c.PanWatchdog,
+        c.UnlockRssiThreshold, c.LockRssiThreshold, c.FreshEvidenceWindowSec,
+        c.LinkGraceSec, c.PokeFreshSec, c.PresentConfirmCount, c.AbsentConfirmCount,
+        c.LockGraceSec, c.SignalLossTimeoutSec, c.AutoLockCooldownSec,
+        c.ReconnectRetryCount, c.ReconnectRetryIntervalSec, c.ProbeTimeoutMs,
+        c.DepartureWarningSec, c.LockCountdownSec, c.AutoSubmitCredential);
+
+    /// <summary>只读配置缓存：仅在 config.json 变化时重新解析；读取失败一律 InvalidGate()（拒绝解锁），绝不在代理侧写配置。</summary>
     private static GateConfig ReadGate()
     {
-        try
-        {
-            var path = AppConfig.ConfigPath;
-            if (!File.Exists(path)) return InvalidGate();
-            using var doc = JsonDocument.Parse(File.ReadAllText(path));
-            var r = doc.RootElement;
-            static bool GetBool(JsonElement e, string name, bool def) =>
-                e.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
-                    ? v.GetBoolean() : def;
-            static int GetInt(JsonElement e, string name, int def) =>
-                e.TryGetProperty(name, out var v) && v.TryGetInt32(out var n) ? n : def;
-            if (r.ValueKind != JsonValueKind.Object ||
-                !r.TryGetProperty("Enabled", out _) || !r.TryGetProperty("AutoUnlock", out _))
-                return InvalidGate();
-            return new GateConfig(true,
-                GetBool(r, "Enabled", false), GetBool(r, "Paused", true), GetBool(r, "AutoUnlock", false),
-                GetBool(r, "AutoLock", false), GetBool(r, "RequireConnectedLink", true),
-                GetBool(r, "StrictPairedOnly", true), GetBool(r, "PanWatchdog", false),
-                GetInt(r, "UnlockRssiThreshold", -70), GetInt(r, "LockRssiThreshold", -85),
-                GetInt(r, "FreshEvidenceWindowSec", 10), GetInt(r, "LinkGraceSec", 5),
-                GetInt(r, "PokeFreshSec", 12), GetInt(r, "PresentConfirmCount", 1),
-                GetInt(r, "AbsentConfirmCount", 4), GetInt(r, "LockGraceSec", 5),
-                GetInt(r, "SignalLossTimeoutSec", 15), GetInt(r, "AutoLockCooldownSec", 10),
-                GetInt(r, "ReconnectRetryCount", 3), GetInt(r, "ReconnectRetryIntervalSec", 2),
-                GetInt(r, "ProbeTimeoutMs", 1500), GetInt(r, "DepartureWarningSec", 5),
-                GetInt(r, "LockCountdownSec", 4), GetBool(r, "AutoSubmitCredential", false));
-        }
-        catch { return InvalidGate(); }
+        var (cfg, _, valid) = AppConfig.LoadCachedWithSignature();
+        return valid ? GateFromConfig(cfg) : InvalidGate();
     }
 
     private void InvalidatePresence(string reason)
@@ -648,6 +642,7 @@ public sealed class BluetoothMonitor : IDisposable
         }
         var prevState = _state;
         _state = result.Next.State;
+        if (_state != prevState) _lastStateChangeAt = now;
         // 代理将状态机维护的重连展示状态写入 state.json，客户端只读
         if (_isAuthority &&
             (_agentState.Reconnecting != result.Next.Reconnecting || _agentState.ReconnectAttempts != result.Next.ReconnectAttempts))
@@ -690,9 +685,10 @@ public sealed class BluetoothMonitor : IDisposable
             }
         }
 
+        // 同一轮只读取一次 state.json（且仅在文件变化时反序列化），避免统计属性与 UI 分支重复读盘
+        var uiState = _isAuthority ? _agentState : AgentStateStore.Load();
         // UI 展示去抖：后台重连尝试超过 1 次后连续 3 秒仍无法连接才显示「正在确认设备连接」，
         // 显示后至少保持 2 秒；去抖只影响文案，不影响在场判定、自动锁屏与解锁放行。
-        var uiState = _isAuthority ? _agentState : AgentStateStore.Load();
         if (!_isAuthority)
         {
             var sig = DetectionStatsView.Of(uiState.LastDetectionSeconds, uiState.DetectionDurations, uiState.DetectionStartUnixMs);

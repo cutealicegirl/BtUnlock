@@ -14,7 +14,7 @@ public static class AvatarIcons
     public static Uri PackUri(string? id) => ThemeResources.AvatarUri(id);
 
     /// <summary>加载 256x256 头像位图（冻结后可跨线程使用），用于窗口/任务栏图标与界面 logo。</summary>
-    public static BitmapImage LoadBitmap(string? id) => ThemeResources.LoadAvatarBitmap(id);
+    public static BitmapImage? LoadBitmap(string? id) => ThemeResources.LoadAvatarBitmap(id);
 
     /// <summary>读取头像 PNG 原始字节，供托盘按系统 DPI 动态合成带状态色圆点的图标。</summary>
     public static byte[]? LoadPngBytes(string? id) => ThemeResources.LoadAvatarBytes(id);

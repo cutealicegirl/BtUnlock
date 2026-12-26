@@ -1,17 +1,25 @@
 using System.Drawing;
 using System.Windows.Media.Imaging;
+using BtUnlock.Core;
 using BtUnlock.Models;
 
 namespace BtUnlock.Services;
 
-/// <summary>主题资源统一入口：头像（00 原生 + 01..10 蓝牙娘）、各主题多尺寸 ICO、10 张萌娘专属背景图。
+/// <summary>主题资源统一入口：头像（00 原生 + 01..11 蓝牙娘）、各主题多尺寸 ICO、11 张萌娘专属背景图。
 /// 所有资源随程序集内嵌（pack://），同时可在安装目录释放给凭据提供程序 / Shell 快捷方式使用；
-/// 仅影响外观，不参与任何检测、解锁与安全判定。</summary>
+/// 仅影响外观，不参与任何检测、解锁与安全判定。
+/// 图片单例缓存：同一张头像/背景在进程中只解码并保留一份，按显示尺寸解码，窗口隐藏时主动释放。</summary>
 public static class ThemeResources
 {
+    private static readonly object ImageLock = new();
+    private static string _avatarKey = "";
+    private static BitmapImage? _avatarImage;
+    private static string _backgroundKey = "";
+    private static BitmapImage? _backgroundImage;
+
     public static string Normalize(string? id) => AppConfig.NormalizeThemeId(id);
 
-    /// <summary>是否娘化主题（01..10）；00 为经典原生主题。</summary>
+    /// <summary>是否娘化主题（01..11）；00 为经典原生主题。</summary>
     public static bool IsMoe(string? id) => AppThemes.IsMoe(id);
 
     public static Uri AvatarUri(string? id) =>
@@ -29,32 +37,81 @@ public static class ThemeResources
             : null;
     }
 
-    public static BitmapImage LoadAvatarBitmap(string? id)
+    /// <summary>读取图片原始像素尺寸，仅解码文件头，不解压整张位图。</summary>
+    public static (int Width, int Height) ReadPixelSize(Uri uri)
     {
-        var bi = new BitmapImage();
-        bi.BeginInit();
-        bi.CacheOption = BitmapCacheOption.OnLoad;
-        bi.UriSource = AvatarUri(id);
-        bi.EndInit();
-        bi.Freeze();
-        return bi;
+        try
+        {
+            var frame = BitmapFrame.Create(uri, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            return (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch { return (0, 0); }
     }
 
-    public static BitmapImage? LoadBackgroundBitmap(string? id)
+    public static BitmapImage? LoadAvatarBitmap(string? id)
+    {
+        var key = Normalize(id);
+        lock (ImageLock)
+        {
+            if (_avatarImage != null && _avatarKey == key) return _avatarImage;
+            try
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.UriSource = AvatarUri(key);
+                bi.EndInit();
+                bi.Freeze();
+                _avatarKey = key;
+                _avatarImage = bi;
+                return bi;
+            }
+            catch { return null; }
+        }
+    }
+
+    /// <summary>按显示尺寸（物理像素）等比缩放解码主题背景；同一尺寸只保留一份冻结位图。</summary>
+    public static BitmapImage? LoadBackgroundBitmap(string? id, int displayWidth = 0, int displayHeight = 0)
     {
         var uri = BackgroundUri(id);
         if (uri == null) return null;
-        try
+        var (srcW, srcH) = ReadPixelSize(uri);
+        var (decodeW, decodeH) = ImageDecodePolicy.DecodeSize(srcW, srcH, displayWidth, displayHeight);
+        var key = $"{Normalize(id)}|{decodeW}x{decodeH}";
+        lock (ImageLock)
         {
-            var bi = new BitmapImage();
-            bi.BeginInit();
-            bi.CacheOption = BitmapCacheOption.OnLoad;
-            bi.UriSource = uri;
-            bi.EndInit();
-            bi.Freeze();
-            return bi;
+            if (_backgroundImage != null && _backgroundKey == key) return _backgroundImage;
+            try
+            {
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                if (decodeW > 0 && decodeH > 0 && (decodeW != srcW || decodeH != srcH))
+                {
+                    bi.DecodePixelWidth = decodeW;
+                    bi.DecodePixelHeight = decodeH;
+                }
+                bi.UriSource = uri;
+                bi.EndInit();
+                bi.Freeze();
+                _backgroundKey = key;
+                _backgroundImage = bi;
+                return bi;
+            }
+            catch { return null; }
         }
-        catch { return null; }
+    }
+
+    /// <summary>窗口隐藏或切换背景模式时释放图片缓存，避免常驻大图占用内存。</summary>
+    public static void ClearImageCache()
+    {
+        lock (ImageLock)
+        {
+            _avatarKey = "";
+            _avatarImage = null;
+            _backgroundKey = "";
+            _backgroundImage = null;
+        }
     }
 
     public static byte[]? LoadAvatarBytes(string? id)
