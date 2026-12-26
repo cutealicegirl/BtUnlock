@@ -189,7 +189,8 @@ public sealed class BluetoothMonitor : IDisposable
     private void CheckSessionTransition(DateTime now)
     {
         if (!_isAuthority) return;
-        // 250ms 粒度足够捕捉锁屏起点；实际查询由 SessionLocker 的 1 秒 WTS 会话缓存承担，不枚举进程
+        // 250ms 粒度足够捕捉锁屏起点；SessionLocker 用 200ms WTS 会话缓存，不枚举进程，
+        // 保证 3~5 秒短锁屏周期也能及时起算识别计时
         if ((now - _lastSessionCheck).TotalMilliseconds < 250) return;
         _lastSessionCheck = now;
         bool locked;
