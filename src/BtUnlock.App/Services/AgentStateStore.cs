@@ -19,6 +19,8 @@ public sealed class AgentState
     /// <summary>后台代理的重连状态，仅用于客户端界面展示（不参与解锁判定）。</summary>
     public bool Reconnecting { get; set; }
     public int ReconnectAttempts { get; set; }
+    /// <summary>后台代理的权威离场预警状态，仅用于客户端界面展示；锁屏仍只由代理执行。</summary>
+    public bool DepartureWarning { get; set; }
     public long UpdatedAt { get; set; }
 }
 
