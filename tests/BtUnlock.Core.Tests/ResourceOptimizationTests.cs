@@ -81,6 +81,24 @@ public class SessionLockCacheTests
         var cache = new SessionLockCache(TimeSpan.FromSeconds(1), () => throw new InvalidOperationException());
         Assert.True(cache.IsLocked(DateTime.UtcNow));
     }
+
+    [Fact]
+    public void ShortThreeSecondLockCycleIsNotMissedBy200MsCache()
+    {
+        // 锁屏 3 秒、解锁于第 6 秒：200ms 缓存 + 250ms 边沿检查必须在 250ms 内捕获锁屏起点，
+        // 否则短周期会在代理察觉前结束、识别计时样本整个丢失。
+        bool locked = false;
+        var cache = new SessionLockCache(TimeSpan.FromMilliseconds(200), () => locked);
+        var t0 = new DateTime(2026, 12, 26, 0, 0, 0, DateTimeKind.Utc);
+        int detectedAtMs = -1;
+        for (int ms = 0; ms <= 6000; ms += 250)
+        {
+            if (ms == 3000) locked = true;
+            if (ms == 6000) locked = false;
+            if (cache.IsLocked(t0.AddMilliseconds(ms)) && detectedAtMs < 0) detectedAtMs = ms;
+        }
+        Assert.InRange(detectedAtMs, 3000, 3250);
+    }
 }
 
 public class PollingIntervalPolicyTests

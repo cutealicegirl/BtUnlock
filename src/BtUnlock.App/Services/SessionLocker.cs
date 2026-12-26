@@ -19,9 +19,10 @@ public static class SessionLocker
     private const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
     private const int UOI_NAME = 2;
     private static DateTime _lastInteractiveLockRequest = DateTime.MinValue;
-    // 会话锁定状态缓存（1 秒 TTL）：杜绝每轮检测枚举进程；
-    // 源为 WTS 会话枚举 + 目标会话令牌下的输入桌面名称，而非 Process.GetProcessesByName("LogonUI")。
-    private static readonly SessionLockCache _lockCache = new(TimeSpan.FromSeconds(1), QueryLockedState);
+    // 会话锁定状态缓存（200ms TTL，与锁屏边沿检测 250ms 同频）：杜绝每轮枚举进程，
+    // 同时保证 3~5 秒短锁屏周期不会因缓存滞后而整个漏掉识别计时样本。
+    // 源为 WTS 会话枚举 + WTSSessionInfoEx.SessionFlags，而非 Process.GetProcessesByName("LogonUI")。
+    private static readonly SessionLockCache _lockCache = new(TimeSpan.FromMilliseconds(200), QueryLockedState);
     private static readonly object _sessionsLock = new();
     private static List<int> _cachedSessions = new();
     private static DateTime _sessionsUpdatedAt = DateTime.MinValue;
@@ -60,7 +61,7 @@ public static class SessionLocker
     /// <summary>
     /// 目标会话是否已处于锁屏/登录界面（或根本没有可锁的会话）。
     /// 后台代理里不能用 SystemInformation.UserInteractive（会话 0 永远是 false），
-    /// 改用 WTS 会话枚举 + 目标会话输入桌面名称判断，结果缓存 1 秒；不枚举进程。
+    /// 改用 WTS WTSSessionInfoEx.SessionFlags 判断，结果缓存 200ms；不枚举进程。
     /// </summary>
     public static bool IsSessionLockedOrUnavailable() => _lockCache.IsLocked(DateTime.Now);
 
@@ -161,7 +162,7 @@ public static class SessionLocker
         var now = DateTime.Now;
         lock (_sessionsLock)
         {
-            if (_sessionsUpdatedAt != DateTime.MinValue && now - _sessionsUpdatedAt < TimeSpan.FromSeconds(3))
+            if (_sessionsUpdatedAt != DateTime.MinValue && now - _sessionsUpdatedAt < TimeSpan.FromMilliseconds(200))
                 return new List<int>(_cachedSessions);
         }
         var list = EnumerateTargetSessions();
