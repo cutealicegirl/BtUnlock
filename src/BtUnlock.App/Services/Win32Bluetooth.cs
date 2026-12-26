@@ -68,14 +68,16 @@ public static class Win32Bluetooth
         public uint dwSize;
     }
 
+    // _WIN64 的 WSADATA 中 iMaxSockets / iMaxUdpDg / lpVendorInfo 位于 szDescription 之前；
+    // 顺序按 x64 Windows SDK winsock2.h 排列，总长 408 字节，与 WSAStartup 写入长度一致
     [StructLayout(LayoutKind.Sequential)]
     private struct WSADATA
     {
         public ushort wVersion, wHighVersion;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 257)] public string szDescription;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 129)] public string szSystemStatus;
         public ushort iMaxSockets, iMaxUdpDg;
         public IntPtr lpVendorInfo;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 257)] public string szDescription;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 129)] public string szSystemStatus;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -172,7 +174,8 @@ public static class Win32Bluetooth
         IntPtr hwndParent, IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdiIn,
         IntPtr pbtOOBData, uint authenticationRequirement);
 
-    [DllImport(Ws2, CharSet = CharSet.Unicode, SetLastError = true)]
+    // WSAStartup 无 A/W 变体，固定原名避免按 CharSet 探测 WSAStartupW
+    [DllImport(Ws2, ExactSpelling = true, SetLastError = true)]
     private static extern int WSAStartup(ushort wVersionRequested, out WSADATA lpWSAData);
 
     [DllImport(Ws2, SetLastError = true)]

@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using BtUnlock.Models;
 
@@ -38,12 +39,22 @@ public static class AgentStateStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
     private static readonly object SaveLock = new();
+    private static readonly Logger Log = new();
     // 读取失败（原子替换瞬间、状态文件被占用）时沿用上次成功值，避免识别耗时闪回「暂无记录」
     private static AgentState? _cache;
-    private static string? _cachedRaw;
-    private static DateTime _lastRawCheckUtc = DateTime.MinValue;
-    private static readonly TimeSpan RawVerifyInterval = TimeSpan.FromMilliseconds(1000);
     private static readonly BtUnlock.Core.ConfigChangeDetector _change = new();
+
+    // 原子替换短暂重试：0 / 15 / 30 / 60 ms，共约 105 ms，不影响锁屏检测时序
+    private static readonly int[] ReplaceDelayMs = { 0, 15, 30, 60 };
+
+    /// <summary>允许与原子替换或其他读取者并发，且允许替换瞬间旧文件被删除。</summary>
+    private static string ReadAllShared(string path)
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(fs, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
 
     public static AgentState Load()
     {
@@ -51,35 +62,20 @@ public static class AgentStateStore
         {
             var fi = new FileInfo(AppConfig.AgentStatePath);
             if (!fi.Exists) return _cache ?? new AgentState();
-            var now = DateTime.UtcNow;
             long ticks = fi.LastWriteTimeUtc.Ticks;
             long length = fi.Length;
             lock (SaveLock)
             {
-                // 1 秒内用时间戳+长度跳过重复读盘，满足「同一轮不重复读取 state.json」；
-                // 超过 1 秒必读一次原始文本比对，避免代理在同时间戳+同长度下更新样本时客户端漏读。
-                if (_cache != null &&
-                    now - _lastRawCheckUtc < RawVerifyInterval &&
-                    !_change.ShouldReload(ticks, length))
+                // 时间戳 + 长度未变化则跳过读盘与 JSON 解析；变化时立即重新读取
+                if (_cache != null && !_change.ShouldReload(ticks, length))
                     return _cache;
             }
-            string raw = File.ReadAllText(AppConfig.AgentStatePath);
-            lock (SaveLock)
-            {
-                _lastRawCheckUtc = now;
-                if (_cache != null && raw == _cachedRaw)
-                {
-                    _change.Mark(ticks, length);
-                    return _cache;
-                }
-            }
-            var state = JsonSerializer.Deserialize<AgentState>(raw);
+            var state = JsonSerializer.Deserialize<AgentState>(ReadAllShared(AppConfig.AgentStatePath));
             if (state != null)
             {
                 lock (SaveLock)
                 {
                     _cache = state;
-                    _cachedRaw = raw;
                     _change.Mark(ticks, length);
                 }
                 return state;
@@ -99,14 +95,34 @@ public static class AgentStateStore
                 Directory.CreateDirectory(AppConfig.DataDir);
                 var tmp = AppConfig.AgentStatePath + ".tmp";
                 string json = JsonSerializer.Serialize(state, JsonOpts);
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, AppConfig.AgentStatePath, true);
+                File.WriteAllText(tmp, json, new UTF8Encoding(false));
+
+                Exception? lastError = null;
+                bool replaced = false;
+                for (int i = 0; i < ReplaceDelayMs.Length; i++)
+                {
+                    if (ReplaceDelayMs[i] > 0) Thread.Sleep(ReplaceDelayMs[i]);
+                    try
+                    {
+                        File.Move(tmp, AppConfig.AgentStatePath, true);
+                        replaced = true;
+                        break;
+                    }
+                    catch (Exception ex) { lastError = ex; }
+                }
+                if (!replaced)
+                {
+                    // 替换失败绝不静默丢弃：记录错误日志并清理临时文件，等待下次保存重试
+                    Log.Error($"state.json 替换失败（重试 {ReplaceDelayMs.Length} 次），本次统计未落盘：" +
+                              $"{lastError?.GetType().Name} {lastError?.Message}");
+                    try { File.Delete(tmp); } catch { }
+                    return;
+                }
+
                 // 目录已禁用继承且仅授权 SYSTEM/Administrators，新建文件自动继承同样 ACL；
                 // 不在每次高频保存时重写 ACL，避免放大读取竞态窗口或误删统计文件。
                 // 保存登录密码前的 SecureAcl.EnsureDataDirectoryLockedDown 会统一核验并修正所有者。
                 _cache = state;
-                _cachedRaw = json;
-                _lastRawCheckUtc = DateTime.UtcNow;
                 try
                 {
                     var fi = new FileInfo(AppConfig.AgentStatePath);
@@ -114,14 +130,17 @@ public static class AgentStateStore
                 }
                 catch { _change.Invalidate(); }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log.Error($"state.json 保存失败，本次统计未落盘：{ex.GetType().Name} {ex.Message}");
+            }
         }
     }
 
     public static void Clear()
     {
-        lock (SaveLock) { _cache = null; _cachedRaw = null; _lastRawCheckUtc = DateTime.MinValue; _change.Invalidate(); }
+        lock (SaveLock) { _cache = null; _change.Invalidate(); }
         try { if (File.Exists(AppConfig.AgentStatePath)) File.Delete(AppConfig.AgentStatePath); }
-        catch { }
+        catch (Exception ex) { Log.Warn($"state.json 清理失败：{ex.GetType().Name} {ex.Message}"); }
     }
 }

@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>7.0.10</Version>
+    <Version>7.2.0</Version>
     <!-- 仅保留 .NET 运行时英文卫星资源；界面中英日三语由 Localization.cs 字典提供，不依赖 satellite 程序集 -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Company>BtUnlock</Company>
@@ -27,6 +27,7 @@
     <Compile Include="..\BtUnlock.Core\PollingIntervalPolicy.cs" Link="Core\PollingIntervalPolicy.cs" />
     <Compile Include="..\BtUnlock.Core\ImageDecodePolicy.cs" Link="Core\ImageDecodePolicy.cs" />
     <Compile Include="..\BtUnlock.Core\WtsSessionLock.cs" Link="Core\WtsSessionLock.cs" />
+    <Compile Include="..\BtUnlock.Core\WtsSessionInfoEx.cs" Link="Core\WtsSessionInfoEx.cs" />
     <Compile Include="..\BtUnlock.Core\StatusPresentation.cs" Link="Core\StatusPresentation.cs" />
   </ItemGroup>
   <ItemGroup>
