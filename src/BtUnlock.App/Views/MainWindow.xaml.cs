@@ -1381,6 +1381,14 @@ public partial class MainWindow : Window
             DetectNote.Text = L.Get("detect_note_paused");
             SetStateBrush(DetectNote, "StateWarn");
         }
+        else if (mon.CurrentDetectionSeconds > 0)
+        {
+            // 锁屏识别进行中：直接展示后台代理权威计时起点的实时秒数，每 0.5 秒跳动一次
+            DetectNote.Text = mon.LastDetectionSeconds >= 0
+                ? L.Fmt("detect_note_live", mon.CurrentDetectionSeconds, mon.LastDetectionSeconds)
+                : L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
+            SetStateBrush(DetectNote, "StateInfo");
+        }
         else if (mon.LastDetectionSeconds >= 0)
         {
             DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds, mon.AverageDetectionSeconds);
