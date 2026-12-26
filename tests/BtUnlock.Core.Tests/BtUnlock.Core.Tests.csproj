@@ -15,6 +15,7 @@
     <Compile Include="..\..\src\BtUnlock.Core\PollingIntervalPolicy.cs" Link="PollingIntervalPolicy.cs" />
     <Compile Include="..\..\src\BtUnlock.Core\ImageDecodePolicy.cs" Link="ImageDecodePolicy.cs" />
     <Compile Include="..\..\src\BtUnlock.Core\WtsSessionLock.cs" Link="WtsSessionLock.cs" />
+    <Compile Include="..\..\src\BtUnlock.Core\WtsSessionInfoEx.cs" Link="WtsSessionInfoEx.cs" />
     <Compile Include="..\..\src\BtUnlock.Core\StatusPresentation.cs" Link="StatusPresentation.cs" />
   </ItemGroup>
   <ItemGroup>

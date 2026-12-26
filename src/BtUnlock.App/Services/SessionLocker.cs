@@ -27,13 +27,6 @@ public static class SessionLocker
     private static List<int> _cachedSessions = new();
     private static DateTime _sessionsUpdatedAt = DateTime.MinValue;
 
-    /// <summary>会话状态变化或锁屏动作后主动失效缓存，避免最多 1 秒的滞后。</summary>
-    public static void InvalidateSessionCache()
-    {
-        _lockCache.Invalidate();
-        lock (_sessionsLock) _sessionsUpdatedAt = DateTime.MinValue;
-    }
-
     private static bool QueryLockedState()
     {
         if (IsInteractiveUserSession())
@@ -217,11 +210,13 @@ public static class SessionLocker
         try
         {
             if (!WTSQuerySessionInformationW(IntPtr.Zero, (uint)sessionId, 25 /* WTSSessionInfoEx */,
-                    out buffer, out uint bytes) || buffer == IntPtr.Zero || bytes < 16)
+                    out buffer, out uint bytes) ||
+                buffer == IntPtr.Zero || bytes < WtsSessionInfoEx.RequiredBytes)
                 return true;
-            var info = Marshal.PtrToStructure<WTSINFOEX_HEADER>(buffer);
+            // 只读取实际需要的 SessionFlags（偏移 16），按最小返回长度 20 字节校验，不整结构拷贝
+            int flags = Marshal.ReadInt32(buffer, WtsSessionInfoEx.SessionFlagsOffset);
             // Windows 8 起 LOCK=0 / UNLOCK=1 不再反转；仅 UNLOCK 明确表示会话未锁定
-            return WtsSessionLock.IsLocked(info.SessionFlags);
+            return WtsSessionLock.IsLocked(flags);
         }
         catch { return true; }
         finally
@@ -378,16 +373,6 @@ public static class SessionLocker
         public int SessionId;
         [MarshalAs(UnmanagedType.LPWStr)] public string pWinStationName;
         public int State;
-    }
-
-    /// <summary>WTSINFOEX 头部：Level + WTSINFOEX_LEVEL1_W 的前三个字段，足够读取 SessionFlags。</summary>
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WTSINFOEX_HEADER
-    {
-        public uint Level;
-        public uint SessionId;
-        public int SessionState;
-        public int SessionFlags;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
