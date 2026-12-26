@@ -10,7 +10,7 @@
     <AssemblyName>BtUnlock</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
     <ApplicationTitle>BtUnlock 蓝牙解锁</ApplicationTitle>
-    <Version>7.0.3</Version>
+    <Version>7.0.4</Version>
     <!-- 仅保留 .NET 运行时英文卫星资源；界面中英日三语由 Localization.cs 字典提供，不依赖 satellite 程序集 -->
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <Company>BtUnlock</Company>
