@@ -294,6 +294,10 @@ public class DetectionStatsTests
         Assert.True(DetectionAnomaly.ShouldRestart(true, false, false, true, false, false, true));
         // 放行条件恢复有效的边沿不是异常
         Assert.False(DetectionAnomaly.ShouldRestart(true, false, true, false, false, false, false));
+        // 当前仍可解锁：无论链路丢失、离场预警起始或状态边沿，都不重启计时（宽限期保护）
+        Assert.False(DetectionAnomaly.ShouldRestart(true, false, true, true, true, true, true));
+        Assert.False(DetectionAnomaly.ShouldRestart(true, true, true, true, false, true, false));
+        Assert.False(DetectionAnomaly.ShouldRestart(true, true, true, true, false, false, true));
         // 无锁屏周期时无需重启
         Assert.False(DetectionAnomaly.ShouldRestart(false, true, false, true, true, true, true));
     }

@@ -41,10 +41,8 @@ public sealed class BluetoothMonitor : IDisposable
     private bool _paused;
     // 识别耗时只由后台权威代理用单调时钟计时并写入 state.json；客户端只读展示
     // 口径：锁屏开始检测 → 检测到设备 → presence.bin 置为可解锁（与 CP 放行条件一致）
-    private readonly DetectionStats _stats = new();
-    private bool _lockCycleActive;
-    private bool _lockCycleSampled;
-    private bool _lastSnapshotUnlockable;
+    // 全链路（会话边沿 / 异常边沿 / 终点冻结 / 落盘 / 日志）由 Core 协调器统一实现并单测覆盖
+    private readonly DetectionCycleCoordinator _cycle;
     private int _cleanupTick;
     private DateTime _lastSessionCheck = DateTime.MinValue;
     private bool _sessionLocked;
@@ -124,22 +122,14 @@ public sealed class BluetoothMonitor : IDisposable
     /// <summary>权威代理当前是否确实处于锁屏 / 登录界面：桌面常驻阶段恒为 false。</summary>
     private bool LockScreenContext => _sessionLocked && IsWorkstationLocked;
 
+    /// <summary>每次锁屏周期结束时写一条 Info 日志（仅含结论、原因与耗时，不含用户名与完整 MAC）。</summary>
+    private void LogCycleEnd(DetectionCycleLog entry) => _log.Info(entry.Format());
+
     /// <summary>进入锁屏 / 登录界面后启动一次锁屏识别计时（统计的唯一合法起点）。</summary>
     private void StartDetectionCycle(string reason)
     {
         if (!_isAuthority || !StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable)) return;
-        var tick = Environment.TickCount64;
-        _stats.Start(tick);
-        _lockCycleActive = true;
-        _lockCycleSampled = false;
-        _lastSnapshotUnlockable = false;
-        if (_isAuthority)
-        {
-            _agentState.DetectionStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            _agentState.DetectionLiveSeconds = 0;
-            _agentState.LockScreenUnlockable = false;
-            AgentStateStore.Save(_agentState);
-        }
+        _cycle.Start(true, reason);
         _log.Debug("开始识别计时：" + reason);
         StatsChanged?.Invoke();
     }
@@ -148,78 +138,22 @@ public sealed class BluetoothMonitor : IDisposable
     /// 若会话已解锁且放行快照此前已写出，说明用户已提交解锁进入桌面，此刻立即落盘并刷新「本次检测耗时」。</summary>
     private void CancelDetectionCycle(string reason, bool snapshotAlreadyDelivered = false)
     {
-        if (snapshotAlreadyDelivered && _stats.UnlockableSnapshotWritten)
-        {
-            CompleteDetectionCycle(reason + "（放行快照已生效）");
-            return;
-        }
-        _stats.Cancel();
-        _lockCycleActive = false;
-        _lockCycleSampled = false;
-        _lastSnapshotUnlockable = false;
-        if (_isAuthority && (_agentState.DetectionStartUnixMs != 0 ||
-                             _agentState.DetectionLiveSeconds != 0 ||
-                             _agentState.LockScreenUnlockable))
-        {
-            _agentState.DetectionStartUnixMs = 0;
-            _agentState.DetectionLiveSeconds = 0;
-            _agentState.LockScreenUnlockable = false;
-            AgentStateStore.Save(_agentState);
-        }
-        _log.Debug("识别计时已作废：" + reason);
+        if (!_isAuthority) return;
+        var entry = _cycle.Cancel(reason, snapshotAlreadyDelivered);
+        if (entry != null) LogCycleEnd(entry);
         StatsChanged?.Invoke();
     }
 
     /// <summary>
-    /// 原子检测过程异常中止（设备突然下线/不在场、链路丢失、放行条件失效、检测抛异常）：
+    /// 原子检测过程异常中止（可解锁真正失效、设备突然下线/不在场、链路丢失、检测抛异常）：
     /// 废弃本次已累计的起点与检测/识别分段，从当前时刻重新起算一次完整原子过程，不写样本。
-    /// 只有「点击提交进入桌面前最后一次」完整原子过程才会计入样本；state.json 的计时起点同步重启，
-    /// 客户端实时检测耗时立即归零重计。
+    /// 只要当前仍可解锁（含链路宽限期），绝不调用本方法，已记录的终点保持不变。
     /// </summary>
     private void RestartDetectionCycle(string reason)
     {
         if (!_isAuthority || !StatusPresentation.IsDetectionCycleAllowed(LockScreenContext, _paused, _radioAvailable)) return;
-        var tick = Environment.TickCount64;
-        _stats.Restart(tick);
-        _lockCycleActive = true;
-        _lockCycleSampled = false;
-        _lastSnapshotUnlockable = false;
-        _agentState.DetectionStartUnixMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        _agentState.DetectionLiveSeconds = 0;
-        _agentState.LockScreenUnlockable = false;
-        AgentStateStore.Save(_agentState);
+        _cycle.Restart(true, reason);
         _log.Debug("检测耗时原子过程已重启：" + reason);
-        StatsChanged?.Invoke();
-    }
-
-    /// <summary>
-    /// 提交解锁进入桌面瞬间落盘并刷新「本次检测耗时」：
-    /// 终点严格取「最后一次把状态置为可解锁」冻结的时刻，提交前在可解锁界面停留的时间一律不计入；
-    /// 只有中途异常才会废弃并重起整个原子过程。
-    /// </summary>
-    private void CompleteDetectionCycle(string reason)
-    {
-        var endTick = _stats.UnlockableTickMs;
-        var detectSec = _stats.DetectionPhaseSeconds;
-        var recognizeSec = _stats.RecognitionPhaseSeconds(endTick);
-        reason = $"{reason}（检测 {detectSec:0.0} + 识别 {recognizeSec:0.0}）";
-        bool accepted = _stats.Complete();
-        _lockCycleActive = false;
-        _lockCycleSampled = true;
-        if (_isAuthority)
-        {
-            _agentState.DetectionStartUnixMs = 0;
-            _agentState.DetectionLiveSeconds = 0;
-            if (accepted)
-            {
-                _agentState.LastDetectionSeconds = _stats.LastSeconds;
-                _agentState.DetectionDurations.Add(_stats.LastSeconds);
-                while (_agentState.DetectionDurations.Count > 30) _agentState.DetectionDurations.RemoveAt(0);
-                _log.Debug($"识别耗时样本（{reason}）：{_stats.LastSeconds:0.0} 秒");
-            }
-            else _log.Debug($"识别耗时样本已丢弃（异常耗时）：{reason}");
-            AgentStateStore.Save(_agentState);
-        }
         StatsChanged?.Invoke();
     }
 
@@ -234,22 +168,20 @@ public sealed class BluetoothMonitor : IDisposable
         try { locked = SessionLocker.IsSessionLockedOrUnavailable(); }
         catch { return; }
         if (locked == _sessionLocked) return;
+        bool wasLocked = _sessionLocked;
         _sessionLocked = locked;
+        var entry = _cycle.OnSessionTransition(wasLocked, locked,
+            StatusPresentation.IsDetectionCycleAllowed(IsWorkstationLocked, _paused, _radioAvailable),
+            locked ? "进入锁屏 / 登录界面" : "会话已解锁");
+        if (entry != null) LogCycleEnd(entry);
+        StatsChanged?.Invoke();
         if (locked)
         {
-            StartDetectionCycle("进入锁屏 / 登录界面");
             Interlocked.Exchange(ref _forcePoll, 1);
             _log.Debug("已进入锁屏 / 登录界面，开始快速识别");
         }
         else
         {
-            CancelDetectionCycle("会话已解锁", snapshotAlreadyDelivered: true);
-            if (_agentState.LockScreenUnlockable || _agentState.DetectionLiveSeconds != 0)
-            {
-                _agentState.LockScreenUnlockable = false;
-                _agentState.DetectionLiveSeconds = 0;
-                AgentStateStore.Save(_agentState);
-            }
             // 进入桌面后立即清除锁屏放行快照：桌面只存在「可锁定」语义，
             // 不允许残留可解锁状态供下一次锁屏直接重放，也不能继续跑识别耗时原子过程。
             PresenceStore.WriteNow(new PresenceSnapshot
@@ -270,29 +202,23 @@ public sealed class BluetoothMonitor : IDisposable
         _log = log;
         _isAuthority = isAuthority;
         _agentState = _isAuthority ? AgentStateStore.Load() : new AgentState();
+        if (_isAuthority && _agentState.Version < 6)
+        {
+            // 旧口径（含 CP 400ms 复检窗口）一次性清空，避免新旧口径混杂影响平均值
+            _agentState.DetectionDurations.Clear();
+            _agentState.LastDetectionSeconds = -1;
+            _agentState.DetectionStartUnixMs = 0;
+            _agentState.DetectionLiveSeconds = 0;
+            _agentState.LockScreenUnlockable = false;
+            _agentState.Version = 6;
+            AgentStateStore.Save(_agentState);
+        }
+        _cycle = new DetectionCycleCoordinator(_agentState,
+            onStateSaved: _isAuthority ? _ => AgentStateStore.Save(_agentState) : null);
         if (_isAuthority)
         {
-            if (_agentState.Version < 6)
-            {
-                // 旧口径（含 CP 400ms 复检窗口）一次性清空，避免新旧口径混杂影响平均值
-                _agentState.DetectionDurations.Clear();
-                _agentState.LastDetectionSeconds = -1;
-                _agentState.DetectionStartUnixMs = 0;
-                _agentState.DetectionLiveSeconds = 0;
-                _agentState.LockScreenUnlockable = false;
-                _agentState.Version = 6;
-                AgentStateStore.Save(_agentState);
-            }
-            _stats.Restore(_agentState.DetectionDurations, _agentState.LastDetectionSeconds);
             // 上次进程遗留的进行中起点与可解锁标记作废；本次锁屏周期由 CheckSessionTransition 重新起算
-            if (_agentState.DetectionStartUnixMs != 0 || _agentState.DetectionLiveSeconds != 0 ||
-                (_agentState.LockScreenUnlockable && !IsWorkstationLocked))
-            {
-                _agentState.DetectionStartUnixMs = 0;
-                _agentState.DetectionLiveSeconds = 0;
-                _agentState.LockScreenUnlockable = false;
-                AgentStateStore.Save(_agentState);
-            }
+            _cycle.DiscardStaleProgress(IsWorkstationLocked);
         }
     }
 
@@ -485,7 +411,7 @@ public sealed class BluetoothMonitor : IDisposable
         _uiDebouncer.Reset();
         _uiReconnectAttempts = 0;
         _uiDepartureWarning = false;
-        _lastSnapshotUnlockable = false;
+        _cycle.LastSnapshotUnlockable = false;
         _lastHardLinked = false;
         bool changed = _state != PresenceState.Unknown;
         _state = PresenceState.Unknown;
@@ -529,7 +455,7 @@ public sealed class BluetoothMonitor : IDisposable
         _paused = gate.Paused || !gate.Valid;
         if (!gate.Valid || gate.Paused || !gate.Enabled || !radio)
         {
-            if (_isAuthority && _stats.Running)
+            if (_isAuthority && _cycle.Stats.Running)
                 CancelDetectionCycle(!gate.Valid || gate.Paused ? "检测已暂停" : "蓝牙无线电关闭");
             InvalidatePresence(!gate.Valid || gate.Paused ? L.Get("status_paused") : L.Get("status_radio_off"));
             if (radioChanged) PresenceChanged?.Invoke(PresenceState.Unknown, "");
@@ -537,7 +463,7 @@ public sealed class BluetoothMonitor : IDisposable
         }
         // 从暂停 / 无线电关闭恢复且仍处于锁屏界面时，重新起算本次锁屏检测周期；
         // 桌面常驻阶段不启动原子过程，也不产生识别耗时样本
-        if (_isAuthority && LockScreenContext && !_lockCycleActive && !_lockCycleSampled)
+        if (_isAuthority && LockScreenContext && !_cycle.CycleActive && !_cycle.CycleSampled)
             StartDetectionCycle("锁屏中恢复检测");
         if (radioChanged) PresenceChanged?.Invoke(_state, "");
 
@@ -727,9 +653,9 @@ public sealed class BluetoothMonitor : IDisposable
             dev.LastRssi = gate.RequireConnectedLink && !obs.Connected ? -127 : obs.Rssi;
         }
         // 首次检测到授权设备（一手射频信号更新或实测链路连通）作为「检测 → 识别」分段点
-        if (_isAuthority && _lockCycleActive && _stats.Running &&
+        if (_isAuthority && _cycle.CycleActive && _cycle.Stats.Running &&
             (result.Next.LastAnySignalAt > signalBefore || observations.Any(o => o.Connected)))
-            _stats.MarkDeviceDetected(Environment.TickCount64);
+            _cycle.Stats.MarkDeviceDetected(Environment.TickCount64);
 
         if (pairedChanged) DevicesUpdated?.Invoke();
         if (pairingDirty && _isAuthority) AgentStateStore.Save(_agentState);
@@ -829,51 +755,25 @@ public sealed class BluetoothMonitor : IDisposable
             bool unlockable = UnlockablePresence.IsReady(
                 lockScreenContext, snapshot.State, snapshot.Mac, snapshot.Enabled, snapshot.RadioOk,
                 snapshot.Connected, snapshot.SignalAt, nowUnix, gate.RequireConnectedLink);
-            if (!lockScreenContext) _lastSnapshotUnlockable = false;
-            // 原子过程异常边沿：设备突然下线/不在场、实测链路断开、离场预警起始或放行条件失效，
-            // 一律废弃此前累计的起点与分段，从当前时刻重起一次完整原子过程（不写样本）。
-            // 自锁屏起设备就一直不在场的等待阶段不触发边沿，保留锁屏起点，避免反复归零。
-            bool anomaly = lockScreenContext && DetectionAnomaly.ShouldRestart(
-                cycleRelevant: _stats.Running || _lockCycleSampled,
-                wasUnlockable: _lastSnapshotUnlockable, unlockable,
+            // 原子过程异常边沿与可解锁终点冻结统一由 Core 协调器处理：
+            // 只要当前仍可解锁（含链路宽限期），绝不重启计时，已记录终点保持不变。
+            string restartReason = _cycle.LastSnapshotUnlockable && !unlockable
+                ? "设备下线/放行条件失效" : "设备不在场/链路丢失";
+            var pollResult = _cycle.OnPoll(
+                lockScreenContext,
+                StatusPresentation.IsDetectionCycleAllowed(lockScreenContext, _paused, radio),
+                unlockable,
                 stateWasPresent: prevState == PresenceState.Present,
                 stateIsAbsent: _state == PresenceState.Absent,
                 hardLinkLost: prevHardLinked && !_lastHardLinked,
-                departureWarningStarted: result.DepartureWarning && !prevDepartureWarning);
-            if (anomaly)
-                RestartDetectionCycle(_lastSnapshotUnlockable && !unlockable
-                    ? "设备下线/放行条件失效" : "设备不在场/链路丢失");
-            bool justUnlockable = unlockable && !_lastSnapshotUnlockable;
-            _lastSnapshotUnlockable = unlockable;
-            bool unlockableChanged = _agentState.LockScreenUnlockable != unlockable;
+                departureWarningStarted: result.DepartureWarning && !prevDepartureWarning,
+                restartReason);
+            if (pollResult.Restarted) _log.Debug("检测耗时原子过程已重启：" + restartReason);
+            bool justUnlockable = pollResult.JustUnlockable;
             if (justUnlockable)
-            {
                 PresenceStore.WriteNow(snapshot);
-                // 最后一次置为可解锁只冻结原子过程终点，提交前的停留时间不累加；
-                // 真正的「本次检测耗时」在用户提交解锁进入桌面的瞬间落盘刷新。
-                if (lockScreenContext && _lockCycleActive && _stats.Running)
-                {
-                    long tickNow = Environment.TickCount64;
-                    _stats.MarkUnlockableSnapshot(tickNow);
-                    _agentState.DetectionLiveSeconds = _stats.LiveSeconds(tickNow);
-                    _agentState.LockScreenUnlockable = unlockable;
-                    AgentStateStore.Save(_agentState);
-                }
-                else if (unlockableChanged)
-                {
-                    _agentState.LockScreenUnlockable = unlockable;
-                    AgentStateStore.Save(_agentState);
-                }
-            }
             else
-            {
                 PresenceStore.Write(snapshot);
-                if (unlockableChanged)
-                {
-                    _agentState.LockScreenUnlockable = unlockable;
-                    AgentStateStore.Save(_agentState);
-                }
-            }
             if (result.ShouldLock)
             {
                 _log.Info("手机已离开，自动锁屏");

@@ -17,6 +17,7 @@
     <Compile Include="..\..\src\BtUnlock.Core\WtsSessionLock.cs" Link="WtsSessionLock.cs" />
     <Compile Include="..\..\src\BtUnlock.Core\WtsSessionInfoEx.cs" Link="WtsSessionInfoEx.cs" />
     <Compile Include="..\..\src\BtUnlock.Core\StatusPresentation.cs" Link="StatusPresentation.cs" />
+    <Compile Include="..\..\src\BtUnlock.Core\DetectionCycleCoordinator.cs" Link="DetectionCycleCoordinator.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />

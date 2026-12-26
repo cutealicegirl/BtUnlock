@@ -29,6 +29,7 @@
     <Compile Include="..\BtUnlock.Core\WtsSessionLock.cs" Link="Shared\Core\WtsSessionLock.cs" />
     <Compile Include="..\BtUnlock.Core\WtsSessionInfoEx.cs" Link="Shared\Core\WtsSessionInfoEx.cs" />
     <Compile Include="..\BtUnlock.Core\StatusPresentation.cs" Link="Shared\Core\StatusPresentation.cs" />
+    <Compile Include="..\BtUnlock.Core\DetectionCycleCoordinator.cs" Link="Shared\Core\DetectionCycleCoordinator.cs" />
     <Compile Include="..\BtUnlock.App\Services\Win32Bluetooth.cs" Link="Shared\Services\Win32Bluetooth.cs" />
     <Compile Include="..\BtUnlock.App\Services\Dpapi.cs" Link="Shared\Services\Dpapi.cs" />
     <Compile Include="..\BtUnlock.App\Services\SecureAcl.cs" Link="Shared\Services\SecureAcl.cs" />

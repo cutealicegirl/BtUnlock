@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using BtUnlock.Core;
 using BtUnlock.Models;
 
 namespace BtUnlock.Services;
@@ -8,7 +9,7 @@ namespace BtUnlock.Services;
 /// 后台代理的统计与配对状态（state.json）。代理只写该文件、不写 config.json；
 /// 客户端只读该文件用于界面展示，不写回。文件位于受保护数据目录，明文 JSON 不含密码与用户名。
 /// </summary>
-public sealed class AgentState
+public sealed class AgentState : IDetectionCycleState
 {
     /// <summary>统计口径版本：6 为锁屏原子过程「首次开始检测 → 最后一次置为可解锁」，不含 CP 复检窗口与提交前停留；仅统计锁屏场景。</summary>
     public int Version { get; set; } = 6;

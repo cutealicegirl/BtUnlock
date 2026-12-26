@@ -1343,31 +1343,32 @@ public partial class MainWindow : Window
         // 识别耗时固定分为「本次」与「平均」两项：每次提交解锁进入桌面时由后台代理落盘刷新 state.json，
         // 客户端只读展示，绝不用本地扫描状态/本地时钟拼接，避免两套口径造成不更新或数值错误。
         var mon = App.Monitor;
-        if (radioOff)
+        var noteKind = DetectionCycleDisplay.ResolveNoteKind(
+            radioOff, paused, status.WorkstationLocked, mon.CurrentDetectionSeconds, mon.LastDetectionSeconds);
+        switch (noteKind)
         {
-            DetectNote.Text = L.Get("detect_note_radio_off");
-            SetStateBrush(DetectNote, "StateError");
-        }
-        else if (paused)
-        {
-            DetectNote.Text = L.Get("detect_note_paused");
-            SetStateBrush(DetectNote, "StateWarn");
-        }
-        else if (status.WorkstationLocked && mon.CurrentDetectionSeconds > 0)
-        {
-            // 仅锁屏 / 登录界面存在识别耗时原子过程；桌面常驻阶段即使设备在场也不显示实时检测计时
-            DetectNote.Text = L.Fmt("detect_note_live", mon.CurrentDetectionSeconds);
-            SetStateBrush(DetectNote, "StateInfo");
-        }
-        else if (mon.LastDetectionSeconds >= 0)
-        {
-            DetectNote.Text = L.Fmt("detect_note", mon.LastDetectionSeconds, mon.AverageDetectionSeconds);
-            SetStateBrush(DetectNote, "StateMuted");
-        }
-        else
-        {
-            DetectNote.Text = L.Get("detect_note_none");
-            SetStateBrush(DetectNote, "StateMuted");
+            case DetectionNoteKind.RadioOff:
+                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
+                SetStateBrush(DetectNote, "StateError");
+                break;
+            case DetectionNoteKind.Paused:
+                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
+                SetStateBrush(DetectNote, "StateWarn");
+                break;
+            case DetectionNoteKind.Live:
+                // 仅锁屏 / 登录界面存在识别耗时原子过程；桌面常驻阶段即使设备在场也不显示实时检测计时
+                DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind), mon.CurrentDetectionSeconds);
+                SetStateBrush(DetectNote, "StateInfo");
+                break;
+            case DetectionNoteKind.Last:
+                DetectNote.Text = L.Fmt(DetectionCycleDisplay.NoteKeyFor(noteKind),
+                    mon.LastDetectionSeconds, mon.AverageDetectionSeconds);
+                SetStateBrush(DetectNote, "StateMuted");
+                break;
+            default:
+                DetectNote.Text = L.Get(DetectionCycleDisplay.NoteKeyFor(noteKind));
+                SetStateBrush(DetectNote, "StateMuted");
+                break;
         }
 
         // 明细已在下方逐行展示，摘要只给出步数，不再重复列举同一批项目名

@@ -46,6 +46,13 @@ public sealed class DetectionStats
     /// <summary>最后一次把状态置为可解锁的单调时刻（毫秒）；0 表示本原子过程尚未置为可解锁。</summary>
     public long UnlockableTickMs => _unlockableTickMs;
 
+    /// <summary>当前原子过程起点的单调时刻（毫秒）。</summary>
+    public long StartTickMs => _startTickMs;
+
+    /// <summary>上一次 Complete() 丢弃样本的原因；用于锁屏周期结束 Info 日志。</summary>
+    public DetectionSampleDiscardReason LastDiscardReason { get; private set; } =
+        DetectionSampleDiscardReason.NotRunning;
+
     /// <summary>开始一次锁屏检测计时（仅进入锁屏 / 登录界面时调用）。</summary>
     public void Start(long nowTickMs)
     {
@@ -85,6 +92,9 @@ public sealed class DetectionStats
     /// <summary>作废本次计时（会话已解锁 / 检测暂停 / 蓝牙关闭），不写入样本。</summary>
     public void Cancel()
     {
+        LastDiscardReason = _unlockableTickMs == 0
+            ? DetectionSampleDiscardReason.NoUnlockableSnapshot
+            : DetectionSampleDiscardReason.Cancelled;
         _running = false;
         _deviceTickMs = 0;
         _unlockableTickMs = 0;
@@ -120,15 +130,30 @@ public sealed class DetectionStats
         _running = false;
         _deviceTickMs = 0;
         _unlockableTickMs = 0;
-        if (!wasRunning || endTick == 0 || endTick < _startTickMs) return false;
+        if (!wasRunning) { LastDiscardReason = DetectionSampleDiscardReason.NotRunning; return false; }
+        if (endTick == 0) { LastDiscardReason = DetectionSampleDiscardReason.NoUnlockableSnapshot; return false; }
+        if (endTick < _startTickMs) { LastDiscardReason = DetectionSampleDiscardReason.ClockRollback; return false; }
         long delta = endTick - _startTickMs;
         double sec = delta / 1000.0;
-        if (sec < MinSampleSeconds || sec >= MaxSampleSeconds) return false;
+        if (sec < MinSampleSeconds) { LastDiscardReason = DetectionSampleDiscardReason.TooShort; return false; }
+        if (sec >= MaxSampleSeconds) { LastDiscardReason = DetectionSampleDiscardReason.TooLong; return false; }
+        LastDiscardReason = DetectionSampleDiscardReason.None;
         LastSeconds = sec;
         _samples.Add(sec);
         while (_samples.Count > MaxSamples) _samples.RemoveAt(0);
         return true;
     }
+
+    public static string ReasonText(DetectionSampleDiscardReason reason) => reason switch
+    {
+        DetectionSampleDiscardReason.NotRunning => "未启动计时",
+        DetectionSampleDiscardReason.NoUnlockableSnapshot => "未置为可解锁",
+        DetectionSampleDiscardReason.ClockRollback => "时钟回退",
+        DetectionSampleDiscardReason.TooShort => "耗时低于有效样本门槛",
+        DetectionSampleDiscardReason.TooLong => "耗时超过有效样本上限",
+        DetectionSampleDiscardReason.Cancelled => "周期已作废",
+        _ => "未知原因"
+    };
 
     /// <summary>从 state.json 恢复历史样本（代理重启时不丢失统计）；口径版本升级时可传空集合清空。</summary>
     public void Restore(IEnumerable<double> history, double lastSeconds)
@@ -141,6 +166,17 @@ public sealed class DetectionStats
             ? lastSeconds
             : (_samples.Count > 0 ? _samples[^1] : -1);
     }
+}
+
+public enum DetectionSampleDiscardReason
+{
+    None,
+    NotRunning,
+    NoUnlockableSnapshot,
+    ClockRollback,
+    TooShort,
+    TooLong,
+    Cancelled
 }
 
 /// <summary>
@@ -168,8 +204,10 @@ public static class UnlockablePresence
 }
 
 /// <summary>
-/// 原子检测过程的异常边沿判定（纯逻辑）：设备突然下线/不在场、实测链路断开、
-/// 离场预警起始或放行条件由有效转为失效时，必须废弃已有起点并重起整个原子过程。
+/// 原子检测过程的异常边沿判定（纯逻辑）：
+/// 只要当前仍满足放行条件（unlockable=true），即使物理链路断开、处于宽限期或离场预警起始，
+/// 已记录的起点与可解锁终点都保持不变，绝不重启计时；只有「可解锁」真正失效才必须重起整个原子过程。
+/// 原子过程尚未到达可解锁时，设备突然下线/不在场、实测链路断开、离场预警起始同样重起。
 /// 仅判定「边沿」，设备自锁屏起一直不在场的等待阶段不会反复重置起点。
 /// </summary>
 public static class DetectionAnomaly
@@ -181,6 +219,7 @@ public static class DetectionAnomaly
         bool hardLinkLost, bool departureWarningStarted)
     {
         if (!cycleRelevant) return false;
+        if (unlockable) return false;
         if (wasUnlockable && !unlockable) return true;
         return (stateWasPresent && stateIsAbsent) || hardLinkLost || departureWarningStarted;
     }

@@ -29,6 +29,7 @@
     <Compile Include="..\BtUnlock.Core\WtsSessionLock.cs" Link="Core\WtsSessionLock.cs" />
     <Compile Include="..\BtUnlock.Core\WtsSessionInfoEx.cs" Link="Core\WtsSessionInfoEx.cs" />
     <Compile Include="..\BtUnlock.Core\StatusPresentation.cs" Link="Core\StatusPresentation.cs" />
+    <Compile Include="..\BtUnlock.Core\DetectionCycleCoordinator.cs" Link="Core\DetectionCycleCoordinator.cs" />
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\app.ico" />
