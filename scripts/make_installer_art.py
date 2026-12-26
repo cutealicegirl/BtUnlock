@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART = os.path.join(ROOT, "installer", "art")
 LOGO = os.path.join(ROOT, "src", "BtUnlock.App", "Assets", "app.png")
-VERSION = "7.0.9"
+VERSION = "7.0.10"
 
 FONT_BOLD = "C:/Windows/Fonts/msyhbd.ttc"
 FONT_REG = "C:/Windows/Fonts/msyh.ttc"

@@ -1340,7 +1340,7 @@ public partial class MainWindow : Window
         SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn") : "StateOk");
         ChkDetection.IsChecked = !paused;
 
-        // 识别耗时固定分为「上次」与「平均」两项：计时与样本统一来自后台代理写入的 state.json，
+        // 识别耗时固定分为「本次」与「平均」两项：每次提交解锁进入桌面时由后台代理落盘刷新 state.json，
         // 客户端只读展示，绝不用本地扫描状态/本地时钟拼接，避免两套口径造成不更新或数值错误。
         var mon = App.Monitor;
         if (radioOff)
@@ -1356,9 +1356,7 @@ public partial class MainWindow : Window
         else if (status.WorkstationLocked && mon.CurrentDetectionSeconds > 0)
         {
             // 仅锁屏 / 登录界面存在识别耗时原子过程；桌面常驻阶段即使设备在场也不显示实时检测计时
-            DetectNote.Text = mon.LastDetectionSeconds >= 0
-                ? L.Fmt("detect_note_live", mon.CurrentDetectionSeconds, mon.LastDetectionSeconds)
-                : L.Fmt("detect_note_waiting", mon.CurrentDetectionSeconds);
+            DetectNote.Text = L.Fmt("detect_note_live", mon.CurrentDetectionSeconds);
             SetStateBrush(DetectNote, "StateInfo");
         }
         else if (mon.LastDetectionSeconds >= 0)

@@ -168,11 +168,12 @@ public class DetectionStatsTests
         var s = new DetectionStats();
         s.Start(1_000);
         s.MarkDeviceDetected(2_000);
-        s.MarkUnlockableSnapshot(2_500); // 1.5 秒到达可解锁
+        s.MarkUnlockableSnapshot(2_500); // 1.5 秒到达可解锁，冻结终点
         Assert.Equal(1.5, s.LiveSeconds(2_500), 3);
+        Assert.Equal(1.5, s.LiveSeconds(22_500), 3); // 停留 20 秒期间不累加
+        Assert.Equal(-1, s.LastSeconds); // 未提交解锁进入桌面前不刷新「本次检测耗时」
+        // 提交解锁进入桌面瞬间才落盘刷新本次耗时，且严格取冻结终点
         Assert.True(s.Complete());
-        Assert.Equal(1.5, s.LastSeconds, 3);
-        // 在可解锁界面停留 20 秒后提交解锁：停留时间不进入样本
         Assert.Equal(1.5, s.LastSeconds, 3);
         Assert.Single(s.Samples);
 
