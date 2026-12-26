@@ -21,7 +21,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ART = os.path.join(ROOT, "installer", "art")
 LOGO = os.path.join(ROOT, "src", "BtUnlock.App", "Assets", "app.png")
-VERSION = "7.2.0"
+VERSION = "8.0"
 
 FONT_BOLD = "C:/Windows/Fonts/msyhbd.ttc"
 FONT_REG = "C:/Windows/Fonts/msyh.ttc"
@@ -63,8 +63,8 @@ def make_header():
     w, h = 150 * s, 57 * s
     im = Image.new("RGB", (w, h), (255, 255, 255))
     d = ImageDraw.Draw(im)
-    # 底部绿色细线，呼应主界面强调色
-    d.rectangle([0, h - 3 * s, w, h], fill=GREEN)
+    # 页眉只占向导窗口左侧一小块，底部绿线会在页眉右边界突然截断成「半截横线」，
+    # 因此页眉不再画整条强调线，保持纯白与右侧内容区无缝衔接
     logo = Image.open(LOGO).convert("RGBA").resize((34 * s, 34 * s), Image.LANCZOS)
     im.paste(logo, (10 * s, 10 * s), logo)
     d.text((51 * s, 11 * s), "BtUnlock", font=font(FONT_BOLD, 15, s), fill=TEXT)
