@@ -1330,6 +1330,9 @@ public partial class MainWindow : Window
         SetStateBrush(StatusDot, status.IconBrushKey);
         SetStateBrush(StatusTitle, status.StateBrushKey);
         StatusTitle.Text = status.MainTitleText;
+        StatusDetail.Text = status.DetailText;
+        SetStateBrush(StatusDetail, status.NeedsSetup || radioOff ? "StateError"
+            : paused || status.Departing ? "StateWarn" : "StateMuted");
         StatusReadyChip.Visibility = status.NeedsSetup ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_paused") : L.Get("ready_yes"));

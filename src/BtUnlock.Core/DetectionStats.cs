@@ -2,22 +2,19 @@ namespace BtUnlock.Core;
 
 /// <summary>
 /// 识别耗时统计（纯逻辑，使用单调毫秒时钟，便于单测）。
-/// 统计口径是一次不可中断的原子过程：锁定后进入锁屏界面（或异常后重启）→ 开始检测 → 检测到授权设备
-/// → 将放行快照置为可通过鼠标/键盘提交解锁为止的总耗时。
-/// 原子过程只存在于锁屏 / 登录界面：桌面常驻阶段既不置为「可解锁」，也不启动/重启/完成原子计时，
-/// 更不产生样本；解锁进入桌面时立即作废未完成的周期（放行快照已生效则补记该最后一次样本）。
-/// 原子过程中一旦出现任何异常（设备突然下线/不在场、链路丢失、放行失效、检测抛异常），
-/// 已累计的起点与分段全部作废，必须从当前时刻重新起算一次完整原子过程，不写样本；
-/// 最终计入「上次 / 平均」的是点击提交进入桌面前最后一次完整原子过程的耗时。
-/// 终点必须覆盖 CP worker 的 400ms 复检周期，避免同轮轮询写出快照即记为 0 秒。
+/// 统计口径是锁屏会话内一次不可中断的原子过程：
+/// 已锁定后「第一次开始检测设备」→ 检测到授权设备 → 「最后一次把状态置为可解锁状态」。
+/// 提交解锁之前停留在可解锁界面的时间一律不计入；原子过程中一旦出现任何异常
+/// （设备突然下线/不在场、链路丢失、放行失效、检测抛异常），已累计的起点与分段全部作废，
+/// 必须从当前时刻重新起算一次完整原子过程，不写样本；
+/// 最终计入「上次 / 平均」的是成功提交进入桌面前最后一次完整原子过程的耗时。
+/// 原子过程只存在于锁屏 / 登录界面：桌面常驻阶段既不置为「可解锁」，也不启动/重启/完成原子计时。
 /// 仅后台权威代理计时并写入 state.json，客户端只读展示，避免两套时钟造成数值不更新或错误。
 /// </summary>
 public sealed class DetectionStats
 {
     public const double MaxSampleSeconds = 600;
     public const int MaxSignalAgeSec = 8;
-    /// <summary>CP worker 复检周期（400ms）：放行快照写出后至多再等一个周期，锁屏界面才必然可提交解锁。</summary>
-    public const int CpRefreshMs = 400;
     private const double MinSampleSeconds = 0.05;
     private const int MaxSamples = 30;
     private readonly List<double> _samples = new();
@@ -43,11 +40,11 @@ public sealed class DetectionStats
     /// <summary>本次锁屏内原子过程因异常重起的次数（不含首次 Start）。</summary>
     public int RestartCount { get; private set; }
 
-    /// <summary>是否已经写出满足 CP 放行条件的快照；写出后需再等一个 CP 复检周期才到达计时终点。</summary>
+    /// <summary>是否已经写出满足 CP 放行条件的快照；写出瞬间即到达计时终点。</summary>
     public bool UnlockableSnapshotWritten => _unlockableTickMs != 0;
 
-    /// <summary>CP 必然已读到放行快照的单调时刻（毫秒）。</summary>
-    public long CpReadyTickMs => _unlockableTickMs == 0 ? 0 : _unlockableTickMs + CpRefreshMs;
+    /// <summary>最后一次把状态置为可解锁的单调时刻（毫秒）；0 表示本原子过程尚未置为可解锁。</summary>
+    public long UnlockableTickMs => _unlockableTickMs;
 
     /// <summary>开始一次锁屏检测计时（仅进入锁屏 / 登录界面时调用）。</summary>
     public void Start(long nowTickMs)
@@ -72,12 +69,9 @@ public sealed class DetectionStats
         _unlockableTickMs = nowTickMs;
     }
 
-    /// <summary>放行快照失效：取消尚未完成的 CP 确认窗口，待下次放行重新起算。</summary>
-    public void ResetUnlockableSnapshot() => _unlockableTickMs = 0;
-
     /// <summary>
     /// 原子过程异常中止后的唯一复位入口：从当前时刻重新起算，清空起点、检测/识别分段与放行锚点，
-    /// 保持计时运行且不写样本。重启前的中间耗时一律不计入统计。
+    /// 保持计时运行且不写样本。重启前的中间耗时（含此前停留在可解锁界面的时间）一律不计入统计。
     /// </summary>
     public void Restart(long nowTickMs)
     {
@@ -87,10 +81,6 @@ public sealed class DetectionStats
         _running = true;
         RestartCount++;
     }
-
-    /// <summary>CP 复检周期已过，锁屏界面此刻必然可提交解锁。</summary>
-    public bool IsCpReady(long nowTickMs) =>
-        _running && _unlockableTickMs != 0 && nowTickMs >= CpReadyTickMs;
 
     /// <summary>作废本次计时（会话已解锁 / 检测暂停 / 蓝牙关闭），不写入样本。</summary>
     public void Cancel()
@@ -102,11 +92,12 @@ public sealed class DetectionStats
 
     public void Stop() => _running = false;
 
-    /// <summary>实时检测耗时（秒）；无进行中检测返回 0，超过上限按上限截断。</summary>
+    /// <summary>实时检测耗时（秒）：置为可解锁后立即冻结在该终点，停留时间不继续累加。</summary>
     public double LiveSeconds(long nowTickMs)
     {
         if (!_running) return 0;
-        var sec = (nowTickMs - _startTickMs) / 1000.0;
+        long end = _unlockableTickMs != 0 ? _unlockableTickMs : nowTickMs;
+        var sec = (end - _startTickMs) / 1000.0;
         if (sec < 0) return 0;
         return Math.Min(sec, MaxSampleSeconds);
     }
@@ -119,18 +110,18 @@ public sealed class DetectionStats
         _deviceTickMs == 0 ? 0 : Math.Max(0, (nowTickMs - _deviceTickMs) / 1000.0);
 
     /// <summary>
-    /// 完成一次识别并记录样本。已写出放行快照时终点不早于 CpReadyTickMs；
-    /// 过短（含 0 毫秒）、超长或单调时钟回退的异常样本一律丢弃，返回是否接受。
+    /// 完成一次识别并记录样本：终点严格是「最后一次置为可解锁」的瞬间，
+    /// 提交前的停留时间不参与计算；未置为可解锁、过短（含 0 毫秒）、超长或时钟回退一律丢弃。
     /// </summary>
-    public bool Complete(long nowTickMs)
+    public bool Complete()
     {
         bool wasRunning = _running;
-        long endTick = _unlockableTickMs != 0 ? Math.Max(nowTickMs, CpReadyTickMs) : nowTickMs;
-        long delta = endTick - _startTickMs;
+        long endTick = _unlockableTickMs;
         _running = false;
         _deviceTickMs = 0;
         _unlockableTickMs = 0;
-        if (!wasRunning || delta <= 0) return false;
+        if (!wasRunning || endTick == 0 || endTick < _startTickMs) return false;
+        long delta = endTick - _startTickMs;
         double sec = delta / 1000.0;
         if (sec < MinSampleSeconds || sec >= MaxSampleSeconds) return false;
         LastSeconds = sec;
@@ -201,8 +192,8 @@ public static class DetectionAnomaly
 /// </summary>
 public static class DetectionStatsView
 {
-    public readonly record struct Signature(double LastSeconds, int Count, double TailSeconds, long StartUnixMs);
+    public readonly record struct Signature(double LastSeconds, int Count, double TailSeconds, long StartUnixMs, double LiveSeconds);
 
-    public static Signature Of(double lastSeconds, IReadOnlyList<double> samples, long startUnixMs) =>
-        new(lastSeconds, samples.Count, samples.Count > 0 ? samples[^1] : -1, startUnixMs);
+    public static Signature Of(double lastSeconds, IReadOnlyList<double> samples, long startUnixMs, double liveSeconds = 0) =>
+        new(lastSeconds, samples.Count, samples.Count > 0 ? samples[^1] : -1, startUnixMs, liveSeconds);
 }

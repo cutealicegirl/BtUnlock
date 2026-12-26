@@ -6,7 +6,7 @@ namespace BtUnlock.Core.Tests;
 public class DetectionStatsTests
 {
     [Fact]
-    public void Complete_RecordsSampleAndAverage()
+    public void Complete_RecordsSampleAndAverage_AtUnlockableMoment()
     {
         var s = new DetectionStats();
         Assert.Equal(-1, s.LastSeconds);
@@ -15,13 +15,16 @@ public class DetectionStatsTests
 
         s.Start(1_000);
         Assert.Equal(2.5, s.LiveSeconds(3_500), 3);
-        Assert.True(s.Complete(3_500)); // 2.5 秒
+        s.MarkUnlockableSnapshot(3_500);
+        Assert.Equal(2.5, s.LiveSeconds(20_000), 3); // 停留时间冻结，不累加
+        Assert.True(s.Complete());
         Assert.Equal(2.5, s.LastSeconds, 3);
         Assert.Equal(2.5, s.AverageSeconds, 3);
         Assert.Equal(0, s.LiveSeconds(9_000)); // 完成后不再计时
 
         s.Start(10_000);
-        Assert.True(s.Complete(14_000)); // 4 秒
+        s.MarkUnlockableSnapshot(14_000);
+        Assert.True(s.Complete());
         Assert.Equal(4, s.LastSeconds, 3);
         Assert.Equal(3.25, s.AverageSeconds, 3);
         Assert.Equal(2, s.Samples.Count);
@@ -32,19 +35,22 @@ public class DetectionStatsTests
     {
         var s = new DetectionStats();
         s.Start(0);
-        Assert.True(s.Complete(1_200)); // 1.2 秒
+        s.MarkUnlockableSnapshot(1_200);
+        Assert.True(s.Complete());
         Assert.Equal(1.2, s.LastSeconds, 3);
 
         // 超过上限（长期未复位/系统时钟跳变）：丢弃，不刷新上次耗时，也不污染平均值
         s.Start(100_000);
         Assert.Equal(DetectionStats.MaxSampleSeconds, s.LiveSeconds(900_000), 3);
-        Assert.False(s.Complete(900_000));
+        s.MarkUnlockableSnapshot(900_000);
+        Assert.False(s.Complete());
         Assert.Equal(1.2, s.LastSeconds, 3);
         Assert.Single(s.Samples);
 
-        // 单调时钟回退：同样拒绝，且不刷新上次耗时
+        // 终点早于起点（时钟回退）：同样拒绝
         s.Start(100_000);
-        Assert.False(s.Complete(99_000));
+        s.MarkUnlockableSnapshot(99_000);
+        Assert.False(s.Complete());
         Assert.Equal(1.2, s.LastSeconds, 3);
     }
 
@@ -55,7 +61,8 @@ public class DetectionStatsTests
         for (int i = 0; i < 40; i++)
         {
             s.Start(i * 10_000);
-            Assert.True(s.Complete(i * 10_000 + 2_000));
+            s.MarkUnlockableSnapshot(i * 10_000 + 2_000);
+            Assert.True(s.Complete());
         }
         Assert.Equal(30, s.Samples.Count);
         Assert.Equal(2, s.AverageSeconds, 3);
@@ -84,7 +91,8 @@ public class DetectionStatsTests
         for (int i = 0; i < 3; i++)
         {
             s.Start(i * 500);
-            Assert.True(s.Complete(i * 500 + 200));
+            s.MarkUnlockableSnapshot(i * 500 + 200);
+            Assert.True(s.Complete());
         }
         Assert.Equal(3, s.Samples.Count);
         Assert.Equal(0.2, s.LastSeconds, 3);
@@ -94,18 +102,17 @@ public class DetectionStatsTests
     public void LockScreenCycle_DetectionAndRecognitionPhases_AndCancelDiscards()
     {
         var s = new DetectionStats();
-        // 进入锁屏界面开始检测
         s.Start(1_000);
         Assert.True(s.Running);
         Assert.Equal(0, s.DetectionPhaseSeconds);
 
-        // 检测到授权设备：2.0 秒处
         s.MarkDeviceDetected(3_000);
         Assert.Equal(2.0, s.DetectionPhaseSeconds, 3);
         Assert.Equal(1.5, s.RecognitionPhaseSeconds(4_500), 3);
 
         // 置为可解锁：4.5 秒处，总耗时 3.5 秒
-        Assert.True(s.Complete(4_500));
+        s.MarkUnlockableSnapshot(4_500);
+        Assert.True(s.Complete());
         Assert.Equal(3.5, s.LastSeconds, 3);
         Assert.False(s.Running);
 
@@ -114,7 +121,7 @@ public class DetectionStatsTests
         s.MarkDeviceDetected(11_000);
         s.Cancel();
         Assert.False(s.Running);
-        Assert.False(s.Complete(12_000));
+        Assert.False(s.Complete());
         Assert.Equal(3.5, s.LastSeconds, 3);
         Assert.Single(s.Samples);
     }
@@ -156,49 +163,41 @@ public class DetectionStatsTests
     }
 
     [Fact]
-    public void CpReadyWindow_PreventsZeroSecondSampleWhenDeviceAlreadyConnected()
+    public void DwellInUnlockableScreen_IsExcluded_AndAnomalyRestartsWholeProcess()
     {
         var s = new DetectionStats();
-        // 进入锁屏与写出放行快照发生在同一轮轮询（手机锁屏前已连接）
         s.Start(1_000);
-        s.MarkDeviceDetected(1_005);
-        s.MarkUnlockableSnapshot(1_010);
-        Assert.True(s.UnlockableSnapshotWritten);
-        Assert.Equal(1_410, s.CpReadyTickMs);
-        Assert.False(s.IsCpReady(1_200));
-        // 即使过早调用 Complete，终点也被钳制到「快照写出 + 400ms」，不会记出 0.0 秒
-        Assert.True(s.Complete(1_200));
-        Assert.Equal(0.41, s.LastSeconds, 3);
-        Assert.False(s.UnlockableSnapshotWritten);
-        Assert.False(s.Running);
+        s.MarkDeviceDetected(2_000);
+        s.MarkUnlockableSnapshot(2_500); // 1.5 秒到达可解锁
+        Assert.Equal(1.5, s.LiveSeconds(2_500), 3);
+        Assert.True(s.Complete());
+        Assert.Equal(1.5, s.LastSeconds, 3);
+        // 在可解锁界面停留 20 秒后提交解锁：停留时间不进入样本
+        Assert.Equal(1.5, s.LastSeconds, 3);
+        Assert.Single(s.Samples);
+
+        // 可解锁界面停留期间发生异常：整体重起，从异常时刻重新起算
+        s.Restart(22_500);
+        Assert.Equal(1, s.RestartCount);
+        Assert.Equal(0, s.LiveSeconds(22_500), 3);
+        Assert.Equal(1.5, s.LastSeconds, 3); // 旧样本保留到新过程完成
+        s.MarkDeviceDetected(23_000);
+        s.MarkUnlockableSnapshot(23_200);
+        Assert.True(s.Complete());
+        Assert.Equal(0.7, s.LastSeconds, 3);
+        Assert.Equal(2, s.Samples.Count);
     }
 
     [Fact]
-    public void Complete_ClampsToCpReadyWindow_WhenEarlyUnlockHappens()
+    public void Complete_RejectsSampleWithoutUnlockableSnapshot()
     {
         var s = new DetectionStats();
-        s.Start(1_000);
-        s.MarkDeviceDetected(3_000);
-        s.MarkUnlockableSnapshot(3_050);
-        // 会话在 CP 复检窗口内即已解锁：从锁屏起点 1.0s 到保证可解锁 3.45s，计 2.45 秒
-        Assert.True(s.Complete(3_100));
-        Assert.Equal(2.45, s.LastSeconds, 3);
-    }
-
-    [Fact]
-    public void ResetUnlockableSnapshot_OnSignalLoss_RestartsCpWindow()
-    {
-        var s = new DetectionStats();
-        s.Start(1_000);
-        s.MarkUnlockableSnapshot(1_100);
-        s.ResetUnlockableSnapshot();
+        s.Start(10_000);
+        s.MarkDeviceDetected(11_000);
         Assert.False(s.UnlockableSnapshotWritten);
-        Assert.Equal(0, s.CpReadyTickMs);
-        s.MarkUnlockableSnapshot(5_000);
-        Assert.Equal(5_400, s.CpReadyTickMs);
-        Assert.False(s.IsCpReady(3_000));
-        Assert.True(s.Complete(5_400));
-        Assert.Equal(4.4, s.LastSeconds, 3);
+        Assert.False(s.Complete());
+        Assert.Equal(-1, s.LastSeconds);
+        Assert.Empty(s.Samples);
     }
 
     [Fact]
@@ -206,24 +205,13 @@ public class DetectionStatsTests
     {
         var s = new DetectionStats();
         s.Start(10_000);
-        Assert.False(s.Complete(10_000)); // 0 毫秒
+        s.MarkUnlockableSnapshot(10_000); // 0 毫秒
+        Assert.False(s.Complete());
         Assert.Equal(-1, s.LastSeconds);
         s.Start(20_000);
-        Assert.False(s.Complete(20_020)); // 20 毫秒，低于有效样本门槛
+        s.MarkUnlockableSnapshot(20_020); // 20 毫秒，低于有效样本门槛
+        Assert.False(s.Complete());
         Assert.Empty(s.Samples);
-    }
-
-    [Fact]
-    public void CpReadyEdge_IsExact_AndEnablesImmediateSampling()
-    {
-        var s = new DetectionStats();
-        s.Start(1_000);
-        s.MarkUnlockableSnapshot(3_200);
-        Assert.Equal(3_600, s.CpReadyTickMs);
-        Assert.False(s.IsCpReady(3_599));
-        Assert.True(s.IsCpReady(3_600));
-        Assert.True(s.Complete(3_600));
-        Assert.Equal(2.6, s.LastSeconds, 3);
     }
 
     [Fact]
@@ -245,7 +233,6 @@ public class DetectionStatsTests
         Assert.False(s.DeviceDetected);
         Assert.Equal(0, s.DetectionPhaseSeconds, 3);
         Assert.False(s.UnlockableSnapshotWritten);
-        Assert.Equal(0, s.CpReadyTickMs);
         Assert.Equal(-1, s.LastSeconds);
         Assert.Empty(s.Samples);
         // 重启前时间戳的迟到标记不得污染新原子过程
@@ -254,11 +241,11 @@ public class DetectionStatsTests
         Assert.False(s.DeviceDetected);
         Assert.False(s.UnlockableSnapshotWritten);
 
-        // 最后一次完整原子过程：5.0s 起算 → 6.0s 检测到 → 6.1s 放行 → 6.5s CP 可提交，计 1.5 秒
+        // 最后一次完整原子过程：5.0s 起算 → 6.0s 检测到 → 6.1s 置为可解锁，计 1.1 秒
         s.MarkDeviceDetected(6_000);
         s.MarkUnlockableSnapshot(6_100);
-        Assert.True(s.Complete(6_500));
-        Assert.Equal(1.5, s.LastSeconds, 3);
+        Assert.True(s.Complete());
+        Assert.Equal(1.1, s.LastSeconds, 3);
         Assert.Single(s.Samples);
         Assert.False(s.Running);
     }
@@ -270,26 +257,26 @@ public class DetectionStatsTests
         s.Start(1_000);
         s.MarkDeviceDetected(1_200);
         s.MarkUnlockableSnapshot(1_250);
-        Assert.True(s.Complete(1_650)); // 0.65 秒
-        Assert.Equal(0.65, s.LastSeconds, 3);
+        Assert.True(s.Complete()); // 0.25 秒
+        Assert.Equal(0.25, s.LastSeconds, 3);
 
         // 放行后设备离线：重起新的原子过程，但旧样本保持到新过程完成前不被清除
         s.Restart(10_000);
         Assert.Equal(1, s.RestartCount);
-        Assert.Equal(0.65, s.LastSeconds, 3);
+        Assert.Equal(0.25, s.LastSeconds, 3);
         Assert.Single(s.Samples);
         Assert.Equal(0, s.LiveSeconds(10_000), 3);
 
-        // 新过程未完成就解锁：作废，不把 0.65 秒误换成新过程的中间值
+        // 新过程未完成就解锁：作废，不把 0.25 秒误换成新过程的中间值
         s.Cancel();
-        Assert.Equal(0.65, s.LastSeconds, 3);
+        Assert.Equal(0.25, s.LastSeconds, 3);
 
         // 再次重起并完成：只记录最后一次原子过程的耗时
         s.Restart(20_000);
         s.MarkDeviceDetected(21_000);
         s.MarkUnlockableSnapshot(21_050);
-        Assert.True(s.Complete(21_450)); // 1.45 秒
-        Assert.Equal(1.45, s.LastSeconds, 3);
+        Assert.True(s.Complete());
+        Assert.Equal(1.05, s.LastSeconds, 3);
         Assert.Equal(2, s.Samples.Count);
     }
 
@@ -325,5 +312,6 @@ public class DetectionStatsTests
         var second = DetectionStatsView.Of(1.8, new[] { 2.4, 1.8 }, 0);
         Assert.NotEqual(first, second);
         Assert.Equal(second, DetectionStatsView.Of(1.8, new[] { 2.4, 1.8 }, 0));
+        Assert.NotEqual(second, DetectionStatsView.Of(1.8, new[] { 2.4, 1.8 }, 0, 1.8));
     }
 }
