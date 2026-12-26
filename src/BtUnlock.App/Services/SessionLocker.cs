@@ -205,23 +205,28 @@ public static class SessionLocker
     }
 
     /// <summary>
-    /// 通过 WTS 会话令牌模拟目标会话并读取输入桌面名称，判断是否已切换到 Winlogon 锁屏桌面；
-    /// 完全不枚举进程。模拟或查询失败时保守返回 true（按已锁定处理）。
+    /// 通过 WTS 官方扩展会话信息判断目标会话是否已锁定（WTSSessionInfoEx.SessionFlags）：
+    /// WTS_SESSIONSTATE_UNLOCK(1)=未锁，LOCK(0)/UNKNOWN(-1)=已锁。
+    /// 不模拟令牌、不打开桌面、不枚举进程；在会话 0 的 SYSTEM 服务中也能准确读取交互会话状态。
+    /// 查询失败时保守返回 true（按已锁定处理，不放宽任何锁屏条件）。
     /// </summary>
     private static bool IsSessionLockedInSession(int sessionId)
     {
-        if (!WTSQueryUserToken((uint)sessionId, out IntPtr userToken)) return true;
+        IntPtr buffer = IntPtr.Zero;
         try
         {
-            if (!ImpersonateLoggedOnUser(userToken)) return true;
-            try
-            {
-                return IsInteractiveDesktopLocked();
-            }
-            finally { RevertToSelf(); }
+            if (!WTSQuerySessionInformationW(IntPtr.Zero, (uint)sessionId, 25 /* WTSSessionInfoEx */,
+                    out buffer, out uint bytes) || buffer == IntPtr.Zero || bytes < 16)
+                return true;
+            var info = Marshal.PtrToStructure<WTSINFOEX_HEADER>(buffer);
+            // Windows 8 起 LOCK=0 / UNLOCK=1 不再反转；仅 UNLOCK 明确表示会话未锁定
+            return WtsSessionLock.IsLocked(info.SessionFlags);
         }
         catch { return true; }
-        finally { CloseHandle(userToken); }
+        finally
+        {
+            if (buffer != IntPtr.Zero) WTSFreeMemory(buffer);
+        }
     }
 
     /// <summary>以 SYSTEM 身份向指定用户会话启动 rundll32 user32.dll,LockWorkStation。</summary>
@@ -374,6 +379,16 @@ public static class SessionLocker
         public int State;
     }
 
+    /// <summary>WTSINFOEX 头部：Level + WTSINFOEX_LEVEL1_W 的前三个字段，足够读取 SessionFlags。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WTSINFOEX_HEADER
+    {
+        public uint Level;
+        public uint SessionId;
+        public int SessionState;
+        public int SessionFlags;
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct STARTUPINFO
     {
@@ -403,17 +418,15 @@ public static class SessionLocker
     private static extern bool WTSQueryUserToken(uint sessionId, out IntPtr phToken);
 
     [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool WTSQuerySessionInformationW(IntPtr hServer, uint sessionId,
+        uint wtsInfoClass, out IntPtr ppBuffer, out uint pBytesReturned);
+
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool WTSEnumerateSessionsW(IntPtr hServer, int reserved, int version,
         out IntPtr ppSessionInfo, out int pCount);
 
     [DllImport("wtsapi32.dll")]
     private static extern void WTSFreeMemory(IntPtr pMemory);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool ImpersonateLoggedOnUser(IntPtr hToken);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    private static extern bool RevertToSelf();
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool DuplicateTokenEx(IntPtr hExistingToken, uint dwDesiredAccess,

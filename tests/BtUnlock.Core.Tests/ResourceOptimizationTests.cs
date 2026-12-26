@@ -135,3 +135,22 @@ public class ImageDecodePolicyTests
         Assert.True(w <= 1200 && h <= 800);
     }
 }
+
+public class WtsSessionLockTests
+{
+    [Fact]
+    public void UnlockFlagMeansUnlocked()
+    {
+        Assert.False(WtsSessionLock.IsLocked(WtsSessionLock.Unlock));
+    }
+
+    [Theory]
+    [InlineData(WtsSessionLock.Lock)]
+    [InlineData(WtsSessionLock.Unknown)]
+    [InlineData(2)]
+    [InlineData(-99)]
+    public void EverythingElseFailsClosedAsLocked(int flags)
+    {
+        Assert.True(WtsSessionLock.IsLocked(flags));
+    }
+}
