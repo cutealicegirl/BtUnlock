@@ -1330,9 +1330,7 @@ public partial class MainWindow : Window
         SetStateBrush(StatusDot, status.IconBrushKey);
         SetStateBrush(StatusTitle, status.StateBrushKey);
         StatusTitle.Text = status.MainTitleText;
-        StatusDetail.Text = status.DetailText;
-        SetStateBrush(StatusDetail, status.NeedsSetup || radioOff ? "StateError"
-            : paused || status.Departing ? "StateWarn" : "StateMuted");
+        // 副标题提示小字区域已整体废除，状态卡片只保留四态主标题、授权/就绪标签与上次解锁时间点
         StatusReadyChip.Visibility = status.NeedsSetup ? Visibility.Collapsed : Visibility.Visible;
         StatusDevices.Text = L.Fmt("status_auth_count", authCount);
         StatusReady.Text = L.Fmt("status_ready", alert ? L.Get("ready_paused") : L.Get("ready_yes"));
@@ -1340,20 +1338,16 @@ public partial class MainWindow : Window
         SetStateBrush(StatusReady, alert ? (radioOff ? "StateError" : "StateWarn") : "StateOk");
         ChkDetection.IsChecked = !paused;
 
-        // 当前状态显示「上次解锁时间」与「平均检测用时」，不显示单次检测耗时与实时计时：
+        // 当前状态只显示「上次解锁时间点」，不再显示平均检测用时、单次检测耗时与实时计时：
         // 每次提交解锁进入桌面时由后台代理落盘 state.json，客户端只读展示，避免两套时钟口径分叉。
         var mon = App.Monitor;
         var noteKind = DetectionCycleDisplay.ResolveNoteKind(radioOff, paused);
         if (noteKind == DetectionNoteKind.Summary)
         {
             string timeText = DetectionCycleDisplay.FormatUnlockTime(mon.LastUnlockUnixMs);
-            string noneText = L.Get("detect_none");
-            string avgText = mon.AverageDetectionSeconds >= 0
-                ? L.Fmt("detect_avg_value", mon.AverageDetectionSeconds)
-                : noneText;
-            DetectNote.Text = timeText.Length == 0 && avgText == noneText
+            DetectNote.Text = timeText.Length == 0
                 ? L.Get("detect_note_none")
-                : L.Fmt("detect_note", timeText.Length > 0 ? timeText : noneText, avgText);
+                : L.Fmt("detect_note", timeText);
             SetStateBrush(DetectNote, "StateMuted");
         }
         else

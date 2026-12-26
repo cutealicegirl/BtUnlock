@@ -39,7 +39,7 @@ public sealed record DetectionCyclePollResult(bool Restarted, bool JustUnlockabl
 /// <summary>
 /// 「离场待确认 → 检测到设备的那轮检测开始 → 确认可解锁状态」全链路协调器（纯逻辑，时钟可注入）：
 /// 离场边沿 → 重连证据与检测轮起点 → 可解锁终点冻结 → 提交解锁落盘 → state.json → 界面展示。
-/// 后台代理是唯一写入者；客户端只读 state.json 并据此刷新「上次解锁时间 / 平均检测用时」。
+/// 后台代理是唯一写入者；客户端只读 state.json 并据此刷新「上次解锁时间点」。
 /// </summary>
 public sealed class DetectionCycleCoordinator
 {

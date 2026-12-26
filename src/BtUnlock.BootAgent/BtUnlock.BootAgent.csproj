@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>BtUnlockAgent</AssemblyName>
     <RootNamespace>BtUnlock</RootNamespace>
-    <Version>7.4.1</Version>
+    <Version>7.4.2</Version>
     <!-- 后台常驻服务关闭并发 GC：减少堆段与后台 GC 线程，降低内存与 CPU 占用，不影响检测时序 -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -35,6 +35,5 @@
     <Compile Include="..\BtUnlock.App\Services\SecureAcl.cs" Link="Shared\Services\SecureAcl.cs" />
     <Compile Include="..\BtUnlock.App\Services\Logger.cs" Link="Shared\Services\Logger.cs" />
     <Compile Include="..\BtUnlock.App\Services\Localization.cs" Link="Shared\Services\Localization.cs" />
-    <Compile Include="..\BtUnlock.App\Services\DepartureNotifier.cs" Link="Shared\Services\DepartureNotifier.cs" />
   </ItemGroup>
 </Project>

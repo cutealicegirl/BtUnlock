@@ -115,8 +115,6 @@
                                 <StackPanel Grid.Column="1">
                                     <TextBlock x:Name="StatusTitle" Uid="status_detecting" Text="正在检测…" FontSize="17" FontWeight="SemiBold"
                                                Foreground="{DynamicResource StateInfo}"/>
-                                    <TextBlock x:Name="StatusDetail" TextWrapping="Wrap" FontSize="12.5" Margin="0,4,0,0"
-                                               Foreground="{DynamicResource StateMuted}"/>
                                     <WrapPanel Margin="0,10,0,0">
                                         <Border Background="{DynamicResource ChipBg}" CornerRadius="5" Padding="9,4" Margin="0,0,8,6">
                                             <TextBlock x:Name="StatusDevices" Text="已授权设备：0 台" FontSize="11.5"
@@ -127,7 +125,7 @@
                                                        Foreground="{DynamicResource StateWarn}"/>
                                         </Border>
                                     </WrapPanel>
-                                    <!-- 上次解锁时间与平均检测用时附在状态卡片内，提交解锁后刷新 -->
+                                    <!-- 上次解锁时间点附在状态卡片内，提交解锁后刷新 -->
                                     <TextBlock x:Name="DetectNote" Style="{StaticResource Label}" TextWrapping="Wrap"
                                                Foreground="{DynamicResource StateMuted}" Margin="0,2,0,0" Text=""/>
                                 </StackPanel>

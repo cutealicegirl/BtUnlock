@@ -54,10 +54,6 @@ public sealed class BluetoothMonitor : IDisposable
     private readonly ReconnectTextDebouncer _uiDebouncer = new();
     private int _uiReconnectAttempts;
     private bool _uiDepartureWarning;
-    // 仅 SYSTEM 代理投递桌面离场气泡，防刷屏；与解锁判定和自动锁屏无关
-    private bool _lastDepartureWarning;
-    private bool _departureNoticeActive;
-    private DateTime _lastDepartureNotice = DateTime.MinValue;
     // 客户端只读 state.json：统计签名变化立即推送界面刷新，避免等 UI 定时器
     private DetectionStatsView.Signature _lastStatsSignature;
 
@@ -698,30 +694,9 @@ public sealed class BluetoothMonitor : IDisposable
             _uiDepartureWarning = agentWarning;
         }
         else _uiDepartureWarning = uiState.DepartureWarning && auth.Count > 0;
-        // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏、桌面离场气泡与主动重连
+        // 5) 仅 SYSTEM 后台代理执行放行快照写入、锁屏与主动重连（不弹出系统右下角桌面气泡）
         if (_isAuthority)
         {
-            bool warningNow = _uiDepartureWarning && gate.AutoLock && !tick.WorkstationLocked;
-            if (warningNow && !_lastDepartureWarning && (now - _lastDepartureNotice).TotalSeconds >= 8)
-            {
-                _lastDepartureNotice = now;
-                _departureNoticeActive = true;
-                DepartureNotifier.NotifyDesktop(_cfg.Language, _log);
-            }
-            else if (!warningNow && _departureNoticeActive && _state == PresenceState.Present)
-            {
-                // 离场气泡弹出后、真实锁定前的倒计时内设备重新上线：立即补发「设备上线 · 已取消锁定」气泡，
-                // 不再加 1 秒抑制（否则 1 秒内恢复会完全丢失取消锁定反馈）
-                _departureNoticeActive = false;
-                if ((now - _lastDepartureNotice).TotalSeconds <= 15)
-                {
-                    _lastDepartureNotice = now;
-                    DepartureNotifier.NotifyDesktop(_cfg.Language, _log, recovered: true);
-                }
-            }
-            if (!gate.AutoLock || tick.WorkstationLocked || gate.Paused) _departureNoticeActive = false;
-            _lastDepartureWarning = warningNow;
-
             // 「可解锁」与识别耗时原子过程只在锁屏 / 登录界面生效：
             // 解锁进入桌面后即使检测到授权设备，也只写「可锁定」在场快照，不置放行、不计时、不写样本。
             bool lockScreenContext = _sessionLocked && tick.WorkstationLocked;
