@@ -408,7 +408,7 @@ struct CpStrings
 static const CpStrings kCpZh = {
     L"蓝牙锁 · 蓝牙解锁",
     L"蓝牙锁 · 等待设备靠近", L"蓝牙锁 · 可解锁", L"蓝牙锁 · 待完成设置", L"蓝牙锁 · 暂需密码登录",
-    L"把手机放在电脑旁，就能解锁", L"手机在旁边，点「解锁」进入桌面",
+    L"把手机放在电脑旁，就能解锁", L"手机在旁边，点击左键/回车/空格进入桌面",
     L"手机在旁边，正在进入桌面…", L"解锁",
     L"这次没有识别成功，请用密码登录", L"手机还没连上，请把它放近一点",
     L"把手机放在电脑旁（也可用密码登录）",
@@ -427,7 +427,7 @@ static const CpStrings kCpZh = {
 static const CpStrings kCpEn = {
     L"Bluetooth Lock · Unlock",
     L"Bluetooth Lock · Waiting for device", L"Bluetooth Lock · Ready to unlock", L"Bluetooth Lock · Setup needed", L"Bluetooth Lock · Password sign-in",
-    L"Place your phone next to the PC to unlock", L"Phone nearby · Click Unlock",
+    L"Place your phone next to the PC to unlock", L"Phone nearby · Left-click / Enter / Space to enter desktop",
     L"Phone nearby · Entering desktop…", L"Unlock",
     L"Recognition did not succeed. Use your password",
     L"Phone not connected yet. Move it closer",
@@ -448,7 +448,7 @@ static const CpStrings kCpEn = {
 static const CpStrings kCpJa = {
     L"Bluetooth Lock · ロック解除",
     L"Bluetooth Lock · デバイス待機中", L"Bluetooth Lock · 解除可能", L"Bluetooth Lock · 設定が必要", L"Bluetooth Lock · パスワードでログイン",
-    L"スマホをパソコンのそばに置いてください", L"スマホが近くにあります · 「ロック解除」をクリック",
+    L"スマホをパソコンのそばに置いてください", L"スマホが近くにあります · 左クリック / Enter / Space でデスクトップへ",
     L"スマホが近くにあります · デスクトップへ移動中…", L"ロック解除",
     L"今回は認識できませんでした。パスワードでログインしてください",
     L"スマホがまだ接続されていません。もう少し近づけてください",
